@@ -22,6 +22,7 @@ var bridge
 var live_input = preload("res://demo/cutting_mobile/live_input.gd").new()
 var live_tool := ""
 var _cut_draw_held := false
+var _blade_fx_ms := 0
 var _cut_gpu_wait := false
 
 # Physics may advance several times between WebGL submissions. Only the
@@ -46,7 +47,6 @@ func _cut_submitted() -> void:
 func _physics_process(dt: float) -> void:
 	if _installing or _first_draw >= 0: return
 	super._physics_process(dt)
-	if _cut_draw_held and not dragging: _resume_cut_draw()
 
 func _resume_cut_draw() -> void:
 	if _cut_gpu_wait:
@@ -74,6 +74,7 @@ func _gesture(phase: String, x := 0.0, y := 0.0) -> void:
 	if phase in ["up", "cancel"]: live_tool = ""
 
 func cancel() -> void:
+	if bridge and _slow_cut: bridge.clearBlade()
 	_resume_cut_draw()
 	_gesture("cancel")
 	super.cancel()
@@ -279,6 +280,9 @@ func _install(data:PackedByteArray) -> void:
 	_first_draw = Engine.get_frames_drawn()
 	_stage.show()
 	_finish_actor()
+	# Warm the damage shader and waist overlay together. Zero-radius bounds
+	# skip every hit without committing a stroke or changing the visible pose.
+	if suit.count == 0: suit._upload(suit._paths,suit._bounds,1)
 	sim_graphs.restore(self, bridge.loadGraphs(role))
 	# DEV_ONLY_BEGIN
 	if graph_return_mode >= 0 and editor_view != 0:
@@ -288,12 +292,23 @@ func _install(data:PackedByteArray) -> void:
 	# DEV_ONLY_END
 	_installing = false
 
-func stroke_at(tool: String, cam: Camera3D, first: Vector2, last: Vector2) -> bool:
-	if tool != "hair": return super.stroke_at(tool,cam,first,last)
+func _segment_feedback(a: Vector2, b: Vector2, final: bool) -> void:
+	var size := get_viewport().get_visible_rect().size
+	var from := a / size
+	var to := b / size
+	bridge.slowSegment(from.x,from.y,to.x,to.y,final)
+	if not final and not live_tool.is_empty():
+		var active_tool := live_tool
+		_gesture("up",to.x,to.y)
+		live_tool = active_tool
+		_gesture("down",to.x,to.y)
+
+func stroke_at(tool: String, cam: Camera3D, first: Vector2, last: Vector2, gesture := {}) -> bool:
+	if tool != "hair": return super.stroke_at(tool,cam,first,last,gesture)
 	if tie.available: tie.stroke(cam,first,last)
 	if not hair_cut.stroke_finished.is_connected(_on_cut_finished):
 		hair_cut.stroke_finished.connect(_on_cut_finished)
-	hair_cut.enqueue_stroke(cam,first,last)
+	hair_cut.enqueue_stroke(cam,first,last,_blade_fx_ms,gesture)
 	return true
 
 func _on_cut_finished(hit: bool) -> void:
@@ -405,6 +420,9 @@ func _publish(busy: bool = false) -> void:
 	bridge.state(JSON.stringify(payload))
 
 func _process(_dt:float) -> void:
+	# A fast release can reuse the last pose for just the release tick.
+	# Never wait on the cut job to restore rendering.
+	if _cut_draw_held and not dragging: _resume_cut_draw()
 	_process_input(_dt)
 	if RenderingServer.render_loop_enabled and not _installing:
 		_flush_surface_pose()
@@ -424,6 +442,7 @@ func _process_input(_dt:float) -> void:
 	if _first_draw >= 0:
 		if _cut_gpu_wait or Engine.get_frames_drawn() <= _first_draw: return
 		_first_draw = -1
+		if suit.count == 0: suit._upload(suit._paths,suit._bounds,0)
 		_publish()
 	state_time+=_dt
 	if state_time>=0.14 and (sim_graphs.overlay or role != "shogun" or last_depth!=pressure.depth or last_wet!=water.wet or last_hair_wet!=water.hair_wet.wet or (spin!=0 and not paused)):
@@ -563,7 +582,7 @@ func _process_input(_dt:float) -> void:
 				if e[0]=="down":
 					if owns_remote(TOOLS[tool_id]): continue
 					begin_press(p)
-					if dragging and tool_id == 1 and not hair_cut._running and live_input.owners.is_empty() \
+					if dragging and tool_id in [0,1] and not hair_cut._running and live_input.owners.is_empty() \
 							and water.wet == 0.0 and water.mesh.visible_instance_count == 0 and not pull.active:
 						if RenderingServer.render_loop_enabled:
 							RenderingServer.render_loop_enabled = false
@@ -574,16 +593,26 @@ func _process_input(_dt:float) -> void:
 					if tool_id in [3,5]: _publish()
 				elif e[0]=="move":
 					_gesture("move",e[1],e[2])
-					move_press(p)
+					if tool_id == 0 and _cut_draw_held: _resume_cut_draw()
+					move_press(p, int(e[3]) if e.size() > 3 else -1)
+					if dragging and _slow_cut and start != p:
+						if _cut_draw_held: _resume_cut_draw()
+						var origin := start / get_viewport().get_visible_rect().size
+						bridge.bladeGuide(origin.x,origin.y,e[1],e[2])
 				else:
 					_gesture("up",e[1],e[2])
 					if not owns_remote("pull") and pull.held: pull.move(p)
 					release_press()
-					if _cut_draw_held: _resume_cut_draw()
+					if _slow_cut: bridge.clearBlade()
+					if dragging and not _slow_cut and tool_id == 1 and e.size() > 3 and not hair_cut._running:
+						var origin := start / get_viewport().get_visible_rect().size
+						_blade_fx_ms = int(bridge.bladeRelease(origin.x,origin.y,e[1],e[2],e[3]))
+					if _cut_draw_held and _blade_fx_ms == 0: _resume_cut_draw()
 					if dragging:
 						dragging=false
 						tip=p
 						finish_stroke()
+					_blade_fx_ms = 0
 					_publish()
 			"orbit":
 				cancel()

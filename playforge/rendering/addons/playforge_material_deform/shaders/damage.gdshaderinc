@@ -8,7 +8,7 @@ uniform bool deform_damage_enabled = true;
 uniform int cut_count = 0;
 uniform float closure[MSD_MAX_CUTS];
 uniform vec4 bounds[MSD_MAX_CUTS]; // bind-space bounding spheres
-uniform vec4 paths[MSD_PATH_POINTS]; // 9 evenly spaced points per stroke, w = arc length
+uniform vec4 paths[MSD_PATH_POINTS]; // 9 points, first w < 0 impact, = 0 swipe, > 0 progressive arc
 
 // Material shaders may project the endpoints before testing a cloth stroke.
 float msd_segment_distance_squared(vec3 p, vec3 a, vec3 ab, out float t, out vec3 rel) {
@@ -65,10 +65,13 @@ vec3 msd_dent(vec3 bind_pos, vec3 n) {
 // Signed distance to the frayed edge. The material owns pattern projection and shading.
 float msd_cut_lip(float arc, float total, float side, float repair, int cut, float nearest,
 		out float s, out float width) {
-	s = arc + float(cut) * 1.317;
+	bool progressive = paths[cut * MSD_PATH_SAMPLES].w > 0.0;
+	s = progressive ? arc : arc + float(cut) * 1.317;
 	float u = arc / total;
 	float taper = pow(max(4.0 * u * (1.0 - u), 0.0), 0.72);
-	width = 0.5 * min(0.029, (total / 0.70) * 0.115) * taper * (1.0 - repair);
+	// Progressive width depends only on distance from the original touch.
+	width = (progressive ? 0.0145 * smoothstep(0.0, 0.04, arc)
+		: 0.5 * min(0.029, (total / 0.70) * 0.115) * taper) * (1.0 - repair);
 	float drift = msd_fiber_noise(s * 58.0) * 0.22;
 	float fray = msd_fiber_noise(s * 119.0 + side * 4.0) * 0.27
 		+ msd_fiber_noise(s * 383.0 + side * 9.0) * 0.16;
@@ -97,7 +100,8 @@ void msd_stroke_cut(float nearest, float arc, float side, float total, int cut, 
 		inout float overlap, inout float edge, inout float along, inout float offset, inout float half_width) {
 	float s, width;
 	float distance_to_lip = msd_cut_lip(arc, total, side, repair, cut, nearest, s, width);
-	overlap += 1.0 - smoothstep(-0.005, 0.001, distance_to_lip);
+	float coverage = 1.0 - smoothstep(-0.005, 0.001, distance_to_lip);
+	overlap = paths[cut * MSD_PATH_SAMPLES].w > 0.0 ? max(overlap, coverage) : overlap + coverage;
 	if (distance_to_lip < edge) {
 		edge = distance_to_lip;
 		along = s;

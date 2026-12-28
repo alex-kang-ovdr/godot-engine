@@ -13,6 +13,7 @@ func check(ok: bool, label: String) -> void:
 		failed = true
 
 func run() -> void:
+	_test_reveal_variants()
 	_test_shared_panel_hinge()
 	_test_disconnected_piece_hinge()
 	_test_seam_edge_preference()
@@ -53,3 +54,14 @@ func _test_seam_edge_preference() -> void:
 	var hinge := RepairFold.piece_hinge(vertices, ids, depth)
 	check(hinge.pivot.distance_to(Vector3(0.5, 0, 0)) < 0.0001, "folded panel should retain the shared intact seam pivot")
 	check(absf(hinge.axis.dot(Vector3.RIGHT)) > 0.999, "folded panel should use its shared seam as axis")
+
+func _test_reveal_variants() -> void:
+	var source := ShaderMaterial.new()
+	source.shader = Shader.new()
+	source.shader.code = "shader_type spatial;\nvoid fragment() {\n ALBEDO = vec3(1.0);\n}"
+	var tie := RepairFold.material_for(source)
+	var armor := RepairFold.material_for(source, true)
+	check(armor.shader != tie.shader, "triangle reveal leaked into smooth fold")
+	check(armor.shader == RepairFold.material_for(source, true).shader, "armor shader cache missed")
+	check(armor.shader.code.contains("#define ARMOR_TRIANGLES"), "missing per-face reveal")
+	check(not tie.shader.code.contains("#define ARMOR_TRIANGLES"), "tie must keep smooth reveal")

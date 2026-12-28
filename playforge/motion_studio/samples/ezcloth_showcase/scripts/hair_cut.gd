@@ -45,8 +45,13 @@ var _pending_parts := []
 var _pending_meshes := {}
 var _last_prepare_frame := -1
 var _slice_frame := -1
+var _fx_until := 0
+var _burst_deadline := 0
+var _release_frame := -1
 var _slices_this_frame := 0
 var _running := false
+var _gesture := {}
+var _slice_usec := Profile.SLICE_USEC
 signal stroke_finished(hit: bool)
 signal repair_revealed
 signal _slice_ready
@@ -56,7 +61,7 @@ var _slice_channel: JavaScriptObject
 func _resume_cut(_args: Array) -> void:
 	_slice_ready.emit()
 
-func enqueue_stroke(cam: Camera3D, start: Vector2, end: Vector2) -> void:
+func enqueue_stroke(cam: Camera3D, start: Vector2, end: Vector2, fx_ms := 0, gesture := {}) -> void:
 	if start.distance_to(end) < 4: return
 	var view := Camera3D.new()
 	view.projection = cam.projection
@@ -69,7 +74,7 @@ func enqueue_stroke(cam: Camera3D, start: Vector2, end: Vector2) -> void:
 	actor.add_child(view)
 	view.top_level = true
 	view.global_transform = cam.global_transform
-	_queue.append([view,start,end])
+	_queue.append([view,start,end,Time.get_ticks_msec()+fx_ms if fx_ms > 0 else 0,gesture])
 	if not _running: _drain()
 
 func _drain() -> void:
@@ -81,8 +86,15 @@ func _drain() -> void:
 		_slice_channel.port1.onmessage = _resume_callback
 	while not _queue.is_empty():
 		var request: Array = _queue.pop_front()
+		_fx_until = request[3]
+		_gesture = request[4]
+		_slice_usec = Profile.SLICE_USEC if _gesture.is_empty() else 1500
 		_cancelled = false
-		_deadline = Time.get_ticks_usec() + Profile.SLICE_USEC
+		_deadline = Time.get_ticks_usec() + _slice_usec
+		# Never start an extra preparation slice after 7.5 ms, even if a
+		# single upload stalls or the browser delays a MessageChannel task.
+		_burst_deadline = _deadline + 2 * Profile.SLICE_USEC
+		_release_frame = Engine.get_process_frames()
 		# All surfaces see the same skeleton even if the animation advances.
 		for s in _surfaces:
 			var skin: Skin = s.node.skin
@@ -109,6 +121,7 @@ func _drain() -> void:
 		_slice_channel.port2.close()
 		_slice_channel = null
 	_resume_callback = null
+	_gesture = {}
 	_running = false
 
 func _next_frame() -> bool:
@@ -120,7 +133,16 @@ func _next_frame() -> bool:
 		_slices_this_frame = 0
 	# MessageChannel tasks can otherwise run back to back until the browser
 	# misses a draw. Leave room for the active pose and mesh submission.
-	if _resume_callback and _slices_this_frame < 2:
+	# Use the spare submission slot during the held tick. Once rendering
+	# resumes, keep the normal two-task cap even if a GPU fence is pending.
+	var tasks := 2
+	if _fx_until > 0 and Time.get_ticks_msec() < _fx_until:
+		if frame == _release_frame and not RenderingServer.render_loop_enabled:
+			tasks = 3 if Time.get_ticks_usec() < _burst_deadline else 0
+		elif _deadline and Time.get_ticks_usec() - _deadline > Profile.SLICE_USEC:
+			# If an indivisible pack overran its slice, give the next draw priority.
+			tasks = 0
+	if _resume_callback and _slices_this_frame < tasks:
 		_slices_this_frame += 1
 		_slice_channel.port2.postMessage(0)
 		await _slice_ready
@@ -128,7 +150,7 @@ func _next_frame() -> bool:
 		await actor.get_tree().process_frame
 	if not is_instance_valid(actor) or not actor.is_inside_tree(): _cancelled = true
 	if not _cancelled:
-		_deadline = Time.get_ticks_usec() + Profile.SLICE_USEC
+		_deadline = Time.get_ticks_usec() + _slice_usec
 	return not _cancelled
 
 func setup(a) -> void:
@@ -198,7 +220,7 @@ func _warm_materials() -> void:
 	for s in _surfaces:
 		s.grow = s.group_cards or s.node.name == "M16_WaistCloth"
 		var source: ShaderMaterial = s.original.surface_get_material(s.slot)
-		s.fold_material = _growth_material(source) if s.grow else Fold.material_for(source)
+		s.fold_material = _growth_material(source) if s.grow else Fold.material_for(source, _is_shogun)
 		s.bind_arrays = s.arr.duplicate(true)
 		s.bind_mesh = s.original
 		if OS.has_feature("web") and s.grow:
@@ -444,7 +466,9 @@ func _restore_meshes() -> void:
 		if s.bind_mesh != s.original:
 			s.bind_mesh = s.original
 			s.bind_arrays = s.original.surface_get_arrays(s.slot)
-		s.arr = s.bind_arrays.duplicate()
+		# Clipping appends to packed arrays in place. A shallow copy would
+		# grow the cached bind vertices but leave orig_owners unchanged.
+		s.arr = s.bind_arrays.duplicate(true)
 		s.ids = s.arr[Mesh.ARRAY_INDEX]
 		s.owners = s.orig_owners.duplicate()
 	for f in hanging_flaps:
@@ -643,9 +667,12 @@ func _classify_strip_cut(id: int, cam: Camera3D, start: Vector2, end: Vector2, b
 	var hinge_w := (hinge_sum / float(hinge_n)) if hinge_n > 0 else cut_mid_w
 	return {"partial": true, "hinge_world": hinge_w, "hinge_side": hinge_side}
 
-func stroke(cam: Camera3D, start: Vector2, end: Vector2) -> bool:
+func stroke(cam: Camera3D, start: Vector2, end: Vector2, gesture := {}) -> bool:
 	if _running: return false
-	return _stroke.call(cam,start,end)
+	_gesture = gesture
+	var hit: bool = _stroke.call(cam,start,end)
+	_gesture = {}
+	return hit
 
 func _stroke(cam: Camera3D, start: Vector2, end: Vector2) -> bool:
 	if start.distance_to(end) < 4: return false
@@ -680,11 +707,15 @@ func _cut(cam: Camera3D, start: Vector2, end: Vector2) -> bool:
 	# 기존 절단선의 연결 폭을 먼저 갱신한다.
 	if _sever_hanging_flaps(cam, start, end):
 		return true
+	if not _gesture.is_empty():
+		if _gesture.faces >= Profile.FACE_TARGET: return false
+		if not _is_shogun and _gesture.counts.get("hair",0) >= Profile.STROKE_LIMITS.hair: return false
 	if _is_shogun:
 		return await _stroke_shogun(cam, start, end)
 	var selected := {}
 	var blade := (end-start).normalized()
 	for id in hair.strands.size():
+		if not _gesture.is_empty() and _gesture.lanes.has(id): continue
 		var st: Dictionary = hair.strands[id]
 		# Protect the occluded fringe from strokes on the back of the head.
 		var facing := cam.global_basis.z.dot(actor.global_basis.z)
@@ -973,7 +1004,7 @@ func _rebuild_hair(node: MeshInstance3D, original: ArrayMesh) -> void:
 				data = data.duplicate()
 				data[Mesh.ARRAY_INDEX] = _lod_indices[node][idx]
 		# Packing and uploading a surface cannot be interrupted midway.
-		if _deadline and Time.get_ticks_usec() + Profile.SLICE_USEC / 2 >= _deadline:
+		if _deadline and Time.get_ticks_usec() + _slice_usec / 2 >= _deadline:
 			if not await _next_frame(): return
 		mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES,data,[],{},fmt)
 		mesh.surface_set_material(idx,mat)
@@ -984,7 +1015,7 @@ func _rebuild_hair(node: MeshInstance3D, original: ArrayMesh) -> void:
 		if _resume_callback and not _cancelled:
 			await actor.get_tree().process_frame
 			if not is_instance_valid(actor) or not actor.is_inside_tree(): _cancelled = true
-			_deadline = Time.get_ticks_usec() + Profile.SLICE_USEC
+			_deadline = Time.get_ticks_usec() + _slice_usec
 	else: node.mesh = mesh
 
 func _skin_poses(skin: Skin) -> Array[Transform3D]:
@@ -1171,6 +1202,11 @@ func _category(id: int) -> String:
 # surface, including cards shared by multiple materials.
 func _plan(selected: Dictionary, cam: Camera3D, start: Vector2, blade: Vector2,
 		skins: Array = [], screens: Array = []) -> Array:
+	# All timed chords share one stroke budget. Existing flap openings
+	# are extended by _sever_hanging_flaps before reaching this planner.
+	if not _gesture.is_empty():
+		for id in selected.keys():
+			if _gesture.lanes.has(id): selected.erase(id)
 	var order := selected.keys()
 	order.sort_custom(func(a,b): return selected[a].along < selected[b].along if selected[a].along != selected[b].along else a < b)
 	var counts := {}
@@ -1226,8 +1262,8 @@ func _plan(selected: Dictionary, cam: Camera3D, start: Vector2, blade: Vector2,
 			hits.append(k)
 		if not lanes.is_empty():
 			plan.append({"surface":s,"xyz":xyz,"points":points,"distances":distances,"lanes":lanes,"hits":hits})
-	var used := 0
-	counts.clear()
+	var used: int = _gesture.get("faces",0)
+	counts = _gesture.get("counts",{})
 	for id in order:
 		if not selected.has(id): continue
 		var category := _category(id)
@@ -1237,6 +1273,9 @@ func _plan(selected: Dictionary, cam: Camera3D, start: Vector2, blade: Vector2,
 			continue
 		counts[category] = n+1
 		used += costs[id]
+		if not _gesture.is_empty():
+			_gesture.lanes[id] = true
+			_gesture.faces = used
 	return plan
 
 func _split_surface(job: Dictionary, cam: Camera3D, start: Vector2, blade: Vector2, selected: Dictionary, broken: Dictionary) -> bool:
@@ -1484,7 +1523,7 @@ func _split_surface(job: Dictionary, cam: Camera3D, start: Vector2, blade: Vecto
 			p_flags |= (Mesh.ARRAY_CUSTOM_RGBA_FLOAT if custom_stride == 4 else Mesh.ARRAY_CUSTOM_RGB_FLOAT) << Mesh.ARRAY_FORMAT_CUSTOM0_SHIFT
 		if info.has("seam"):
 			p_flags |= Mesh.ARRAY_FLAG_USE_DYNAMIC_UPDATE
-		if _deadline and Time.get_ticks_usec() + Profile.SLICE_USEC / 2 >= _deadline:
+		if _deadline and Time.get_ticks_usec() + _slice_usec / 2 >= _deadline:
 			if not await _next_frame(): return false
 		mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, data, [], {}, p_flags)
 		mesh.surface_set_material(0, s.mat)

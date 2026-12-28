@@ -1,9 +1,10 @@
 // Measure browser responsiveness and Godot submissions separately. Run with
-// node tests/cutting_frame_budget.cjs http://127.0.0.1:8936/ [--software]
+// node tests/cutting_frame_budget.cjs http://127.0.0.1:8936/ [--software] [--fast]
 const {chromium} = require('playwright-core');
 const assert = require('node:assert/strict');
 
 (async () => {
+  const fast = process.argv.includes('--fast');
   const soft = process.argv.includes('--software');
   const browser = await chromium.launch({channel:'chrome', headless:true, args:soft
     ? ['--use-angle=swiftshader','--enable-unsafe-swiftshader']
@@ -34,6 +35,12 @@ const assert = require('node:assert/strict');
       const ext = gl.getExtension('WEBGL_debug_renderer_info');
       const samples = window.samples = {browser:[],draw:[]};
       let phase = 'idle', last = performance.now(), draw = last;
+      const blade = CutBridge.bladeRelease;
+      if (blade) CutBridge.bladeRelease = function(...args) {
+        const ms = blade.apply(this,args);
+        window.bladeTiming = {gesture:args[4],effect:ms};
+        return ms;
+      };
       const submit = CutBridge.cutSubmitted;
       CutBridge.cutSubmitted = function() {
         const now = performance.now();
@@ -58,14 +65,20 @@ const assert = require('node:assert/strict');
     const mark = name => frame.evaluate(k=>mark(k),name);
     await page.waitForTimeout(3800);
     await mark('drag');
-    for(let i=0;i<=9;i++){
-      const x=box.x+box.width*(.12+.79*i/9),y=box.y+box.height*(.38-.02*i/9);
+    const steps = fast ? 3 : 9;
+    for(let i=0;i<=steps;i++){
+      const x=box.x+box.width*(.12+.79*i/steps),y=box.y+box.height*(.38-.02*i/steps);
       await cdp.send('Input.dispatchTouchEvent',{type:i?'touchMove':'touchStart',touchPoints:[{id:1,x,y}]});
-      await page.waitForTimeout(45);
+      await page.waitForTimeout(fast ? 12 : 45);
     }
     await mark('release');
+    const released=Date.now();
     await cdp.send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]});
     await page.waitForFunction(()=>lab.links<lab.total);
+    const elapsed=Date.now()-released;
+    const timing=await frame.evaluate(()=>window.bladeTiming);
+    console.log('blade',timing,'observed cut after ms',elapsed);
+    if(fast) assert(timing?.effect>0,'fast release missed its effect');
     console.log('cut',await page.evaluate(()=>[lab.links,lab.total]));
     await mark('waiting');
     await page.waitForFunction(()=>lab.links===lab.total);

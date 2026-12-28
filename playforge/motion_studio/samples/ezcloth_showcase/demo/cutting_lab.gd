@@ -121,6 +121,15 @@ var span := 1.0
 var elapsed := 0.0
 var paused := false
 var dragging := false
+const CUT_INTERVAL_MS := 300
+const TEAR_INTERVAL_MS := 100
+var _drag_started := 0
+var _next_cut := 0
+var _slow_cut := false
+var _slow_hit := false
+var _stroke_budget := {}
+var _preview_at := 0
+var _preview_tip := Vector2.INF
 var start := Vector2.ZERO
 var tip := Vector2.ZERO
 var feedback := ""
@@ -498,16 +507,41 @@ func waist_view() -> void:
 func _damage_changed() -> void:
 	hud.queue_redraw()
 
-func finish_stroke() -> bool:
-	return stroke_at(TOOLS[tool_id], camera, start, tip)
+func _slow_segment(final: bool) -> void:
+	# A stationary blade never repeats a cut. The next chord starts exactly
+	# at the endpoint of the previous chord, including after a direction change.
+	if start.distance_to(tip) < (3.0 if tool_id == 0 else 4.0): return
+	var hit := stroke_at(TOOLS[tool_id], camera, start, tip, _stroke_budget)
+	_slow_hit = _slow_hit or hit
+	_segment_feedback(start, tip, final)
+	start = tip
+	_preview_tip = tip
+	if hit: _damage_changed()
 
-func stroke_at(tool: String, cam: Camera3D, first: Vector2, last: Vector2) -> bool:
+func _segment_feedback(_a: Vector2, _b: Vector2, _final: bool) -> void:
+	pass
+
+func _slow_tick(now: int) -> void:
+	if not dragging or not _slow_cut or now < _next_cut: return
+	# Stay on the original time grid. Never replay stale ticks after a stall.
+	var interval := TEAR_INTERVAL_MS if tool_id == 0 else CUT_INTERVAL_MS
+	_next_cut += (1 + int((now-_next_cut)/interval))*interval
+	_slow_segment(false)
+
+func finish_stroke() -> bool:
+	if not _slow_cut: return stroke_at(TOOLS[tool_id], camera, start, tip)
+	_slow_segment(true)
+	if tool_id == 0: suit.cancel_preview()
+	_slow_cut = false
+	return _slow_hit
+
+func stroke_at(tool: String, cam: Camera3D, first: Vector2, last: Vector2, gesture := {}) -> bool:
 	if tool == "hair":
 		# 통합 커팅: 이브 넥타이와 헤어/허리천/갑옷 장식 등 모든 EzCloth 부위를 한 번에 판정한다.
 		var tie_hit: bool = tie.stroke(cam, first, last) if tie.available else false
-		var cut_hit: bool = hair_cut.stroke(cam, first, last)
+		var cut_hit: bool = hair_cut.stroke(cam, first, last, gesture)
 		return tie_hit or cut_hit
-	return suit.stroke(cam, first, last)
+	return suit.stroke(cam, first, last, not gesture.is_empty())
 
 func set_wind(values:Array) -> void:
 	if values.size()!=5: return
@@ -724,6 +758,14 @@ func begin_press(p:Vector2) -> void:
 		if not owns_remote(tool): begin_hold(tool, camera, p)
 	else:
 		dragging=true
+		_drag_started = Time.get_ticks_msec()
+		if tool_id == 0: suit.begin_pick(p,camera)
+		_next_cut = _drag_started + (TEAR_INTERVAL_MS if tool_id == 0 else CUT_INTERVAL_MS)
+		_slow_cut = false
+		_slow_hit = false
+		_stroke_budget = {}
+		_preview_at = 0
+		_preview_tip = Vector2.INF
 	start=p
 	tip=p
 
@@ -733,13 +775,31 @@ func release_press() -> void:
 	for tool in ["pull", "water", "press"]:
 		if not owns_remote(tool): release_hold(tool)
 
-func move_press(p:Vector2) -> void:
+func move_press(p:Vector2, elapsed_ms := -1) -> void:
 	if turntable.drag_pointer(p):
 		set_turn(turntable.rotation_degrees.y)
 	elif orbiting: orbit(p-tip)
 	elif pressure.held and not owns_remote("press"): pressure.move(camera,p)
 	elif not owns_remote("pull") and not pull_target().is_empty(): move_pull(camera,p)
-	elif dragging and tool_id==0: last_preview=suit.preview(camera,start,p)
+	elif dragging and tool_id in [0,1]:
+		var now := Time.get_ticks_msec()
+		var age := elapsed_ms if elapsed_ms >= 0 else now-_drag_started
+		var size := get_viewport().get_visible_rect().size
+		var travel := start.distance_to(p)/minf(size.x,size.y)
+		var slow_age := 32 if tool_id == 0 else 120
+		var min_travel := 0.008 if tool_id == 0 else 0.015
+		if not _slow_cut and age >= slow_age and travel >= min_travel and travel*1000.0 < age and (tool_id != 0 or start.distance_to(p) >= 3.0):
+			_slow_cut = true
+			_stroke_budget = {"lanes":{}, "counts":{}, "faces":0}
+			if tool_id == 0:
+				# Commit the first deliberate movement immediately, then resume 10 Hz.
+				tip = p
+				_slow_segment(false)
+				_next_cut = now + TEAR_INTERVAL_MS
+		if tool_id == 0 and now >= _preview_at and _preview_tip.distance_to(p) >= 3.0:
+			last_preview = suit.preview(camera,start,p,_slow_cut)
+			_preview_at = now + 33
+			_preview_tip = p
 	tip=p
 	hud.queue_redraw()
 
@@ -827,6 +887,8 @@ func _physics_process(dt: float) -> void:
 		var move:=Vector3(float(fly_keys.has("D"))-float(fly_keys.has("A")),
 			float(fly_keys.has("E"))-float(fly_keys.has("Q")),float(fly_keys.has("S"))-float(fly_keys.has("W")))
 		translate_camera(move.normalized()*dt*1.2)
+	if dragging and _slow_cut:
+		_slow_tick(Time.get_ticks_msec())
 	# Anim Speed only advances clip time. Physics keeps its fixed step at 0×.
 	_simulation_tick(dt)
 	if view_mode != 0 or constraint_mode != 0:
@@ -837,7 +899,9 @@ func _simulation_tick(dt: float) -> void:
 	water.advance(dt,paused)
 	pressure.advance(dt)
 	if pull.active or pull.held: pull.advance(dt)
-	if not paused and not dragging:
+	# A suit stroke uses one posed picking mesh. Only a live EzCloth
+	# cut needs motion between segments.
+	if not paused and (not dragging or (_slow_cut and tool_id == 1)):
 		if not pull.held and not pressure.held:
 			if not turntable.pointer_claimed and not water.held and not hair_pull.held and tie.grab_row < 0:
 				if spin != 0.0: set_turn(turntable.rotation_degrees.y + spin * dt)
@@ -857,6 +921,7 @@ func cancel() -> void:
 	fly_keys.clear()
 	release_press()
 	dragging = false
+	_slow_cut = false
 	last_preview = false
 	suit.cancel_preview()
 	hud.queue_redraw()

@@ -11,6 +11,10 @@ static func piece_hinge(v: PackedVector3Array, ids: PackedInt32Array, depth: Pac
 	var best := Vector2i(-1, -1)
 	var length := -1.0
 	for i in range(0, ids.size(), 3):
+		# A seam edge needs two shallow corners. Skip interior faces before
+		# walking their edges, preserving the original longest-edge tie break.
+		if depth[ids[i]]-shallow > 0.001 and (depth[ids[i+1]]-shallow > 0.001 or depth[ids[i+2]]-shallow > 0.001):
+			continue
 		for e in 3:
 			var a: int = ids[i+e]
 			var b: int = ids[i+(e+1)%3]
@@ -26,25 +30,29 @@ static func piece_hinge(v: PackedVector3Array, ids: PackedInt32Array, depth: Pac
 
 # Keep the original shader and uniforms for the intact mesh. Compile a
 # temporary variant once per source shader, including shaders without vertex().
-static func prewarm(source: ShaderMaterial) -> void:
+static func prewarm(source: ShaderMaterial, triangle_reveal := false) -> Shader:
 	var base := source.shader
-	if not _shaders.has(base):
+	var key := [base, triangle_reveal]
+	if not _shaders.has(key):
 		var code := base.code
 		if not base.resource_path.is_empty():
 			var prefix := base.resource_path.get_base_dir() + "/"
 			code = code.replace('#include "', '#include "' + prefix).replace(prefix + "res://","res://")
 		var call := "repair_reveal = repair_fold(VERTEX, NORMAL, TANGENT, BINORMAL, CUSTOM2, CUSTOM3);"
 		var marker := "void vertex() {"
-		if not code.contains(marker): code += "\nvoid vertex() {\n}\n"
+		if not code.contains(marker):
+			# The reveal varying must be declared before fragment() reads it.
+			code = code.replace("void fragment() {", "void vertex() {\n}\nvoid fragment() {")
 		var shader := Shader.new()
 		code = code.replace("void fragment() {","void fragment() {\n	if (repair_reveal < 0.0) discard;")
-		shader.code = code.replace(marker, FoldCode.code + "\n" + marker + "\n" + call)
-		_shaders[base] = shader
+		var variant := "#define ARMOR_TRIANGLES\n" if triangle_reveal else ""
+		shader.code = code.replace(marker, variant + FoldCode.code + "\n" + marker + "\n" + call)
+		_shaders[key] = shader
+	return _shaders[key]
 
-static func material_for(source: ShaderMaterial) -> ShaderMaterial:
-	prewarm(source)
+static func material_for(source: ShaderMaterial, triangle_reveal := false) -> ShaderMaterial:
 	var mat := source.duplicate() as ShaderMaterial
-	mat.shader = _shaders[source.shader]
+	mat.shader = prewarm(source, triangle_reveal)
 	return mat
 
 # Work is split across the existing repair delay, including on single-threaded
@@ -134,10 +142,14 @@ func _batch() -> void:
 		var end := mini(_cursor+1024,_remap.size())
 		if _cursor == 0: buf.resize(buf.size()+_remap.size()*stride)
 		var base: int = _src[_slot].size() if _tie_row >= 0 else 0
-		for i in range(_cursor,end):
-			var source := _remap[i]*stride
-			var target := base+i*stride
-			for k in stride: buf[target+k] = original[source+k]
+		if stride == 1:
+			for i in range(_cursor,end):
+				buf[base+i] = original[_remap[i]]
+		else:
+			for i in range(_cursor,end):
+				var source := _remap[i]*stride
+				var target := base+i*stride
+				for k in stride: buf[target+k] = original[source+k]
 		_data[_slot] = buf
 		_cursor = end
 		if end == _remap.size():
@@ -212,6 +224,8 @@ func _write_ids(face_ids: PackedInt32Array, first: int, end: int) -> void:
 		var finish := clampi(ceili((piece_delay+piece_span)*STEPS),1,STEPS)
 		_piece.bands[finish] = face_ids
 	var axis: Vector3 = _hinge.axis
+	var pivot: Vector3 = _hinge.pivot
+	var depths: PackedFloat32Array = _piece.depth
 	for i in range(first,end,3):
 		for k in 3:
 			var j := face_ids[i+k]
@@ -222,9 +236,9 @@ func _write_ids(face_ids: PackedInt32Array, first: int, end: int) -> void:
 				var t := Vector3(tangents[4*j],tangents[4*j+1],tangents[4*j+2])
 				t = (t-normal*t.dot(normal)).normalized()
 				var frame := Basis(t,normal.cross(t),normal).transposed()
-				var r: Vector3 = frame * (v[j]-_hinge.pivot)
+				var r: Vector3 = frame * (v[j]-pivot)
 				# Pack normalized reveal depth into the unit axis length.
-				var depth := clampf(float(_piece.depth[j]) - (piece_delay if _tie_row >= 0 else 0.0),0.0,1.0)
+				var depth := clampf(depths[j] - (piece_delay if _tie_row >= 0 else 0.0),0.0,1.0)
 				var h := (frame * axis).normalized() * (1.0+depth)
 				_radial.append(r.x)
 				_radial.append(r.y)

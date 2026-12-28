@@ -48,11 +48,21 @@ var _rest: PackedVector3Array
 var _indices: PackedInt32Array
 var _bones: PackedInt32Array
 var _weights: PackedFloat32Array
-var _picker: TriangleMesh
+var _picker: Array[AABB] = []
 var _posed: PackedVector3Array
 var _paths := PackedVector4Array()
 var _bounds := PackedVector4Array()
 var _start := Vector2.INF
+# A frozen pose is partitioned into consecutive face ranges for touch picking.
+const BLOCK_FACES := 96
+var _block_bounds: Array[Dictionary] = []
+var _chunks: Array[TriangleMesh] = []
+var _palette: Array[Transform3D] = []
+var _skinned := PackedByteArray()
+var _trail_slots := 0
+var _trail := PackedVector3Array()
+var _trail_slot := -1
+var _trail_tip := Vector2.INF
 
 # 바인드 정점 좌표(xyz)와 정점별 갑옷 마스크(w: 1=갑옷, 0=천)를 CUSTOM0 RGBA float 배열로 패킹한다.
 static func _pack_custom0(verts: PackedVector3Array, armor_flags: PackedFloat32Array) -> PackedFloat32Array:
@@ -385,6 +395,7 @@ func setup(actor) -> void:
 	reset()
 	if actor.source == "shogun":
 		_setup_shogun(actor)
+		_index_blocks()
 		return
 	if not SUITS.has(actor.source):
 		return
@@ -500,6 +511,7 @@ func setup(actor) -> void:
 		copy.surface_set_material(surface, mat)
 		copy.surface_set_name(surface, src.surface_get_name(surface))
 	_body.mesh = copy
+	_index_blocks()
 	if _material.get_shader_parameter("has_skin"):
 		abdomen.setup(_body,_rig,_material,actor.source)
 		_material.set_shader_parameter("has_abdomen",abdomen.node!=null)
@@ -665,7 +677,8 @@ func rebuild_shogun_picker() -> void:
 				_indices.append(a + base)
 				_indices.append(b + base)
 				_indices.append(c + base)
-	_picker = null
+	_picker.clear()
+	_index_blocks()
 
 func reset() -> void:
 	count = 0
@@ -713,7 +726,13 @@ func advance(dt: float) -> void:
 	elif _ages[_active[0]] >= HOLD: _set_closure(_closure)
 
 func cancel_preview() -> void:
-	_picker = null
+	_chunks.clear()
+	_palette.clear()
+	_trail_slots = 0
+	_trail.clear()
+	_trail_slot = -1
+	_trail_tip = Vector2.INF
+	_picker.clear()
 	_start = Vector2.INF
 	if _material:
 		_upload(_paths,_bounds,_limit())
@@ -725,12 +744,17 @@ func _upload(paths: PackedVector4Array, bounds: PackedVector4Array, size: int) -
 	for mat in materials:
 		Deform.cuts(mat, paths, bounds, size)
 
-func preview(camera: Camera3D, start: Vector2, end: Vector2) -> bool:
-	return _draw(camera, start, end, false)
+func preview(camera: Camera3D, start: Vector2, end: Vector2, continuous := false) -> bool:
+	return _draw(camera, start, end, false, continuous)
 
-func stroke(camera: Camera3D, start: Vector2, end: Vector2) -> bool:
-	var success := _draw(camera, start, end, true)
-	cancel_preview()
+func stroke(camera: Camera3D, start: Vector2, end: Vector2, continuous := false) -> bool:
+	var success := _draw(camera, start, end, true, continuous)
+	if continuous:
+		# Keep the posed picker until release. Updating the material commits
+		# the chord without skinning the same suit again for the next one.
+		_upload(_paths,_bounds,_limit())
+	else:
+		cancel_preview()
 	return success
 
 func _next_slot() -> int:
@@ -759,36 +783,60 @@ func puncture(center:Vector3,radius:float) -> void:
 	_commit(slot,paths,bounds)
 	cancel_preview()
 
-func _draw(camera: Camera3D, start: Vector2, end: Vector2, commit: bool) -> bool:
+func _draw(camera: Camera3D, start: Vector2, end: Vector2, commit: bool, continuous := false) -> bool:
 	if not _material or not is_instance_valid(_body):
 		return false
-	if start.distance_to(end) < 4.0:
-		cancel_preview()
+	if start.distance_to(end) < (3.0 if continuous else 4.0):
+		if continuous: _upload(_paths,_bounds,_limit())
+		else: cancel_preview()
 		return false
-	if not _picker or start != _start or _shogun_meshes_changed():
+	if _picker.is_empty() or (not continuous and start != _start) or _shogun_meshes_changed():
 		_snapshot()
 		_start = start
 	var line := _trace(camera, start, end)
 	if line.size() < 2:
 		_upload(_paths,_bounds,_limit())
 		return false
-	var distances := PackedFloat32Array([0.0])
+	# A stroke crossing empty space or a different garment starts a new
+	# slot. Never join surfaces just because their projections overlap.
+	var extend := continuous and _trail_slot >= 0 and start == _trail_tip \
+			and _active.has(_trail_slot) and _trail[-1].distance_squared_to(line[0]) < 0.000004
+	var arc_start := 0.0
+	if continuous:
+		# Never redistribute old samples when the tip moves. Carry the exact
+		# endpoint and fiber phase into each additional block of eight chords.
+		arc_start = 0.00001
+		if extend:
+			arc_start = _paths[_trail_slot*SAMPLES].w
+			if _trail.size() == SAMPLES:
+				arc_start = _paths[(_trail_slot+1)*SAMPLES-1].w
+				extend = false
+		if not extend and _trail_slots >= MAX_CUTS: return false
+		var points := _trail.duplicate() if extend else PackedVector3Array([line[0]])
+		if points[-1].distance_to(line[-1]) < 0.002: return false
+		points.append(line[-1])
+		line = points
+	var distances := PackedFloat32Array([arc_start])
 	var box := AABB(line[0], Vector3.ZERO)
 	for i in range(1, line.size()):
 		distances.append(distances[i-1] + line[i].distance_to(line[i-1]))
 		box = box.expand(line[i])
 	var length := distances[-1]
-	if length < 0.018:
+	if length < (0.002 if continuous else 0.018):
 		_upload(_paths,_bounds,_limit())
 		return false
 	var paths := _paths.duplicate()
 	var bounds := _bounds.duplicate()
-	var slot := _next_slot()
+	var slot := _trail_slot if extend else _next_slot()
 	var center := box.get_center()
 	bounds[slot] = Vector4(center.x, center.y, center.z, box.size.length() * 0.5 + 0.07)
 	var segment := 1
 	for i in SAMPLES:
-		# Trim both ends by equal arc length, including around curved limbs.
+		if continuous:
+			var j := mini(i,line.size()-1)
+			var point := line[j]
+			paths[slot*SAMPLES+i] = Vector4(point.x,point.y,point.z,distances[j])
+			continue
 		var arc := length * LENGTH_SCALE * i / (SAMPLES - 1)
 		var d := length * (1.0-LENGTH_SCALE)*0.5 + arc
 		while segment < line.size()-1 and distances[segment] < d:
@@ -798,7 +846,18 @@ func _draw(camera: Camera3D, start: Vector2, end: Vector2, commit: bool) -> bool
 		paths[slot*SAMPLES+i] = Vector4(p.x, p.y, p.z, arc)
 	if commit:
 		last_hit_armor = (_last_trace_hits > 0 and _last_trace_armor_hits * 2 >= _last_trace_hits)
-		_commit(slot,paths,bounds)
+		if extend:
+			_paths = paths
+			_bounds = bounds
+			_ages[slot] = 0.0
+			_closure[slot] = 0.0
+		else:
+			_commit(slot,paths,bounds)
+		if continuous:
+			_trail_tip = end
+			_trail_slot = slot
+			if not extend: _trail_slots += 1
+			_trail = line
 	else:
 		_upload(paths,bounds,maxi(slot+1,_limit()))
 		var live := _closure.duplicate()
@@ -806,49 +865,108 @@ func _draw(camera: Camera3D, start: Vector2, end: Vector2, commit: bool) -> bool
 		_set_closure(live)
 	return true
 
-func _snapshot() -> void:
-	# Only the suit and lace are skinned on CPU. This works with the headless renderer
-	# too, where bake_mesh_from_current_skeleton_pose has no rendering skin.
-	if _shogun_meshes_changed():
-		rebuild_shogun_picker()
-	if _pick_rest.is_empty() or _indices.is_empty():
-		_picker = TriangleMesh.new()
-		return
-	var skin := _body.skin
-	var palette: Array[Transform3D] = []
-	for i in skin.get_bind_count():
-		var bone := skin.get_bind_bone(i)
-		if bone < 0:
-			bone = _rig.find_bone(skin.get_bind_name(i))
-		palette.append(_rig.get_bone_global_pose(bone) * skin.get_bind_pose(i))
-	_posed.resize(_pick_rest.size())
+# A skinned point is a weighted average of its joint-transformed positions.
+# The union of the transformed per-joint boxes encloses every face in a block.
+func _index_blocks() -> void:
+	_block_bounds.clear()
+	if _pick_rest.is_empty(): return
 	@warning_ignore("integer_division")
 	var stride := _pick_bones.size() / _pick_rest.size()
-	for v in _pick_rest.size():
-		var p := Vector3.ZERO
-		for k in range(v*stride, (v+1)*stride):
-			if _pick_weights[k] > 0.0:
-				p += (palette[_pick_bones[k]] * _pick_rest[v]) * _pick_weights[k]
-		_posed[v] = p
+	var seen := PackedInt32Array()
+	seen.resize(_pick_rest.size())
+	for first in range(0,_indices.size(),BLOCK_FACES*3):
+		var boxes := {}
+		for i in range(first,mini(first+BLOCK_FACES*3,_indices.size())):
+			var v := _indices[i]
+			if seen[v] == first+1: continue
+			seen[v] = first+1
+			var point := _pick_rest[v]
+			for k in range(v*stride,(v+1)*stride):
+				if _pick_weights[k] <= 0.0: continue
+				var joint := _pick_bones[k]
+				boxes[joint] = (boxes[joint] as AABB).expand(point) if boxes.has(joint) else AABB(point,Vector3.ZERO)
+		_block_bounds.append(boxes)
+
+func begin_pick(start: Vector2, camera: Camera3D = null) -> void:
+	_picker.clear()
+	_chunks.clear()
+	_palette.clear()
+	_start = start
+	if not _material or not is_instance_valid(_body): return
+	if _shogun_meshes_changed(): rebuild_shogun_picker()
+	if _block_bounds.is_empty(): return
+	var skin := _body.skin
+	for i in skin.get_bind_count():
+		var bone := skin.get_bind_bone(i)
+		if bone < 0: bone = _rig.find_bone(skin.get_bind_name(i))
+		_palette.append(_rig.get_bone_global_pose(bone) * skin.get_bind_pose(i))
+	_posed.resize(_pick_rest.size())
+	_skinned.resize(_pick_rest.size())
+	_skinned.fill(0)
+	_chunks.resize(_block_bounds.size())
+	for boxes in _block_bounds:
+		var bounds := AABB()
+		var initial := true
+		for joint in boxes:
+			var box: AABB = _palette[joint] * boxes[joint]
+			bounds = box if initial else bounds.merge(box)
+			initial = false
+		_picker.append(bounds.grow(0.001))
+	if camera:
+		var inv := _body.global_transform.affine_inverse()
+		_ray(inv * camera.project_ray_origin(start),(inv.basis * camera.project_ray_normal(start)).normalized())
+
+func _pick_batch(block: int) -> void:
+	var first := block*BLOCK_FACES*3
+	var stop := mini(first+BLOCK_FACES*3,_indices.size())
 	var triangles := PackedVector3Array()
-	triangles.resize(_indices.size())
-	for i in _indices.size():
-		triangles[i] = _posed[_indices[i]]
-	_picker = TriangleMesh.new()
-	_picker.create_from_faces(triangles)
+	triangles.resize(stop-first)
+	@warning_ignore("integer_division")
+	var stride := _pick_bones.size() / _pick_rest.size()
+	for i in range(first,stop):
+		var v := _indices[i]
+		if not _skinned[v]:
+			var p := Vector3.ZERO
+			for k in range(v*stride,(v+1)*stride):
+				if _pick_weights[k] > 0.0:
+					p += (_palette[_pick_bones[k]] * _pick_rest[v]) * _pick_weights[k]
+			_posed[v] = p
+			_skinned[v] = 1
+		triangles[i-first] = _posed[v]
+	var chunk := TriangleMesh.new()
+	chunk.create_from_faces(triangles)
+	_chunks[block] = chunk
+
+func _snapshot() -> void:
+	begin_pick(Vector2.INF)
+
+func _ray(origin: Vector3, direction: Vector3) -> Dictionary:
+	var best := {}
+	var nearest := INF
+	for i in _picker.size():
+		if _picker[i].intersects_ray(origin,direction) == null: continue
+		if not _chunks[i]: _pick_batch(i)
+		var hit := _chunks[i].intersect_ray(origin,direction)
+		if hit.is_empty(): continue
+		var d := origin.distance_squared_to(hit.position)
+		if d < nearest:
+			best = hit
+			best.face_index += i*BLOCK_FACES
+			nearest = d
+	return best
 
 func _trace(camera: Camera3D, start: Vector2, end: Vector2) -> PackedVector3Array:
 	# Keep the longest contiguous section. Don't bridge across empty space
 	# or between limbs which happen to overlap in screen space.
 	var inv := _body.global_transform.affine_inverse()
-	var steps := clampi(ceili(start.distance_to(end) / 4.0), 16, 256)
+	var steps := clampi(ceili(start.distance_to(end) / 4.0), 4, 256)
 	var best := PackedVector3Array()
 	var section := PackedVector3Array()
 	var best_armor := 0
 	var sec_armor := 0
 	for step in steps+1:
 		var screen := start.lerp(end, float(step) / steps)
-		var hit := _picker.intersect_ray(inv * camera.project_ray_origin(screen),
+		var hit := _ray(inv * camera.project_ray_origin(screen),
 			(inv.basis * camera.project_ray_normal(screen)).normalized())
 		if hit.is_empty():
 			if section.size() > best.size():
@@ -888,11 +1006,13 @@ func _trace(camera: Camera3D, start: Vector2, end: Vector2) -> PackedVector3Arra
 # without rebuilding a triangle picker for every droplet.
 func impact(camera:Camera3D,screen:Vector2,keep_pose:=false) -> Dictionary:
 	if not _material: return {}
-	if not keep_pose or not _picker or _shogun_meshes_changed(): _snapshot()
+	if not keep_pose or _picker.is_empty() or _shogun_meshes_changed(): _snapshot()
 	var inv:=_body.global_transform.affine_inverse()
-	var hit:=_picker.intersect_ray(inv * camera.project_ray_origin(screen),
+	var hit:=_ray(inv * camera.project_ray_origin(screen),
 		(inv.basis * camera.project_ray_normal(screen)).normalized())
-	if not keep_pose: _picker=null
+	if not keep_pose:
+		_picker.clear()
+		_chunks.clear()
 	if hit.is_empty(): return {}
 	var face:int=hit.face_index*3
 	var a:=_indices[face]

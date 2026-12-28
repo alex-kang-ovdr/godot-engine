@@ -34,7 +34,45 @@
   let cutGL;
   const draws = [];
   let fastFrames = 0;
+  let bladeStart = 0, guide, guideTime = -Infinity;
   window.CutBridge = {
+    // A single compositor line tracks the current chord between mesh updates.
+    bladeGuide(x,y,u,v) {
+      const now=performance.now();
+      if(now-guideTime<1000/30)return;
+      const dx=(u-x)*innerWidth,dy=(v-y)*innerHeight;
+      if(!guide){
+        guide=document.createElement('div');
+        guide.style.cssText='position:fixed;left:0;top:0;width:1px;height:2px;background:#a6fff1;opacity:.86;pointer-events:none;z-index:4;transform-origin:left center';
+        document.body.appendChild(guide);
+      }
+      guide.style.transform='translate('+(x*innerWidth)+'px,'+(y*innerHeight-1)+'px) rotate('+Math.atan2(dy,dx)+'rad) scaleX('+Math.hypot(dx,dy)+')';
+      guideTime=now;
+    },
+    clearBlade() { guide?.remove(); guide=null; guideTime=-Infinity; },
+    slowSegment() { this.clearBlade(); },
+    // Use browser event time, even if several samples drain on the same tick.
+    bladeRelease(x, y, u, v, elapsed) {
+      const dx=(u-x)*innerWidth, dy=(v-y)*innerHeight;
+      const length=Math.hypot(dx,dy);
+      if (!(elapsed >= 0 && elapsed <= 700 && length >= 24 &&
+            length >= Math.min(innerWidth,innerHeight)*elapsed/1000)) return 0;
+      const duration=160;
+      if (matchMedia('(prefers-reduced-motion: reduce)').matches || !Element.prototype.animate) return 0;
+      const blade=document.createElement('div');
+      blade.style.cssText='position:fixed;pointer-events:none;z-index:4;height:2px;transform-origin:left center;'+
+        'background:linear-gradient(90deg,transparent,#75e8de 24%,white 80%,transparent);box-shadow:0 0 6px #74fce3;'+
+        'left:'+(x*innerWidth)+'px;top:'+(y*innerHeight-1)+'px;width:'+length+'px';
+      const angle='rotate('+Math.atan2(dy,dx)+'rad) ';
+      document.body.appendChild(blade);
+      const fx=blade.animate([
+        {transform:angle+'scaleX(.12)',opacity:.65},
+        {transform:angle+'scaleX(1)',opacity:1,offset:.32},
+        {transform:angle+'scaleX(1)',opacity:0}
+      ],{duration,easing:'ease-out'});
+      fx.onfinish=fx.oncancel=()=>blade.remove();
+      return duration;
+    },
     // Track only this canvas. Allow a second in-flight frame after sustained
     // timely completions, never an unbounded queue behind a slow upload.
     cutSubmitted() {
@@ -252,6 +290,7 @@
       return;
     }
     // DEV_ONLY_END
+    bladeStart=e.timeStamp;
     touchStart = !multi && tool==='pull' && e.pointerType==='touch' ? pos(e) : null;
     enqueue(multi?['cancel']:['down',...pos(e)]);
   },true);
@@ -279,7 +318,11 @@
     if(old) {
       const current=pair();
       enqueue(['orbit',current[0]-old[0],current[1]-old[1],Math.max(0.6,Math.min(1.6,old[2]/Math.max(1,current[2])))]);
-    } else if(!multi) enqueue(['move',...dragPos(e)]);
+    } else if(!multi) {
+      const cmd=['move',...dragPos(e)];
+      if(tool==='hair'||tool==='suit') cmd.push(e.timeStamp-bladeStart);
+      enqueue(cmd);
+    }
   },true);
   function finish(e){
     if(!pointers.delete(e.pointerId))return;
@@ -297,7 +340,11 @@
       return;
     }
     // DEV_ONLY_END
-    if(!multi)enqueue(e.type==='pointerup'?['up',...dragPos(e)]:['cancel']);
+    if(!multi) {
+      const cmd=e.type==='pointerup'?['up',...dragPos(e)]:['cancel'];
+      if(cmd[0]==='up' && tool==='hair') cmd.push(e.timeStamp-bladeStart);
+      enqueue(cmd);
+    }
     if(!pointers.size){touchStart=null;if(multi)enqueue(['sync']);multi=false;}
   }
   for(const type of ['pointerup','pointercancel','lostpointercapture']) addEventListener(type,finish,true);
