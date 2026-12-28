@@ -66,6 +66,8 @@ func start():
 	camera_hold = 0
 	mode = ""
 	last_floor = false
+	floor_max_angle = deg_to_rad(46.0)
+	floor_snap_length = 0.26
 	var root_id: String = physical.source.get("origin","root")
 	var anchor_id: String = physical.source.get("anchor","")
 	for id in graph.nodes:
@@ -156,6 +158,32 @@ func try_climb(dir: Vector3) -> bool:
 	if test_move(global_transform,up) or test_move(raised,move-up): return false
 	climb_from = global_position
 	climb_to = goal
+	return true
+
+func _try_stair_step(prev_xf: Transform3D, desired_horiz: Vector3) -> bool:
+	var dlen := desired_horiz.length()
+	if dlen < 0.0005:
+		return false
+	var step_h := 0.24
+	var up_vec := Vector3.UP * step_h
+	if test_move(prev_xf, up_vec):
+		return false
+	var probe_horiz := desired_horiz.normalized() * maxf(dlen, 0.08)
+	var raised_xf := prev_xf.translated(up_vec)
+	if test_move(raised_xf, probe_horiz):
+		return false
+	var fwd_xf := raised_xf.translated(probe_horiz)
+	var col := KinematicCollision3D.new()
+	if not test_move(fwd_xf, Vector3.DOWN * (step_h + 0.06), col):
+		return false
+	if col.get_normal().y < 0.7:
+		return false
+	var land_y := fwd_xf.origin.y + col.get_travel().y
+	var rise := land_y - prev_xf.origin.y
+	if rise <= 0.01 or rise > step_h + 0.01:
+		return false
+	var adv_horiz := desired_horiz.normalized() * maxf(dlen, 0.04)
+	global_position = Vector3(prev_xf.origin.x + adv_horiz.x, land_y + 0.005, prev_xf.origin.z + adv_horiz.z)
 	return true
 
 func _physics_process(dt):
@@ -311,9 +339,20 @@ func _physics_process(dt):
 			velocity.x = move_toward(velocity.x,target.x,dt*float(options.accel))
 			velocity.z = move_toward(velocity.z,target.z,dt*float(options.accel))
 		# UE PhysFalling은 틱의 시작과 끝 속도 평균으로 변위를 적분한다.
+		var prev_xf: Transform3D = global_transform
+		var was_floor: bool = is_on_floor()
+		var pre_vel: Vector3 = velocity
 		var final_y: float = velocity.y-accel*dt
 		velocity.y = (velocity.y+final_y)*0.5
 		move_and_slide()
+		if was_floor and mode not in ["launch","fall"]:
+			var desired_horiz: Vector3 = Vector3(pre_vel.x, 0.0, pre_vel.z) * dt
+			var actual_horiz: Vector3 = Vector3(global_position.x - prev_xf.origin.x, 0.0, global_position.z - prev_xf.origin.z)
+			if desired_horiz.length() > 0.005 and actual_horiz.length() < desired_horiz.length() * 0.65:
+				if _try_stair_step(prev_xf, desired_horiz):
+					velocity.x = pre_vel.x
+					velocity.z = pre_vel.z
+					velocity.y = 0.0
 		if not is_on_floor() and not is_on_ceiling(): velocity.y = final_y
 	if trace_enabled:
 		last_result = [tick,graph,before,facts,state,choice.get("id",""),inputs.keys(),origin,position,state_time,weights,modifier.contacts if modifier else NO_CONTACTS,get_position_delta().length(),fallback]

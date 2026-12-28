@@ -5,6 +5,10 @@ extends SkeletonModifier3D
 var actor: CharacterBody3D
 var feet := []
 var anchors := {}
+var foot_rest_heights := {}
+var foot_pos_offset := {}
+var foot_rot_offset := {}
+var foot_toes := {}
 var contacts := {}
 var clearance := 0.0
 var strength := 0.0
@@ -56,6 +60,10 @@ func configure(body: CharacterBody3D,settings: Dictionary):
 	var rig := get_skeleton()
 	feet.clear()
 	anchors.clear()
+	foot_rest_heights.clear()
+	foot_pos_offset.clear()
+	foot_rot_offset.clear()
+	foot_toes.clear()
 	contacts = {}
 	pose = PackedFloat32Array()
 	capture = false
@@ -78,6 +86,19 @@ func configure(body: CharacterBody3D,settings: Dictionary):
 			parent = rig.get_bone_parent(parent)
 	clearance = settings.get("height",0)
 	strength = settings.get("weight",0)
+	var model_n := body.get_node_or_null("Model") as Node3D if is_instance_valid(body) else null
+	for fidx in feet:
+		var rest_in_rig: Vector3 = rig.get_bone_global_rest(fidx).origin
+		var rest_y := float(clearance)
+		if is_instance_valid(body) and body.is_inside_tree() and rig.is_inside_tree():
+			rest_y = (body.global_transform.affine_inverse() * rig.to_global(rest_in_rig)).y
+		elif is_instance_valid(model_n):
+			rest_y = (model_n.transform * rig.transform * rest_in_rig).y
+		foot_rest_heights[fidx] = rest_y if (rest_y >= 0.03 and rest_y <= 0.22) else float(clearance)
+		var fchildren: PackedInt32Array = rig.get_bone_children(fidx)
+		foot_toes[fidx] = int(fchildren[0]) if not fchildren.is_empty() else -1
+		foot_pos_offset[fidx] = 0.0
+		foot_rot_offset[fidx] = Quaternion.IDENTITY
 	torso = rig.find_bone(settings.get("torso",""))
 	bend = 0
 	angular_speed = 0
@@ -300,83 +321,114 @@ func _process_modification_with_delta(delta: float):
 			clear_pose_blend()
 	var actor_mode := str(actor.get("mode")) if ("mode" in actor) else ""
 	var foot_ik_enabled: bool = (bool(actor.variables.get("FootIkOn", true)) if ("variables" in actor and actor.variables.has("FootIkOn")) else true) and not (actor_mode in ["climb", "recover"])
+	var alpha_ik := 1.0 - exp(-delta * 18.0)
 	if not foot_ik_enabled:
 		anchors.clear()
 		drop = move_toward(drop, 0.0, delta * 8.0)
+		for fi in feet:
+			foot_pos_offset[fi] = lerpf(float(foot_pos_offset.get(fi, 0.0)), 0.0, alpha_ik)
+			foot_rot_offset[fi] = (foot_rot_offset.get(fi, Quaternion.IDENTITY) as Quaternion).slerp(Quaternion.IDENTITY, alpha_ik).normalized()
 	contacts = {}
 	var targets := {}
-	var lower_by := 0.0
-	var lift_by := 0.0
+	var eff_clears := {}
+	var min_off := INF
+	var max_off := -INF
+	var space_ik := rig.get_world_3d().direct_space_state
+	var excl_ik: Array[RID] = [actor.get_rid()]
+	var actor_fwd := -actor.global_basis.z
+	actor_fwd.y = 0.0
+	actor_fwd = actor_fwd.normalized() if actor_fwd.length_squared() > 0.0001 else Vector3.FORWARD
+	var max_tilt_rad := deg_to_rad(40.0)
 	for index in (feet if foot_ik_enabled else []):
-		var point := rig.to_global(rig.get_bone_global_pose(index).origin)
-		var hit := rig.get_world_3d().direct_space_state.intersect_ray(
-			PhysicsRayQueryParameters3D.create(point+Vector3.UP*0.5,point-Vector3.UP*0.65,1,[actor.get_rid()]))
-		if not hit or hit.normal.y<0.55:
+		var eff_clear := maxf(clearance, float(foot_rest_heights.get(index, clearance)))
+		eff_clears[index] = eff_clear
+		var anim_ankle := rig.to_global(rig.get_bone_global_pose(index).origin)
+		var anim_lift := maxf(0.0, anim_ankle.y - (actor.global_position.y + eff_clear))
+		var hit_a := space_ik.intersect_ray(
+			PhysicsRayQueryParameters3D.create(anim_ankle + Vector3.UP * 0.55, anim_ankle - Vector3.UP * 0.75, 1, excl_ik))
+		if not hit_a or hit_a.normal.y < 0.55:
 			anchors.erase(index)
+			foot_pos_offset[index] = lerpf(float(foot_pos_offset.get(index, 0.0)), 0.0, alpha_ik)
+			foot_rot_offset[index] = (foot_rot_offset.get(index, Quaternion.IDENTITY) as Quaternion).slerp(Quaternion.IDENTITY, alpha_ik).normalized()
 			continue
-		var ground: Vector3 = hit.position+Vector3.UP*clearance
-		var depth: float = ground.y-point.y
-		if depth > 0.015:
-			lift_by = maxf(lift_by, clampf(depth, 0.0, 0.45))
-		var planted: bool = actor.is_on_floor() and depth>-(0.065 if anchors.has(index) else 0.035)
-		if not planted: anchors.erase(index)
-		elif not anchors.has(index): anchors[index] = ground
-		if strength>0 and planted:
-			var target: Vector3 = anchors[index]
-			var knee := rig.get_bone_parent(index)
-			var hip := rig.get_bone_parent(knee)
-			var top := rig.to_global(rig.get_bone_global_pose(hip).origin)
-			var mid := rig.to_global(rig.get_bone_global_pose(knee).origin)
-			var length := top.distance_to(mid)+mid.distance_to(point)
-			# 골반 보정 여유를 포함한 다리의 수평 도달 범위를 계산한다.
-			var allowance := minf(0.12,length*0.15) if pelvis>=0 else 0.0
-			var available := maxf(0,top.y-ground.y-minf(allowance,drop+delta*1.5))
-			var limit := sqrt(maxf(0.0001,pow(length*0.995,2)-available*available))
-			var center := Vector3(top.x,ground.y,top.z)
-			target.y = ground.y
-			var offset := target-center
-			# 최대 길이에 도달하기 전부터 남은 가동 범위를 점진적으로 줄인다.
-			var reach_ratio := offset.length()/limit
-			if reach_ratio>0.45:
-				var eased := 0.45+0.55*tanh((reach_ratio-0.45)/0.55)
-				target = center+offset.normalized()*limit*eased
-			target = point.lerp(target,strength)
-			var surface := rig.get_world_3d().direct_space_state.intersect_ray(
-				PhysicsRayQueryParameters3D.create(target+Vector3.UP*0.5,target-Vector3.UP*0.65,1,[actor.get_rid()]))
-			if surface and surface.normal.y>=0.55:
-				ground = surface.position+Vector3.UP*clearance
-				target.y = lerpf(point.y,ground.y,strength)
-				targets[index] = target
-				var horizontal := Vector2(top.x-target.x,top.z-target.z).length_squared()
-				var reach := sqrt(maxf(0,pow(length*0.995,2)-horizontal))
-				lower_by = maxf(lower_by,clampf(top.y-target.y-reach,0,allowance*strength))
-			else: anchors.erase(index)
-		contacts[rig.get_bone_name(index)] = {"touch":planted,"before":point,"after":point,
-			"penetration":maxf(0,depth),"raw_depth":maxf(0,depth),"clearance":-depth}
-	# 원본 포즈의 발목 위치를 양쪽 모두 측정한 뒤 골반을 한 번만 이동한다 (지표면 관통 시 lift_by 우선 적용).
-	if foot_ik_enabled and pelvis>=0 and strength>0:
-		var net_target := lower_by - lift_by
-		drop = move_toward(drop, net_target, delta*(2.2 if absf(net_target - drop) > 0.02 else 0.85))
-		for sample in contacts.values():
-			if not sample.touch and drop > 0.0:
-				drop = minf(drop, maxf(0.0, sample.clearance))
+		var toe_idx: int = int(foot_toes.get(index, -1))
+		var toe_pos: Vector3 = rig.to_global(rig.get_bone_global_pose(toe_idx).origin) if toe_idx >= 0 else (anim_ankle + actor_fwd * 0.14)
+		var hit_t := space_ik.intersect_ray(
+			PhysicsRayQueryParameters3D.create(toe_pos + Vector3.UP * 0.55, toe_pos - Vector3.UP * 0.75, 1, excl_ik))
+		var surf_y: float = float(hit_a.position.y)
+		var surf_n: Vector3 = (hit_a.normal as Vector3).normalized()
+		if hit_t and hit_t.normal.y >= 0.55:
+			var ht_y: float = float(hit_t.position.y)
+			var ht_n: Vector3 = (hit_t.normal as Vector3).normalized()
+			if absf(ht_y - surf_y) < 0.14 and ht_n.dot(surf_n) > 0.90:
+				# Continuous slope: blend ankle+toe normals and prevent uphill toe dip
+				surf_n = (surf_n + ht_n).normalized()
+				surf_y = maxf(surf_y, ht_y - 0.015)
+			elif ht_y > surf_y + 0.02 and ht_y <= surf_y + 0.24 and anim_lift > 0.02:
+				# Stepping up onto a higher stair tread: clear riser lip cleanly without twisting ankle
+				surf_y = lerpf(surf_y, ht_y, 0.5)
+		var desired_y := surf_y + eff_clear + anim_lift
+		var raw_off := clampf(desired_y - anim_ankle.y, -0.36, 0.36)
+		var sm_off := lerpf(float(foot_pos_offset.get(index, 0.0)), raw_off, alpha_ik)
+		foot_pos_offset[index] = sm_off
+		min_off = minf(min_off, sm_off)
+		max_off = maxf(max_off, sm_off)
+		var raw_tilt := Quaternion(Vector3.UP, surf_n).normalized()
+		var tilt_ang := 2.0 * acos(clampf(absf(raw_tilt.w), 0.0, 1.0))
+		var clamped_tilt := raw_tilt if tilt_ang <= max_tilt_rad else Quaternion.IDENTITY.slerp(raw_tilt, max_tilt_rad / maxf(0.0001, tilt_ang)).normalized()
+		var sole_w := clampf(strength, 0.0, 1.0) * clampf(1.0 - anim_lift / 0.12, 0.0, 1.0)
+		var sm_rot: Quaternion = (foot_rot_offset.get(index, Quaternion.IDENTITY) as Quaternion).slerp(
+			Quaternion.IDENTITY.slerp(clamped_tilt, sole_w), alpha_ik).normalized()
+		foot_rot_offset[index] = sm_rot
+		if strength > 0.0:
+			targets[index] = Vector3(anim_ankle.x, anim_ankle.y + sm_off * strength, anim_ankle.z)
+		var depth: float = surf_y + eff_clear - anim_ankle.y
+		var planted: bool = actor.is_on_floor() and anim_lift < 0.07
+		var tilt_deg := rad_to_deg(2.0 * acos(clampf(absf(sm_rot.w), 0.0, 1.0)))
+		contacts[rig.get_bone_name(index)] = {
+			"touch": planted,
+			"before": anim_ankle,
+			"after": anim_ankle,
+			"normal": surf_n,
+			"sole_tilt_deg": tilt_deg,
+			"toe_dy_before": toe_pos.y - anim_ankle.y,
+			"toe_dy_after": toe_pos.y - anim_ankle.y,
+			"penetration": maxf(0.0, depth),
+			"raw_depth": maxf(0.0, depth),
+			"clearance": -depth,
+		}
+	# UE5/ALS biomechanics: drop pelvis to follow the lowest foot; lift only if a foot exceeds reach cap
+	if foot_ik_enabled and pelvis >= 0 and strength > 0.0 and is_finite(min_off):
+		var lower_by := clampf(-min_off, 0.0, 0.34) if min_off < 0.0 else 0.0
+		var lift_by := clampf(max_off - 0.34, 0.0, 0.18) if max_off > 0.34 else 0.0
+		drop = lerpf(drop, (lower_by - lift_by) * strength, 1.0 - exp(-delta * 16.0))
 		var eff_drop := drop * clampf(world_gain, 0.1, 1.5)
 		var root := rig.get_bone_global_pose(pelvis)
 		root.origin += rig.global_basis.inverse() * (Vector3.DOWN * eff_drop)
-		rig.set_bone_global_pose(pelvis,root)
+		rig.set_bone_global_pose(pelvis, root)
 	for index in feet:
 		var key := rig.get_bone_name(index)
 		if not contacts.has(key): continue
-		if targets.has(index): solve(rig,index,rig.to_local(targets[index]))
+		if targets.has(index): solve(rig, index, rig.to_local(targets[index]))
+		var rq: Quaternion = foot_rot_offset.get(index, Quaternion.IDENTITY)
+		if absf(rq.w) < 0.99999:
+			var fg := rig.get_bone_global_pose(index)
+			var loc_tilt := (rig.global_basis.inverse() * Basis(rq) * rig.global_basis).orthonormalized()
+			fg.basis = (loc_tilt * fg.basis).orthonormalized()
+			rig.set_bone_global_pose(index, fg)
 		var result := rig.to_global(rig.get_bone_global_pose(index).origin)
-		if not contacts[key].before.is_equal_approx(result):
-			var check := rig.get_world_3d().direct_space_state.intersect_ray(
-				PhysicsRayQueryParameters3D.create(result+Vector3.UP*0.5,result-Vector3.UP*0.65,1,[actor.get_rid()]))
-			if not check:
-				contacts.erase(key)
-				continue
-			contacts[key].penetration = maxf(0,check.position.y+clearance-result.y)
-			contacts[key].after = result
+		var toe_after_idx: int = int(foot_toes.get(index, -1))
+		if toe_after_idx >= 0:
+			var toe_after_pos := rig.to_global(rig.get_bone_global_pose(toe_after_idx).origin)
+			contacts[key].toe_dy_after = toe_after_pos.y - result.y
+		var eff_c := float(eff_clears.get(index, clearance))
+		var check := space_ik.intersect_ray(
+			PhysicsRayQueryParameters3D.create(result + Vector3.UP * 0.55, result - Vector3.UP * 0.75, 1, excl_ik))
+		if not check:
+			contacts.erase(key)
+			continue
+		contacts[key].penetration = maxf(0.0, float(check.position.y) + eff_c - result.y)
+		contacts[key].after = result
 	if torso>=0:
 		# 임계 감쇠 회전 스프링, 가변 틱에서도 제한 각도로 복귀한다.
 		var v := angular_speed+12.0*bend

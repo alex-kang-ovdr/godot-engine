@@ -834,9 +834,13 @@ func _rebuild_debug_geometry(cam: Camera3D, actor: Node3D, rig: Skeleton3D) -> b
 			for fkey in actor.modifier.contacts:
 				var sample: Dictionary = actor.modifier.contacts[fkey]
 				var pt: Vector3 = sample.get("after", sample.get("before", Vector3.ZERO))
+				var n: Vector3 = (sample.get("normal", Vector3.UP) as Vector3).normalized()
+				var ref_v := Vector3.RIGHT if absf(n.dot(Vector3.RIGHT)) < 0.9 else Vector3.FORWARD
+				var t1 := ref_v.cross(n).normalized()
+				var t2 := n.cross(t1).normalized()
 				var fcol := Color("22c55e") if bool(sample.get("touch", false)) else Color("f59e0b")
-				_add_circle(pt, Vector3.RIGHT, Vector3.BACK, 0.08, fcol, 16)
-				_add_line(pt, pt + Vector3.UP * 0.25, fcol)
+				_add_circle(pt, t1, t2, 0.09, fcol, 16)
+				_add_line(pt, pt + n * 0.28, fcol)
 		_immediate.surface_end()
 		_last_had_3d_overlay = true
 		geom_changed = true
