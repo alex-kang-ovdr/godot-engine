@@ -42,7 +42,7 @@ const SETTINGS = {
 	"shoulder":["어깨 오프셋 (m)",0.42,0.0,1.5],"zoom":["조준 거리 (m)",1.7,0.3,8.0],
 	"distance":["카메라 거리 (m)",4.5,1.7,9.0],"accel":["가속도 (m/s²)",30.0,0.1,100.0],
 }
-const PHYSICS_MODES = ["motion","launch","fall","ragdoll","recover","climb","roll","once"]
+const PHYSICS_MODES = ["motion","launch","fall","ragdoll","recover","climb","roll","once","hang"]
 const SCRIPT_HOOKS = ["on_activate", "on_pre_update", "on_generate", "on_handle_event", "on_deactivate"]
 
 static func valid_script_path(path) -> bool:

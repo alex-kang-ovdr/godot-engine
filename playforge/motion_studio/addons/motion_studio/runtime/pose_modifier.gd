@@ -352,7 +352,7 @@ func _process_modification_with_delta(delta: float):
 	var target_bank := 0.0
 	var target_lean_pitch := 0.0
 	var target_balance_dir := Vector3.UP
-	if not quadruped_active and pelvis >= 0 and bank_weight > 0.01 and actor.is_on_floor() and not (actor_mode in ["climb", "recover", "roll", "ragdoll"]) and not dock_active and horiz_spd > 0.55 and turn_lean_on:
+	if not quadruped_active and pelvis >= 0 and bank_weight > 0.01 and actor.is_on_floor() and not (actor_mode in ["climb", "recover", "roll", "ragdoll", "hang"]) and not dock_active and horiz_spd > 0.55 and turn_lean_on:
 		var v_loc: Vector3 = actor.global_basis.inverse() * horiz_vel
 		var v_fwd := -v_loc.z
 		var a_loc: Vector3 = actor.global_basis.inverse() * horiz_acc
@@ -385,7 +385,7 @@ func _process_modification_with_delta(delta: float):
 			var h_rot := (rig.global_basis.inverse() * Basis(q_head_w) * rig.global_basis).orthonormalized()
 			hg.basis = (h_rot * hg.basis).orthonormalized()
 			rig.set_bone_global_pose(look_bone, hg)
-	var foot_ik_enabled: bool = (bool(actor.variables.get("FootIkOn", true)) if ("variables" in actor and actor.variables.has("FootIkOn")) else true) and not (actor_mode in ["climb", "recover"])
+	var foot_ik_enabled: bool = (bool(actor.variables.get("FootIkOn", true)) if ("variables" in actor and actor.variables.has("FootIkOn")) else true) and not (actor_mode in ["climb", "recover", "hang"])
 	var alpha_ik := 1.0 - exp(-delta * 18.0)
 	if not foot_ik_enabled:
 		anchors.clear()

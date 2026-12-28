@@ -236,7 +236,7 @@ func _physics_process(dt):
 		roll = since_crouch<=options.double_tap
 		crouched = false if roll else not crouched
 		since_crouch = 0
-	var can_move := not rag and not locked
+	var can_move := not rag and not locked and mode != "hang"
 	var jump: bool = can_move and jump_requested and grounded and not crouched
 	if jump_requested and crouched: crouched = false
 	var ledge := jump and try_climb(forward)
@@ -335,6 +335,8 @@ func _physics_process(dt):
 		orbit = rotation.y
 		heading = rotation.y
 		velocity = Vector3.ZERO
+	elif mode=="hang":
+		velocity = Vector3.ZERO
 	elif mode=="climb":
 		var duration: float = $AnimationPlayer.get_animation(state).length
 		var t := minf(1.0,(state_time+dt)/duration)
@@ -369,7 +371,7 @@ func _physics_process(dt):
 					velocity.z = pre_vel.z
 					velocity.y = 0.0
 		if not is_on_floor() and not is_on_ceiling(): velocity.y = final_y
-	if mode in ["ragdoll", "climb", "recover"] or _dock_active or not advanced:
+	if mode in ["ragdoll", "climb", "recover", "hang"] or _dock_active or not advanced:
 		_stair_step_visual_offset = 0.0
 	else:
 		_stair_step_visual_offset = lerpf(_stair_step_visual_offset, 0.0, 1.0 - exp(-dt * 16.0))
