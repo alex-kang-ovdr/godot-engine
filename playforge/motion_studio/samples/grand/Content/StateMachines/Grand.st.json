@@ -1129,7 +1129,7 @@
         "gravity": 9.8,
         "launch": 0,
         "mode": "roll",
-        "speed": 4.8
+        "speed": 3.4
       },
       "playback": {
         "launch": 0,
@@ -2035,9 +2035,10 @@
     "ClimbUpDone",
     "DropDone",
     "Any_AirToFall",
+    "FallLandRoll",
     "FallHard",
-    "FallLandStop",
     "FallLandRun",
+    "FallLandStop",
     "LandStopDone",
     "LandRunDone",
     "LandHardDone",
@@ -2617,24 +2618,33 @@
     "FallHard": {
       "blendMs": 80,
       "from": "Falling",
+      "guard": "HardLandReady",
       "priority": 50,
       "to": "LandHard",
-      "value": 1,
-      "when": "var_eq:HardLandReady"
+      "when": "grounded"
+    },
+    "FallLandRoll": {
+      "blendMs": 80,
+      "from": "Falling",
+      "guard": "(WalkSpeed >= 3.4 && FallTime >= 0.25) || (HardLandReady && WalkSpeed >= 2.0) || (held.crouch && FallTime >= 0.18)",
+      "priority": 54,
+      "to": "RunDiveRoll",
+      "when": "grounded"
     },
     "FallLandRun": {
       "blendMs": 100,
       "from": "Falling",
-      "priority": 36,
+      "guard": "WalkSpeed >= 1.8",
+      "priority": 44,
       "to": "LandRun",
       "when": "grounded"
     },
     "FallLandStop": {
       "blendMs": 100,
       "from": "Falling",
-      "priority": 42,
+      "priority": 38,
       "to": "LandStop",
-      "when": "landed"
+      "when": "grounded"
     },
     "HangShimmyLEv": {
       "blendMs": 100,

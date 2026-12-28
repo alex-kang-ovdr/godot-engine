@@ -2887,7 +2887,7 @@
         "op": "physics",
         "id": "RunDiveRoll",
         "mode": "roll",
-        "speed": 4.8,
+        "speed": 3.4,
         "launch": 0.0,
         "gravity": 9.8
       },
@@ -7572,13 +7572,14 @@
       "tool": "map_graph",
       "arguments": {
         "op": "link",
-        "id": "FallHard",
+        "id": "FallLandRoll",
         "from": "Falling",
-        "to": "LandHard",
-        "when": "var_eq:HardLandReady",
-        "priority": 50,
+        "to": "RunDiveRoll",
+        "when": "grounded",
+        "priority": 54,
         "blend": 0.08,
-        "value": 1.0
+        "value": 0.0,
+        "guard": "(WalkSpeed >= 3.4 && FallTime >= 0.25) || (HardLandReady && WalkSpeed >= 2.0) || (held.crouch && FallTime >= 0.18)"
       },
       "source": "MCP",
       "delay": 0.0
@@ -7587,13 +7588,14 @@
       "tool": "map_graph",
       "arguments": {
         "op": "link",
-        "id": "FallLandStop",
+        "id": "FallHard",
         "from": "Falling",
-        "to": "LandStop",
-        "when": "landed",
-        "priority": 42,
-        "blend": 0.1,
-        "value": 0.0
+        "to": "LandHard",
+        "when": "grounded",
+        "priority": 50,
+        "blend": 0.08,
+        "value": 0.0,
+        "guard": "HardLandReady"
       },
       "source": "MCP",
       "delay": 0.0
@@ -7606,7 +7608,23 @@
         "from": "Falling",
         "to": "LandRun",
         "when": "grounded",
-        "priority": 36,
+        "priority": 44,
+        "blend": 0.1,
+        "value": 0.0,
+        "guard": "WalkSpeed >= 1.8"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "link",
+        "id": "FallLandStop",
+        "from": "Falling",
+        "to": "LandStop",
+        "when": "grounded",
+        "priority": 38,
         "blend": 0.1,
         "value": 0.0
       },
@@ -8729,7 +8747,7 @@
       "delay": 0.0
     }
   ],
-  "cursor": 659,
+  "cursor": 660,
   "theme": {
     "label": "Grand · Hero MotionStudio",
     "color": "65ffcf",

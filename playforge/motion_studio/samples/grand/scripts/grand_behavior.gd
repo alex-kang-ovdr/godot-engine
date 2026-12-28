@@ -43,8 +43,11 @@ var _vault_ledge := {}        # actor_id -> {"edge": Vector3, "inward": Vector3,
 var _hang_ledge := {}         # actor_id -> {"edge": Vector3, "normal": Vector3, "inward": Vector3, "right": Vector3, "top_y": float, "min_s": float, "max_s": float, "origin": Vector3, "offset": float}
 var _ladder_info := {}        # actor_id -> {"x": float, "z": float, "normal": Vector3, "inward": Vector3, "right": Vector3, "top_y": float, "y": float}
 var _strafe_weapon_swapped := {} # actor_id -> bool
-var _web_swing := {}          # actor_id -> {"anchor": Node3D, "anchor_idx": int, "rope_len": float, "time": float, "hand": String, "vel": Vector3, "line": MeshInstance3D}
+var _web_swing := {}          # actor_id -> {"anchor": Node3D, "anchor_idx": int, "rope_len": float, "target_len": float, "time": float, "hand": String, "vel": Vector3, "line": MeshInstance3D, "rig": Skeleton3D, "sync_cb": Callable}
 var _web_reattach := {}       # actor_id -> {"timer": float, "next_idx": int}
+var _web_auto_release := {}   # actor_id -> bool
+var _fall_peak_down := {}     # actor_id -> float
+var _fall_down_time := {}     # actor_id -> float
 var _slope_slide := {}        # actor_id -> {"speed": float, "on_slope": bool, "dir": Vector3}
 
 func _aid(actor) -> int:
@@ -1054,6 +1057,15 @@ func on_activate(actor, state_id: String) -> void:
 		_apply_torso_impulse(actor, 3.4)
 		set_var(actor, "CancelPhase", 0)
 	elif state_id == "RunDiveRoll":
+		_web_reattach.erase(id)
+		_fall_peak_down.erase(id)
+		_fall_down_time.erase(id)
+		set_var(actor, "Airborne", false)
+		set_var(actor, "FallTime", 0.0)
+		set_var(actor, "HardLandReady", false)
+		var roll_model := (actor as Node3D).get_node_or_null("Model") as Node3D
+		if is_instance_valid(roll_model):
+			roll_model.rotation.x = 0.0
 		_adjust_stamina(actor, -12.0)
 		set_var(actor, "CoverCrouched", false)
 		set_var(actor, "CancelPhase", 0)
@@ -1114,12 +1126,25 @@ func on_activate(actor, state_id: String) -> void:
 		_begin_web_swing(actor)
 	elif state_id == "SlopeSlide":
 		_begin_slope_slide(actor)
-	elif state_id in ["JumpSpot", "RunJump", "Falling"]:
+	elif state_id == "Falling":
+		set_var(actor, "Airborne", true)
+		set_var(actor, "FallTime", 0.0)
+		set_var(actor, "HardLandReady", false)
+		var init_vy := float((actor as CharacterBody3D).velocity.y) if actor is CharacterBody3D else 0.0
+		_fall_peak_down[id] = maxf(0.0, -init_vy)
+		_fall_down_time[id] = 0.0
+	elif state_id in ["JumpSpot", "RunJump"]:
 		set_var(actor, "Airborne", true)
 	elif state_id == "LandHard":
+		_web_reattach.erase(id)
+		_fall_peak_down.erase(id)
+		_fall_down_time.erase(id)
 		set_var(actor, "Airborne", false)
 		set_var(actor, "FallTime", 0.0)
 		set_var(actor, "HardLandReady", false)
+		var lh_model := (actor as Node3D).get_node_or_null("Model") as Node3D
+		if is_instance_valid(lh_model):
+			lh_model.rotation.x = 0.0
 		_apply_torso_impulse(actor, 4.5)
 	elif state_id == "NMStagger":
 		_web_reattach.erase(id)
@@ -1139,15 +1164,25 @@ func on_activate(actor, state_id: String) -> void:
 			_apply_pending_ragdoll_impulse(actor, "Ragdoll")
 	elif state_id in ["LandStop", "LandRun"]:
 		_web_reattach.erase(id)
+		_fall_peak_down.erase(id)
+		_fall_down_time.erase(id)
 		set_var(actor, "Airborne", false)
 		set_var(actor, "FallTime", 0.0)
 		set_var(actor, "HardLandReady", false)
+		var ls_model := (actor as Node3D).get_node_or_null("Model") as Node3D
+		if is_instance_valid(ls_model):
+			ls_model.rotation.x = 0.0
 	elif state_id in ["Idle", "IdleSword"]:
 		_web_reattach.erase(id)
+		_fall_peak_down.erase(id)
+		_fall_down_time.erase(id)
 		set_var(actor, "CancelPhase", 0)
 		set_var(actor, "Airborne", false)
 		set_var(actor, "FallTime", 0.0)
 		set_var(actor, "HardLandReady", false)
+		var id_model := (actor as Node3D).get_node_or_null("Model") as Node3D
+		if is_instance_valid(id_model):
+			id_model.rotation.x = 0.0
 		_update_right_foot_forward(actor)
 	log_script(actor, "on_activate(%s)" % state_id)
 
@@ -1196,7 +1231,27 @@ func on_pre_update(actor, state_id: String, dt: float) -> void:
 	if state_id == "Falling":
 		var ft := float(get_var(actor, "FallTime", 0.0)) + dt
 		set_var(actor, "FallTime", ft)
-		set_var(actor, "HardLandReady", ft > 0.55)
+		var actor_f := actor as CharacterBody3D
+		if is_instance_valid(actor_f):
+			var fvel := actor_f.velocity
+			if fvel.y <= 0.5:
+				_fall_down_time[id] = float(_fall_down_time.get(id, 0.0)) + dt
+			_fall_peak_down[id] = maxf(float(_fall_peak_down.get(id, 0.0)), -fvel.y)
+			var hard_ready := float(_fall_peak_down.get(id, 0.0)) >= 7.2 or float(_fall_down_time.get(id, 0.0)) >= 0.68
+			set_var(actor, "HardLandReady", hard_ready)
+			var fh_vel := Vector3(fvel.x, 0.0, fvel.z)
+			var fh_spd := fh_vel.length()
+			if fh_spd > 1.5 and not bool(get_var(actor, "StrafeMode", false)):
+				var f_yaw := atan2(-fh_vel.x, -fh_vel.z)
+				actor_f.rotation.y = lerp_angle(actor_f.rotation.y, f_yaw, 1.0 - exp(-dt * 10.0))
+				if "orbit" in actor:
+					actor.orbit = actor_f.rotation.y
+				if "heading" in actor:
+					actor.heading = actor_f.rotation.y
+			var f_model := actor_f.get_node_or_null("Model") as Node3D
+			if is_instance_valid(f_model):
+				var f_pitch := clampf(atan2(fvel.y, maxf(2.0, fh_spd)) * 0.18, -0.20, 0.20)
+				f_model.rotation.x = lerpf(f_model.rotation.x, f_pitch, 1.0 - exp(-dt * 8.0))
 	elif state_id == "NMStagger":
 		_apply_pending_ragdoll_impulse(actor, "NMStagger")
 		var h_spd := 0.0
@@ -1280,6 +1335,13 @@ func on_handle_event(actor, state_id: String, event_name: String) -> bool:
 			set_var(actor, "AttackDirection", dir_idx)
 			log_script(actor, "Grand: %s dir=%d (%s)" % [event_name, dir_idx, state_id])
 			return true
+		"WebSwingRelease":
+			var aid_w := _aid(actor)
+			if not bool(_web_auto_release.get(aid_w, false)):
+				_web_reattach.erase(aid_w)
+				if _web_swing.has(aid_w) and actor is CharacterBody3D:
+					(actor as CharacterBody3D).velocity = _web_swing[aid_w]["vel"]
+			return true
 		"ChainExtend":
 			var step_idx := (int(get_var(actor, "ComboStep", 0)) + 1) % 3
 			set_var(actor, "ComboStep", step_idx)
@@ -1291,6 +1353,11 @@ func on_deactivate(actor, state_id: String) -> void:
 	if not is_instance_valid(actor):
 		return
 	if state_id == "Falling":
+		_fall_peak_down.erase(_aid(actor))
+		_fall_down_time.erase(_aid(actor))
+		var fm_end := (actor as Node3D).get_node_or_null("Model") as Node3D
+		if is_instance_valid(fm_end):
+			fm_end.rotation.x = 0.0
 		set_var(actor, "Airborne", false)
 		set_var(actor, "FallTime", 0.0)
 		set_var(actor, "HardLandReady", false)
@@ -1366,11 +1433,62 @@ func _ensure_web_line_mesh(actor, existing = null) -> MeshInstance3D:
 	parent.add_child(mi)
 	return mi
 
+func _compute_hand_grip_world(rig: Skeleton3D, hand_name: String) -> Vector3:
+	if not is_instance_valid(rig):
+		return Vector3.ZERO
+	var p_idx := rig.find_bone(hand_name)
+	if p_idx < 0:
+		return rig.global_position
+	var p_xf := rig.get_bone_global_pose(p_idx)
+	var d2_name := "RightArmDigit21" if hand_name == "RightArmPalm" else "LeftDigit21"
+	var d5_name := "RightArmDigit51" if hand_name == "RightArmPalm" else "LeftDigit51"
+	var d2_idx := rig.find_bone(d2_name)
+	var d5_idx := rig.find_bone(d5_name)
+	var grip_loc: Vector3
+	if d2_idx >= 0 and d5_idx >= 0:
+		var knuck_mid := (rig.get_bone_global_pose(d2_idx).origin + rig.get_bone_global_pose(d5_idx).origin) * 0.5
+		grip_loc = p_xf.origin.lerp(knuck_mid, 0.85) + p_xf.basis.z.normalized() * 0.014
+	else:
+		var y_off := -0.006 if hand_name == "RightArmPalm" else 0.006
+		grip_loc = p_xf * Vector3(0.086, y_off, 0.014)
+	return rig.to_global(grip_loc)
+
+func _place_web_line(line_mi: MeshInstance3D, grip_w: Vector3, anchor_pos: Vector3) -> void:
+	if not is_instance_valid(line_mi):
+		return
+	var span := anchor_pos - grip_w
+	var span_len := maxf(0.05, span.length())
+	var up_d := span / span_len
+	var mid := (grip_w + anchor_pos) * 0.5
+	var ref := Vector3.RIGHT if absf(up_d.x) < 0.9 else Vector3.FORWARD
+	var x_ax := ref.cross(up_d).normalized()
+	var z_ax := x_ax.cross(up_d).normalized()
+	line_mi.global_transform = Transform3D(Basis(x_ax, up_d * span_len, z_ax), mid)
+	line_mi.visible = true
+
+func _sync_web_line_to_hand(actor) -> void:
+	if not is_instance_valid(actor):
+		return
+	var id := _aid(actor)
+	if not _web_swing.has(id):
+		return
+	var st_w: Dictionary = _web_swing[id]
+	var line_mi: MeshInstance3D = st_w.get("line", null)
+	var anchor: Node3D = st_w.get("anchor", null)
+	if not is_instance_valid(line_mi) or not is_instance_valid(anchor):
+		return
+	var rig: Skeleton3D = st_w.get("rig", null)
+	if not is_instance_valid(rig):
+		rig = _find_skeleton(actor)
+	var grip_w := _compute_hand_grip_world(rig, str(st_w.get("hand", "RightArmPalm")))
+	_place_web_line(line_mi, grip_w, anchor.global_position)
+
 func _begin_web_swing(actor) -> void:
 	var id := _aid(actor)
 	var actor3 := actor as CharacterBody3D
 	if not is_instance_valid(actor3):
 		return
+	_web_auto_release.erase(id)
 	var anchors := _collect_web_anchors(actor)
 	if anchors.is_empty():
 		return
@@ -1402,27 +1520,41 @@ func _begin_web_swing(actor) -> void:
 	set_var(actor, "Airborne", true)
 	set_var(actor, "CoverCrouched", false)
 	var hand_name := "RightArmPalm" if (count % 2 == 1) else "LeftArmPalm"
-	var raw_d := (actor3.global_position + Vector3.UP * 1.15).distance_to(chosen.global_position)
+	var pivot_off := Vector3.UP * 1.55
+	var raw_d := (actor3.global_position + pivot_off).distance_to(chosen.global_position)
 	var v0 := actor3.velocity
-	var r_hat := ((actor3.global_position + Vector3.UP * 1.15) - chosen.global_position).normalized()
+	var r_hat := ((actor3.global_position + pivot_off) - chosen.global_position).normalized()
 	var v_tan := v0 - r_hat * v0.dot(r_hat)
 	if v_tan.length() < 4.5:
 		var dir_to := Vector3(chosen.global_position.x - actor3.global_position.x, 0.0, chosen.global_position.z - actor3.global_position.z)
 		dir_to = dir_to.normalized() if dir_to.length_squared() > 0.001 else Vector3.FORWARD
 		v_tan = dir_to * 5.2 + Vector3.DOWN * 1.2
 		v_tan = v_tan - r_hat * v_tan.dot(r_hat)
-	var prev_line = _web_swing.get(id, {}).get("line", null)
+	var prev_entry: Dictionary = _web_swing.get(id, {})
+	var prev_rig: Skeleton3D = prev_entry.get("rig", null)
+	var prev_cb: Variant = prev_entry.get("sync_cb", Callable())
+	if is_instance_valid(prev_rig) and prev_cb is Callable and (prev_cb as Callable).is_valid():
+		if prev_rig.skeleton_updated.is_connected(prev_cb as Callable):
+			prev_rig.skeleton_updated.disconnect(prev_cb as Callable)
+	var prev_line = prev_entry.get("line", null)
 	var line_mi := _ensure_web_line_mesh(actor, prev_line)
+	var rig := _find_skeleton(actor)
+	var sync_cb := Callable(self, "_sync_web_line_to_hand").bind(actor)
+	if is_instance_valid(rig) and not rig.skeleton_updated.is_connected(sync_cb):
+		rig.skeleton_updated.connect(sync_cb)
 	_web_swing[id] = {
 		"anchor": chosen,
 		"anchor_idx": chosen_idx,
-		"rope_len": clampf(raw_d, 4.4, 8.6),
-		"target_len": 5.15 if chosen_idx == anchors.size() - 1 else 5.45,
+		"rope_len": clampf(raw_d, 4.0, 8.6),
+		"target_len": 3.95 if chosen_idx == anchors.size() - 1 else 5.15,
 		"time": 0.0,
 		"hand": hand_name,
 		"vel": v_tan,
 		"line": line_mi,
+		"rig": rig,
+		"sync_cb": sync_cb,
 	}
+	_sync_web_line_to_hand(actor)
 	log_script(actor, "Grand: WebSwing #%d -> %s (len=%.2f)" % [count, chosen.name, raw_d])
 
 func _tick_web_swing(actor, dt: float) -> void:
@@ -1438,7 +1570,8 @@ func _tick_web_swing(actor, dt: float) -> void:
 	var t_elapsed := float(st_w["time"]) + dt
 	st_w["time"] = t_elapsed
 	var anchor_pos := anchor.global_position
-	var pivot_pos := actor3.global_position + Vector3.UP * 1.15
+	var pivot_off := Vector3.UP * 1.55
+	var pivot_pos := actor3.global_position + pivot_off
 	var rope_len := lerpf(float(st_w["rope_len"]), float(st_w["target_len"]), 1.0 - exp(-dt * 4.5))
 	st_w["rope_len"] = rope_len
 	var vel: Vector3 = st_w["vel"]
@@ -1460,9 +1593,9 @@ func _tick_web_swing(actor, dt: float) -> void:
 		var vr := vel.dot(r_hat)
 		if vr > 0.0:
 			vel -= r_hat * vr
-	# Clamp safely above ground
-	if pivot_pos.y < 1.55:
-		pivot_pos.y = 1.55
+	# Clamp safely above ground (feet >= 0.40m)
+	if pivot_pos.y < 1.95:
+		pivot_pos.y = 1.95
 		if vel.y < 0.0:
 			vel.y = 0.0
 	var target_spd := clampf(maxf(vel.length(), lerpf(5.2, 9.2, clampf(t_elapsed / 0.25, 0.0, 1.0))), 0.0, 10.8)
@@ -1470,7 +1603,7 @@ func _tick_web_swing(actor, dt: float) -> void:
 	if v_tan.length_squared() > 0.001:
 		vel = v_tan.normalized() * lerpf(v_tan.length(), target_spd, 1.0 - exp(-dt * 4.0))
 	st_w["vel"] = vel
-	actor3.global_position = pivot_pos - Vector3.UP * 1.15
+	actor3.global_position = pivot_pos - pivot_off
 	actor3.velocity = vel
 	var h_vel := Vector3(vel.x, 0.0, vel.z)
 	if h_vel.length() > 0.3:
@@ -1484,63 +1617,75 @@ func _tick_web_swing(actor, dt: float) -> void:
 	if is_instance_valid(model_n):
 		var pitch_goal := clampf(atan2(vel.y, maxf(1.0, h_vel.length())) * 0.45, -0.42, 0.52)
 		model_n.rotation.x = lerpf(model_n.rotation.x, pitch_goal, 1.0 - exp(-dt * 9.0))
-	# Alternating HandIK pointing straight along web cable toward anchor
+	# Alternating HandIK clamped inside exact arm reach (upper + lower) * 0.93 toward anchor
 	var rig := _find_skeleton(actor)
-	var palm_w := pivot_pos + (-r_hat) * 0.65
 	if is_instance_valid(rig):
 		var hname: String = str(st_w["hand"])
-		var h_idx := rig.find_bone(hname)
-		var l_idx := rig.find_bone("LeftArmPalm")
-		var r_idx := rig.find_bone("RightArmPalm")
-		if h_idx >= 0:
-			var goal_w := rig.to_global(rig.get_bone_global_pose(h_idx).origin) + (-r_hat) * 0.85
-			var l_tgt: Vector3 = rig.to_local(goal_w) if hname == "LeftArmPalm" else (rig.get_bone_global_pose(l_idx).origin if l_idx >= 0 else Vector3.ZERO)
-			var r_tgt: Vector3 = rig.to_local(goal_w) if hname == "RightArmPalm" else (rig.get_bone_global_pose(r_idx).origin if r_idx >= 0 else Vector3.ZERO)
+		var is_right := (hname == "RightArmPalm")
+		var upper_idx := rig.find_bone("RightArmUpperarm" if is_right else "LeftArmUpperarm")
+		var fore_idx := rig.find_bone("RightArmForearm" if is_right else "LeftArmForearm")
+		var palm_idx := rig.find_bone(hname)
+		var other_idx := rig.find_bone("LeftArmPalm" if is_right else "RightArmPalm")
+		if upper_idx >= 0 and fore_idx >= 0 and palm_idx >= 0:
+			var arm_len := rig.get_bone_global_rest(upper_idx).origin.distance_to(rig.get_bone_global_rest(fore_idx).origin) \
+				+ rig.get_bone_global_rest(fore_idx).origin.distance_to(rig.get_bone_global_rest(palm_idx).origin)
+			var shoulder_w := rig.to_global(rig.get_bone_global_pose(upper_idx).origin)
+			var dir_sa := (anchor_pos - shoulder_w).normalized()
+			var palm_goal_w := shoulder_w + dir_sa * (arm_len * 0.93)
+			var active_loc := rig.to_local(palm_goal_w)
+			var other_loc := rig.get_bone_global_pose(other_idx).origin if other_idx >= 0 else Vector3.ZERO
+			var l_tgt: Vector3 = other_loc if is_right else active_loc
+			var r_tgt: Vector3 = active_loc if is_right else other_loc
 			set_var(actor, "HandIkOn", true)
-			set_var(actor, "HandIkWeight", 0.90)
+			set_var(actor, "HandIkWeight", 1.0)
 			set_var(actor, "LeftHandTargetX", clampf(l_tgt.x, -2.0, 2.0))
 			set_var(actor, "LeftHandTargetY", clampf(l_tgt.y, -1.0, 3.0))
 			set_var(actor, "LeftHandTargetZ", clampf(l_tgt.z, -2.0, 2.0))
 			set_var(actor, "RightHandTargetX", clampf(r_tgt.x, -2.0, 2.0))
 			set_var(actor, "RightHandTargetY", clampf(r_tgt.y, -1.0, 3.0))
 			set_var(actor, "RightHandTargetZ", clampf(r_tgt.z, -2.0, 2.0))
-			palm_w = rig.to_global(rig.get_bone_global_pose(h_idx).origin)
-	var line_mi: MeshInstance3D = st_w.get("line", null)
-	if is_instance_valid(line_mi):
-		var span := anchor_pos - palm_w
-		var span_len := maxf(0.05, span.length())
-		var up_d := span / span_len
-		var mid := (palm_w + anchor_pos) * 0.5
-		var q := Quaternion(Vector3.UP, up_d) if absf(Vector3.UP.dot(up_d)) < 0.999 else Quaternion.IDENTITY
-		line_mi.global_transform = Transform3D(Basis(q).scaled(Vector3(1.0, span_len, 1.0)), mid)
-		line_mi.visible = true
-	# Auto-release past anchor upswing: chain into next overhead anchor or arc onto WebSwingRoof!
+	_sync_web_line_to_hand(actor)
+	# Auto-release past anchor upswing: chain into next overhead anchor or arc ballistically onto WebSwingRoof!
 	var anchors := _collect_web_anchors(actor)
 	var cur_idx := int(st_w["anchor_idx"])
-	var past_anchor := (actor3.global_position.z <= anchor_pos.z - 2.30) and (vel.y > 0.3 or t_elapsed > 0.55)
-	if past_anchor and t_elapsed >= 0.32:
-		if cur_idx + 1 < anchors.size():
+	if cur_idx + 1 < anchors.size():
+		var past_anchor := (actor3.global_position.z <= anchor_pos.z - 2.15) and (vel.y > 0.6 or t_elapsed > 0.55)
+		if past_anchor and t_elapsed >= 0.30:
 			var next_a := anchors[cur_idx + 1] as Node3D
 			var to_next := Vector3(next_a.global_position.x - actor3.global_position.x, 0.0, next_a.global_position.z - actor3.global_position.z).normalized()
-			actor3.velocity = to_next * 8.4 + Vector3.UP * 3.8
-			_web_reattach[id] = {"timer": 0.16, "next_idx": cur_idx + 1}
+			var hop_h := clampf(Vector2(vel.x, vel.z).length(), 8.0, 9.2)
+			var hop_vel := to_next * hop_h + Vector3.UP * maxf(vel.y, 3.6)
+			actor3.velocity = hop_vel
+			st_w["vel"] = hop_vel
+			_web_auto_release[id] = true
+			_web_reattach[id] = {"timer": 0.18, "next_idx": cur_idx + 1}
 			fire_event(actor, "WebSwingRelease")
-		else:
-			actor3.velocity = Vector3(0.0, 6.4, -7.2)
+	else:
+		var past_last := (actor3.global_position.z <= anchor_pos.z - 2.05) and (vel.y > 1.2 or t_elapsed > 0.50)
+		if past_last and t_elapsed >= 0.30:
+			var vx_roof := clampf((12.0 - actor3.global_position.x) * 1.2, -1.5, 1.5)
+			var vz_roof := clampf(vel.z, -3.50, -3.40)
+			var vy_roof := clampf(vel.y, 4.75, 4.95)
+			var roof_vel := Vector3(vx_roof, vy_roof, vz_roof)
+			actor3.velocity = roof_vel
+			st_w["vel"] = roof_vel
+			_web_auto_release[id] = true
 			fire_event(actor, "WebSwingRelease")
 
 func _end_web_swing(actor) -> void:
 	var id := _aid(actor)
 	if _web_swing.has(id):
-		var line_mi = _web_swing[id].get("line", null)
+		var st_w: Dictionary = _web_swing[id]
+		var rig_w: Skeleton3D = st_w.get("rig", null)
+		var cb_w: Variant = st_w.get("sync_cb", Callable())
+		if is_instance_valid(rig_w) and cb_w is Callable and (cb_w as Callable).is_valid():
+			if rig_w.skeleton_updated.is_connected(cb_w as Callable):
+				rig_w.skeleton_updated.disconnect(cb_w as Callable)
+		var line_mi = st_w.get("line", null)
 		if is_instance_valid(line_mi):
 			line_mi.queue_free()
 		_web_swing.erase(id)
-	var actor3 := actor as Node3D
-	if is_instance_valid(actor3):
-		var model_n := actor3.get_node_or_null("Model") as Node3D
-		if is_instance_valid(model_n):
-			model_n.rotation.x = 0.0
+	_web_auto_release.erase(id)
 	set_var(actor, "WebSwingActive", false)
 	if not bool(get_var(actor, "CarryingBody", false)):
 		set_var(actor, "HandIkOn", false)

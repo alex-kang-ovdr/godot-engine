@@ -1063,7 +1063,7 @@ func run() -> void:
 		"Strafe phase/center config invalid: center=%s ph_r=%.2f ph_b=%.2f" % [str(b_cfg.get("center_clip", "")), ph_r, ph_b], studio):
 		return
 
-	# 3k. Verify 4-Chain Web Swing (WebLaunchPad -> 4 anchors -> WebSwingRoof)
+	# 3k. Verify 4-Chain Web Swing (hand-grip lock, arm reach IK, ballistic parabola -> WebSwingRoof landing/roll)
 	h_actor.position = Vector3(12.0, 2.40, 4.0)
 	h_actor.rotation_degrees.y = 0.0
 	h_actor.orbit = 0.0
@@ -1076,23 +1076,215 @@ func run() -> void:
 	var ws_peak_y := 0.0
 	var ws_max_count := 0
 	var ws_landed_roof := false
-	for _wsi in 260:
+	var ws_course: Node = studio.world.get_node_or_null("GrandCourse")
+	var ws_stats := {"grip_err": 0.0, "anch_err": 0.0, "arm_dot": 1.0, "frames": 0, "prev_cnt": 0, "settle": 0, "line_seen": false}
+	var ws_sample_cb := func() -> void:
+		if str(h_actor.state) != "WebSwing":
+			return
+		var cur_cnt := int(h_actor.get_variable("SwingCount", 0))
+		if cur_cnt <= 0:
+			return
+		if cur_cnt != int(ws_stats["prev_cnt"]):
+			ws_stats["prev_cnt"] = cur_cnt
+			ws_stats["settle"] = 0
+		else:
+			ws_stats["settle"] = int(ws_stats["settle"]) + 1
+		var line_node: MeshInstance3D = studio.world.get_node_or_null("WebLine_%d" % h_actor.get_instance_id()) as MeshInstance3D
+		if not is_instance_valid(line_node):
+			return
+		ws_stats["line_seen"] = true
+		if int(ws_stats["settle"]) < 2:
+			return
+		var is_r := (cur_cnt % 2 == 1)
+		var hname := "RightArmPalm" if is_r else "LeftArmPalm"
+		var d2n := "RightArmDigit21" if is_r else "LeftDigit21"
+		var d5n := "RightArmDigit51" if is_r else "LeftDigit51"
+		var un := "RightArmUpperarm" if is_r else "LeftArmUpperarm"
+		var pi := m_skel.find_bone(hname)
+		var d2i := m_skel.find_bone(d2n)
+		var d5i := m_skel.find_bone(d5n)
+		var ui := m_skel.find_bone(un)
+		var p_xf := m_skel.get_bone_global_pose(pi)
+		var k_mid := (m_skel.get_bone_global_pose(d2i).origin + m_skel.get_bone_global_pose(d5i).origin) * 0.5
+		var grip_w := m_skel.to_global(p_xf.origin.lerp(k_mid, 0.85) + p_xf.basis.z.normalized() * 0.014)
+		var cap_bot := line_node.global_transform.origin - line_node.global_basis.y * 0.5
+		var cap_top := line_node.global_transform.origin + line_node.global_basis.y * 0.5
+		ws_stats["grip_err"] = maxf(float(ws_stats["grip_err"]), cap_bot.distance_to(grip_w))
+		if is_instance_valid(ws_course):
+			var anch_n := ws_course.get_node_or_null("WebAnchor%d" % cur_cnt) as Node3D
+			if is_instance_valid(anch_n):
+				ws_stats["anch_err"] = maxf(float(ws_stats["anch_err"]), cap_top.distance_to(anch_n.global_position))
+				if ui >= 0:
+					var sh_w := m_skel.to_global(m_skel.get_bone_global_pose(ui).origin)
+					var p_w := m_skel.to_global(p_xf.origin)
+					var adot := (p_w - sh_w).normalized().dot((anch_n.global_position - sh_w).normalized())
+					ws_stats["arm_dot"] = minf(float(ws_stats["arm_dot"]), adot)
+		ws_stats["frames"] = int(ws_stats["frames"]) + 1
+	m_skel.skeleton_updated.connect(ws_sample_cb)
+	var ws_air_frames := 0
+	var ws_hspd_min := INF
+	var ws_hspd_max := -INF
+	var ws_vy_prev := 0.0
+	var ws_has_vy_prev := false
+	var ws_acc_sum := 0.0
+	var ws_acc_n := 0
+	var ws_midair_land := false
+	var ws_roof_touch_state := ""
+	var ws_last_reordered := 0
+	for _wsi in 340:
 		await physics_frame
-		ws_max_count = maxi(ws_max_count, int(h_actor.get_variable("SwingCount", 0)))
+		var cur_cnt := int(h_actor.get_variable("SwingCount", 0))
+		if cur_cnt > ws_last_reordered and str(h_actor.state) == "WebSwing":
+			ws_last_reordered = cur_cnt
+			if m_skel.skeleton_updated.is_connected(ws_sample_cb):
+				m_skel.skeleton_updated.disconnect(ws_sample_cb)
+			m_skel.skeleton_updated.connect(ws_sample_cb)
+		ws_max_count = maxi(ws_max_count, cur_cnt)
 		ws_peak_y = maxf(ws_peak_y, float(h_actor.global_position.y))
-		if str(h_actor.state) == "WebSwing":
-			for wch in studio.world.get_children():
-				if str(wch.name).begins_with("WebLine_"):
-					ws_line_seen = true
-		if ws_max_count >= 4 and str(h_actor.state) in ["Idle", "LandStop", "LandRun"] and h_actor.global_position.z <= -21.4 and h_actor.global_position.y >= 4.25:
+		var st_now := str(h_actor.state)
+		if ws_max_count >= 4 and st_now == "Falling":
+			if not h_actor.is_on_floor():
+				ws_air_frames += 1
+				var fhs := Vector2(h_actor.velocity.x, h_actor.velocity.z).length()
+				ws_hspd_min = minf(ws_hspd_min, fhs)
+				ws_hspd_max = maxf(ws_hspd_max, fhs)
+				if ws_has_vy_prev:
+					ws_acc_sum += (float(h_actor.velocity.y) - ws_vy_prev) * 60.0
+					ws_acc_n += 1
+				ws_vy_prev = float(h_actor.velocity.y)
+				ws_has_vy_prev = true
+		elif ws_max_count >= 4 and st_now in ["RunDiveRoll", "LandRun", "LandStop", "LandHard"]:
+			if not h_actor.is_on_floor() and ws_roof_touch_state == "":
+				ws_midair_land = true
+			if ws_roof_touch_state == "":
+				ws_roof_touch_state = st_now
+		if ws_max_count >= 4 and st_now == "Idle" and ws_roof_touch_state != "" and h_actor.global_position.z <= -21.4 and h_actor.global_position.z >= -26.75 and h_actor.global_position.y >= 4.25:
 			ws_landed_roof = true
 			break
+	if m_skel.skeleton_updated.is_connected(ws_sample_cb):
+		m_skel.skeleton_updated.disconnect(ws_sample_cb)
+	var ws_max_grip_err: float = float(ws_stats["grip_err"])
+	var ws_max_anchor_err: float = float(ws_stats["anch_err"])
+	var ws_min_arm_dot: float = float(ws_stats["arm_dot"])
+	var ws_swing_frames: int = int(ws_stats["frames"])
+	ws_line_seen = bool(ws_stats["line_seen"])
 	var ws_end: Vector3 = h_actor.global_position
+	var ws_h_var := (ws_hspd_max - ws_hspd_min) if ws_air_frames >= 2 else 99.0
+	var ws_g_mean := (ws_acc_sum / float(ws_acc_n)) if ws_acc_n > 0 else 0.0
 	studio.action("stop")
-	if not check(ws_max_count >= 4 and ws_line_seen and ws_peak_y >= 4.2 and ws_landed_roof,
-		"WebSwing 4-chain failed (count=%d line=%s peak_y=%.2f landed=%s end=%s state=%s)" % [ws_max_count, str(ws_line_seen), ws_peak_y, str(ws_landed_roof), str(ws_end), h_actor.state], studio):
+	if not check(ws_max_count >= 4 and ws_line_seen and ws_swing_frames >= 10 and ws_max_grip_err <= 0.03 and ws_max_anchor_err <= 0.03 and ws_min_arm_dot >= 0.85,
+		"WebSwing grip/reach failed (cnt=%d frames=%d grip_err=%.4f anch_err=%.4f arm_dot=%.3f)" % [ws_max_count, ws_swing_frames, ws_max_grip_err, ws_max_anchor_err, ws_min_arm_dot], studio):
 		return
-	print("PASS: WebSwing 4-chain (count=%d, peak_y=%.2f, end=%s) verified" % [ws_max_count, ws_peak_y, str(ws_end)])
+	if not check(ws_air_frames >= 12 and ws_h_var <= 0.25 and ws_g_mean >= -10.6 and ws_g_mean <= -9.0 and not ws_midair_land,
+		"WebSwing roof release parabola failed (air=%d h_var=%.3f g=%.2f midair_land=%s)" % [ws_air_frames, ws_h_var, ws_g_mean, str(ws_midair_land)], studio):
+		return
+	if not check(ws_peak_y >= 4.4 and ws_landed_roof and ws_roof_touch_state in ["RunDiveRoll", "LandRun", "LandStop"],
+		"WebSwing 4-chain roof landing failed (peak_y=%.2f landed=%s touch=%s end=%s state=%s)" % [ws_peak_y, str(ws_landed_roof), ws_roof_touch_state, str(ws_end), h_actor.state], studio):
+		return
+	print("PASS: WebSwing 4-chain (grip_err=%.4fm, anch_err=%.4fm, arm_dot=%.3f, g=%.2f, h_var=%.3f, touch=%s, end=%s) verified" % [ws_max_grip_err, ws_max_anchor_err, ws_min_arm_dot, ws_g_mean, ws_h_var, ws_roof_touch_state, str(ws_end)])
+
+	# 3k-2. Verify Mid-Swing Manual Release (upswing!) -> Full Physics Parabola -> Ground RunDiveRoll -> Idle
+	h_actor.position = Vector3(12.0, 2.40, 4.0)
+	h_actor.rotation_degrees.y = 0.0
+	h_actor.orbit = 0.0
+	h_actor.velocity = Vector3.ZERO
+	h_actor.set_variable("SwingCount", 0)
+	studio.action("play")
+	await step_physics(4)
+	studio.raise_event_live("WebSwing")
+	await step_physics(46)
+	var mr_release_y := float(h_actor.global_position.y)
+	var mr_peak_y := mr_release_y
+	studio.raise_event_live("WebSwingRelease")
+	var mr_line_freed := true
+	var mr_reattached := false
+	var mr_midair_land := false
+	var mr_air_frames := 0
+	var mr_hspd_min := INF
+	var mr_hspd_max := -INF
+	var mr_vy_prev := 0.0
+	var mr_has_vy_prev := false
+	var mr_acc_sum := 0.0
+	var mr_acc_n := 0
+	var mr_touch_state := ""
+	var mr_idle_ok := false
+	for _mri in 220:
+		await physics_frame
+		var mst := str(h_actor.state)
+		mr_peak_y = maxf(mr_peak_y, float(h_actor.global_position.y))
+		if _mri == 2:
+			for wch2 in studio.world.get_children():
+				if str(wch2.name).begins_with("WebLine_"):
+					mr_line_freed = false
+		if mst == "WebSwing" and _mri >= 2:
+			mr_reattached = true
+		if mst == "Falling" and not h_actor.is_on_floor():
+			mr_air_frames += 1
+			var mhs := Vector2(h_actor.velocity.x, h_actor.velocity.z).length()
+			mr_hspd_min = minf(mr_hspd_min, mhs)
+			mr_hspd_max = maxf(mr_hspd_max, mhs)
+			if mr_has_vy_prev:
+				mr_acc_sum += (float(h_actor.velocity.y) - mr_vy_prev) * 60.0
+				mr_acc_n += 1
+			mr_vy_prev = float(h_actor.velocity.y)
+			mr_has_vy_prev = true
+		elif mst in ["RunDiveRoll", "LandHard", "LandRun", "LandStop"]:
+			if mr_touch_state == "":
+				if not h_actor.is_on_floor():
+					mr_midair_land = true
+				mr_touch_state = mst
+		if mr_touch_state != "" and mst == "Idle":
+			mr_idle_ok = true
+			break
+	var mr_h_var := (mr_hspd_max - mr_hspd_min) if mr_air_frames >= 2 else 99.0
+	var mr_g_mean := (mr_acc_sum / float(mr_acc_n)) if mr_acc_n > 0 else 0.0
+	var mr_end: Vector3 = h_actor.global_position
+	studio.action("stop")
+	if not check(mr_line_freed and not mr_reattached and not mr_midair_land and mr_air_frames >= 12 and mr_peak_y > mr_release_y + 0.15 and mr_hspd_min >= 4.0 and mr_h_var <= 0.25 and mr_g_mean >= -10.6 and mr_g_mean <= -9.0,
+		"Manual WebSwingRelease parabola failed (freed=%s reatt=%s midair=%s air=%d y0=%.2f peak=%.2f hmin=%.2f h_var=%.3f g=%.2f)" % [str(mr_line_freed), str(mr_reattached), str(mr_midair_land), mr_air_frames, mr_release_y, mr_peak_y, mr_hspd_min, mr_h_var, mr_g_mean], studio):
+		return
+	if not check(mr_touch_state == "RunDiveRoll" and mr_idle_ok and absf(mr_end.y) < 0.15,
+		"Manual WebSwingRelease landing roll failed (touch=%s idle=%s end=%s)" % [mr_touch_state, str(mr_idle_ok), str(mr_end)], studio):
+		return
+	print("PASS: Manual WebSwingRelease parabola (air=%d, y=%.2f->%.2f, h=%.2f m/s, g=%.2f, touch=%s, end=%s) verified" % [mr_air_frames, mr_release_y, mr_peak_y, mr_hspd_min, mr_g_mean, mr_touch_state, str(mr_end)])
+
+	# 3k-3. Verify Ledge Jump-Off High Drop -> stays Falling until grounded -> LandHard -> Idle
+	h_actor.position = Vector3(12.0, 2.40, 2.42)
+	h_actor.rotation_degrees.y = 0.0
+	h_actor.orbit = 0.0
+	h_actor.velocity = Vector3.ZERO
+	studio.action("play")
+	await step_physics(4)
+	h_actor.set_key("Space", true)
+	await step_physics(2)
+	h_actor.set_key("Space", false)
+	var hd_saw_fall := false
+	var hd_nudged := false
+	var hd_midair_land := false
+	var hd_touch_state := ""
+	var hd_idle_ok := false
+	for _hdi in 180:
+		await physics_frame
+		var hst := str(h_actor.state)
+		if hst == "Falling":
+			hd_saw_fall = true
+			if not hd_nudged and not h_actor.is_on_floor():
+				hd_nudged = true
+				h_actor.velocity.z = -1.4
+		elif hst in ["LandHard", "LandStop", "LandRun", "RunDiveRoll"]:
+			if hd_touch_state == "":
+				if not h_actor.is_on_floor():
+					hd_midair_land = true
+				hd_touch_state = hst
+		if hd_touch_state != "" and hst == "Idle":
+			hd_idle_ok = true
+			break
+	var hd_end: Vector3 = h_actor.global_position
+	studio.action("stop")
+	if not check(hd_saw_fall and not hd_midair_land and hd_touch_state == "LandHard" and hd_idle_ok and absf(hd_end.y) < 0.15,
+		"Vertical high drop failed (fall=%s midair=%s touch=%s idle=%s end=%s)" % [str(hd_saw_fall), str(hd_midair_land), hd_touch_state, str(hd_idle_ok), str(hd_end)], studio):
+		return
+	print("PASS: Vertical high drop (no midair LandHard -> touchdown=%s -> Idle, end=%s) verified" % [hd_touch_state, str(hd_end)])
 
 	# 3l. Verify High-Speed Slope Sliding (-26deg SlideRamp -> flat decel -> SlopeSlideExit -> Idle)
 	h_actor.position = Vector3(12.0, 4.40, -26.4)
