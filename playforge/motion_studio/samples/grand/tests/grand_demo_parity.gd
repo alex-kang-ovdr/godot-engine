@@ -82,13 +82,19 @@ func run() -> void:
 	if not check(bool(trans.get("MeleeKick_ChainHeavy", {}).get("triggerNormalized", false)) and bool(trans.get("SwordAttack_ChainExtend", {}).get("triggerNormalized", false)),
 		"Melee 4-phase cancel transitions must use triggerNormalized=true"):
 		return
-	var any_scoped_cnt := 0
+	var guarded_any_cnt := 0
+	var excl_cnt := 0
+	var from_groups_cnt := 0
 	for tid_k in trans:
 		var td_v: Dictionary = trans[tid_k]
-		if str(td_v.get("from", "")) == "*" and td_v.has("fromGroups"):
-			any_scoped_cnt += 1
-	if not check(trans.size() <= 160 and any_scoped_cnt >= 18,
-		"Grand.st.json must use scoped AnyState cleanup (trans=%d scoped_any=%d)" % [trans.size(), any_scoped_cnt]):
+		if str(td_v.get("from", "")) == "*" and str(td_v.get("guard", "")).strip_edges() != "":
+			guarded_any_cnt += 1
+		if td_v.has("excludeFrom") and not (td_v.excludeFrom as Array).is_empty():
+			excl_cnt += 1
+		if td_v.has("fromGroups") and not (td_v.fromGroups as Array).is_empty():
+			from_groups_cnt += 1
+	if not check(trans.size() <= 160 and guarded_any_cnt >= 40 and excl_cnt == 0 and from_groups_cnt == 0,
+		"Grand.st.json must use guarded global AnyState with zero blacklists (trans=%d guarded_any=%d excl=%d fromGroups=%d)" % [trans.size(), guarded_any_cnt, excl_cnt, from_groups_cnt]):
 		return
 	var st_states: Dictionary = st_r.data.get("states", {})
 	var seen_groups := {}
@@ -101,7 +107,7 @@ func run() -> void:
 	if not check(not st_states.has("SwordGuard") and not st_states.has("GuardClash") and not st_vars.has("BotRole") and st_states.has("NMStagger"),
 		"Grand.st.json must exclude SwordGuard/GuardClash/BotRole and include NMStagger"):
 		return
-	print("PASS: project.godot, graph.behavior.json, v6 SSOT (Grand+GrandPartner, trans=%d, scoped_any=%d), hierarchical Nested SMs, ragdoll, modifiers valid" % [trans.size(), any_scoped_cnt])
+	print("PASS: project.godot, graph.behavior.json, v6 SSOT (Grand+GrandPartner, trans=%d, guarded_any=%d, excl=%d, fromGroups=%d), hierarchical Nested SMs, ragdoll, modifiers valid" % [trans.size(), guarded_any_cnt, excl_cnt, from_groups_cnt])
 
 	# 2. MotionCooker & Hero 100-clip library + Cooked binary load
 	var ck := Cooker.cook_changed(false)
@@ -322,6 +328,12 @@ func run() -> void:
 		await physics_frame
 		pk_wait += 1
 	await step_physics(6)
+	# Verify LightAttack is blocked by guard (!CarryingBody) while in CarryIdle
+	studio.raise_event_live("LightAttack")
+	await step_physics(4)
+	if not check(str(h_actor.state) == "CarryIdle",
+		"LightAttack must be blocked by !CarryingBody guard in CarryIdle (got state=%s)" % str(h_actor.state), studio):
+		return
 	studio.raise_event_live("ThrowBody")
 	var peak_y := 0.0
 	var min_z := 0.0
@@ -493,6 +505,12 @@ func run() -> void:
 		await physics_frame
 		pk_wait2 += 1
 	await step_physics(6)
+	# Verify LightAttack is blocked by guard (!CarryingBody) while in CarryIdle
+	studio.raise_event_live("LightAttack")
+	await step_physics(4)
+	if not check(str(h_actor.state) == "CarryIdle",
+		"LightAttack must be blocked by !CarryingBody guard in CarryIdle (got state=%s)" % str(h_actor.state), studio):
+		return
 	studio.raise_event_live("ThrowBody")
 	var peak_y_2 := 0.0
 	var min_z_2 := 0.0
@@ -886,6 +904,32 @@ func run() -> void:
 		return
 	print("PASS: Hang ledge (y=%.2f, overshoot=%.3fm), ShimmyR (+%.2fm, mirror=true), ShimmyL (%.2fm), ClimbFromHang (y=%.2f), & DropDown verified" % [hg_hang_y, hg_overshoot, sr_dx, sl_dx, cfh_end.y])
 
+	# 3h-2. Verify guarded AnyState Climb enters ClimbJumpUp directly from Run
+	h_actor.position = Vector3(-5.6, 0.0, -7.2)
+	h_actor.rotation_degrees.y = 0.0
+	h_actor.orbit = 0.0
+	h_actor.velocity = Vector3.ZERO
+	studio.action("play")
+	await step_physics(4)
+	h_actor.set_key("W", true)
+	var saw_run := false
+	for _rci in 50:
+		await physics_frame
+		if str(h_actor.state) == "Run":
+			saw_run = true
+		if saw_run and h_actor.global_position.z <= -8.1:
+			break
+	var state_before_climb := str(h_actor.state)
+	studio.raise_event_live("Climb")
+	await step_physics(4)
+	var run_climb_state := str(h_actor.state)
+	h_actor.set_key("W", false)
+	studio.action("stop")
+	if not check(state_before_climb == "Run" and run_climb_state == "ClimbJumpUp",
+		"Guarded AnyState Climb from Run failed (before=%s after=%s z=%.2f)" % [state_before_climb, run_climb_state, h_actor.global_position.z], studio):
+		return
+	print("PASS: Guarded AnyState Climb from Run -> ClimbJumpUp & CarryingBody LightAttack block verified")
+
 	# 3i. Verify LadderMount -> LadderIdle -> LadderClimbUp -> LadderTopOut on LadderPlatform (top_y=3.20)
 	h_actor.position = Vector3(6.2, 0.0, -7.70)
 	h_actor.rotation_degrees.y = 0.0
@@ -1115,7 +1159,7 @@ func run() -> void:
 		return
 	studio.raise_event_live("WeaponToggle")
 	await step_physics(10)
-	if not check(bool(actor.variables.get("WeaponDrawn", false)) and sword_ba.bone_name == "RightArmPalm",
+	if not check(actor.state in ["SwordDraw", "IdleSword"] and bool(actor.variables.get("WeaponDrawn", false)) and sword_ba.bone_name == "RightArmPalm",
 		"WeaponToggle must draw Broadsword to RightArmPalm (state=%s, bone=%s)" % [actor.state, sword_ba.bone_name], studio):
 		return
 	# Return cleanly to Idle (sheathed) before cancel tests

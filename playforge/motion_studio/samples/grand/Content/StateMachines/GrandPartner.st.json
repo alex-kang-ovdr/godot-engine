@@ -104,7 +104,11 @@
         "launch": 0,
         "loop": true,
         "speed": -1
-      }
+      },
+      "tags": [
+        "carrying",
+        "vulnerable"
+      ]
     },
     "CarryWalk": {
       "group": "MeleeCombat/Carry",
@@ -120,7 +124,11 @@
         "launch": 0,
         "loop": true,
         "speed": -1
-      }
+      },
+      "tags": [
+        "carrying",
+        "vulnerable"
+      ]
     },
     "ClimbFromHang": {
       "generator": {
@@ -169,7 +177,10 @@
         "launch": 0,
         "loop": true,
         "speed": -1
-      }
+      },
+      "tags": [
+        "hanging"
+      ]
     },
     "ClimbJumpUp": {
       "generator": {
@@ -267,7 +278,11 @@
         "launch": 0,
         "loop": true,
         "speed": -1
-      }
+      },
+      "tags": [
+        "in_cover",
+        "vulnerable"
+      ]
     },
     "CoverStandingIdle": {
       "group": "Cover",
@@ -344,7 +359,11 @@
         "launch": 0,
         "loop": true,
         "speed": -1
-      }
+      },
+      "tags": [
+        "can_webswing",
+        "can_slide"
+      ]
     },
     "HangShimmyLeft": {
       "group": "Parkour/Hang",
@@ -360,7 +379,10 @@
         "launch": 0,
         "loop": true,
         "speed": -1
-      }
+      },
+      "tags": [
+        "hanging"
+      ]
     },
     "HangShimmyRight": {
       "group": "Parkour/Hang",
@@ -377,7 +399,10 @@
         "loop": true,
         "mirror": true,
         "speed": -1
-      }
+      },
+      "tags": [
+        "hanging"
+      ]
     },
     "HitStaggerHeavy": {
       "group": "MeleeCombat",
@@ -437,7 +462,18 @@
         "launch": 0,
         "loop": true,
         "speed": -1
-      }
+      },
+      "tags": [
+        "can_act",
+        "can_parkour",
+        "can_cover",
+        "can_strafe",
+        "can_idle_action",
+        "can_sprint",
+        "can_webswing",
+        "can_slide",
+        "vulnerable"
+      ]
     },
     "IdleSword": {
       "group": "Locomotion",
@@ -453,7 +489,15 @@
         "launch": 0,
         "loop": true,
         "speed": -1
-      }
+      },
+      "tags": [
+        "can_act",
+        "can_parkour",
+        "can_cover",
+        "can_strafe",
+        "can_idle_action",
+        "vulnerable"
+      ]
     },
     "IdleToRun": {
       "group": "Locomotion",
@@ -511,7 +555,11 @@
         "launch": 0,
         "loop": true,
         "speed": -1
-      }
+      },
+      "tags": [
+        "in_cover",
+        "vulnerable"
+      ]
     },
     "InCoverIdle": {
       "group": "Cover",
@@ -573,7 +621,10 @@
         "launch": 0,
         "loop": false,
         "speed": -1
-      }
+      },
+      "tags": [
+        "vulnerable"
+      ]
     },
     "JumpSpot": {
       "group": "Parkour/Air",
@@ -589,7 +640,11 @@
         "launch": 0,
         "loop": false,
         "speed": -1
-      }
+      },
+      "tags": [
+        "jump_launch",
+        "can_webswing"
+      ]
     },
     "LadderClimbUp": {
       "group": "Parkour/Ladder",
@@ -606,7 +661,10 @@
         "launch": 0,
         "loop": true,
         "speed": -1
-      }
+      },
+      "tags": [
+        "on_ladder"
+      ]
     },
     "LadderIdle": {
       "group": "Parkour/Ladder",
@@ -622,7 +680,10 @@
         "launch": 0,
         "loop": true,
         "speed": -1
-      }
+      },
+      "tags": [
+        "on_ladder"
+      ]
     },
     "LadderMount": {
       "generator": {
@@ -754,7 +815,11 @@
         "launch": 0,
         "loop": false,
         "speed": -1
-      }
+      },
+      "tags": [
+        "can_act",
+        "vulnerable"
+      ]
     },
     "MeleeKick": {
       "group": "MeleeCombat",
@@ -782,6 +847,10 @@
         ],
         "var_id": "AttackDirection"
       },
+      "tags": [
+        "melee_host",
+        "vulnerable"
+      ],
       "triggers": [
         {
           "acyclic": true,
@@ -925,7 +994,10 @@
         "launch": 0,
         "loop": false,
         "speed": -1
-      }
+      },
+      "tags": [
+        "vulnerable"
+      ]
     },
     "Ragdoll": {
       "group": "PhysicsRagdoll",
@@ -1024,6 +1096,16 @@
         "loop": true,
         "speed": -1
       },
+      "tags": [
+        "can_act",
+        "can_parkour",
+        "can_cover",
+        "can_strafe",
+        "can_sprint",
+        "can_webswing",
+        "can_slide",
+        "vulnerable"
+      ],
       "triggers": [
         {
           "acyclic": false,
@@ -1069,7 +1151,11 @@
         "launch": 0,
         "loop": false,
         "speed": -1
-      }
+      },
+      "tags": [
+        "jump_launch",
+        "can_webswing"
+      ]
     },
     "RunSprint": {
       "group": "Locomotion",
@@ -1097,7 +1183,15 @@
         "loop": true,
         "speed": -1,
         "speed_var": "FatigueSpeedScale"
-      }
+      },
+      "tags": [
+        "can_act",
+        "can_parkour",
+        "can_cover",
+        "can_webswing",
+        "can_slide",
+        "vulnerable"
+      ]
     },
     "RunToIdle": {
       "group": "Locomotion",
@@ -1113,7 +1207,11 @@
         "launch": 0,
         "loop": false,
         "speed": -1
-      }
+      },
+      "tags": [
+        "can_act",
+        "vulnerable"
+      ]
     },
     "SlopeSlide": {
       "group": "Parkour/Air",
@@ -1182,7 +1280,14 @@
         "launch": 0,
         "loop": true,
         "speed": -1
-      }
+      },
+      "tags": [
+        "can_act",
+        "can_parkour",
+        "can_sprint",
+        "can_slide",
+        "vulnerable"
+      ]
     },
     "StrafeBack": {
       "group": "Locomotion/Strafe",
@@ -1284,7 +1389,11 @@
         "launch": 0,
         "loop": true,
         "speed": -1
-      }
+      },
+      "tags": [
+        "strafe_action",
+        "vulnerable"
+      ]
     },
     "StrafeSwordDraw": {
       "blend": {
@@ -1320,7 +1429,11 @@
         "launch": 0,
         "loop": true,
         "speed": -1
-      }
+      },
+      "tags": [
+        "strafe_action",
+        "vulnerable"
+      ]
     },
     "StrafeSwordSheath": {
       "blend": {
@@ -1356,7 +1469,11 @@
         "launch": 0,
         "loop": true,
         "speed": -1
-      }
+      },
+      "tags": [
+        "strafe_action",
+        "vulnerable"
+      ]
     },
     "SwordAttack": {
       "group": "MeleeCombat",
@@ -1384,6 +1501,10 @@
         ],
         "var_id": "AttackDirection"
       },
+      "tags": [
+        "melee_host",
+        "vulnerable"
+      ],
       "triggers": [
         {
           "acyclic": true,
@@ -1495,7 +1616,10 @@
         "launch": 0,
         "loop": false,
         "speed": -1
-      }
+      },
+      "tags": [
+        "vulnerable"
+      ]
     },
     "SwordExtend": {
       "group": "MeleeCombat",
@@ -1522,6 +1646,10 @@
         ],
         "var_id": "ComboStep"
       },
+      "tags": [
+        "melee_host",
+        "vulnerable"
+      ],
       "triggers": [
         {
           "acyclic": true,
@@ -1617,7 +1745,10 @@
         "launch": 0,
         "loop": false,
         "speed": -1
-      }
+      },
+      "tags": [
+        "vulnerable"
+      ]
     },
     "ThrowBody": {
       "group": "MeleeCombat/Carry",
@@ -1759,7 +1890,16 @@
         "launch": 0,
         "loop": true,
         "speed": -1
-      }
+      },
+      "tags": [
+        "can_act",
+        "can_parkour",
+        "can_cover",
+        "can_strafe",
+        "can_sprint",
+        "can_slide",
+        "vulnerable"
+      ]
     },
     "WallPush": {
       "group": "MeleeCombat",
@@ -1775,7 +1915,10 @@
         "launch": 0,
         "loop": false,
         "speed": -1
-      }
+      },
+      "tags": [
+        "vulnerable"
+      ]
     },
     "WebSwing": {
       "group": "Parkour/Air",
@@ -1838,9 +1981,9 @@
     "StrafeSheathEv",
     "StrafeAttackEv",
     "Any_StrafeActionDone",
-    "DrawSwordEv",
+    "Any_DrawSword",
     "DrawDone",
-    "SheathSwordEv",
+    "Any_SheathSword",
     "SheathDone",
     "IdleSwordToIdle",
     "Any_ToggleCover",
@@ -1862,7 +2005,7 @@
     "Any_VaultOver",
     "Any_LadderMount",
     "VaultOverDone",
-    "ClimbEv",
+    "Any_ClimbHang",
     "ClimbGrab",
     "ClimbUpEv",
     "HangShimmyLEv",
@@ -1951,20 +2094,8 @@
   "transitions": {
     "Any_AirToFall": {
       "blendMs": 120,
-      "excludeFrom": [
-        "Falling",
-        "LandStop",
-        "LandRun",
-        "LandHard",
-        "RunDiveRoll",
-        "WebSwing",
-        "SlopeSlide",
-        "SlopeSlideExit"
-      ],
       "from": "*",
-      "fromGroups": [
-        "Parkour/Air"
-      ],
+      "guard": "tag('jump_launch')",
       "priority": 30,
       "to": "Falling",
       "when": "airborne"
@@ -1972,14 +2103,8 @@
     "Any_CarryThrow": {
       "blendMs": 100,
       "eventName": "ThrowBody",
-      "excludeFrom": [
-        "PickupBody",
-        "ThrowBody"
-      ],
       "from": "*",
-      "fromGroups": [
-        "MeleeCombat/Carry"
-      ],
+      "guard": "CarryingBody && tag('carrying')",
       "key": "B",
       "priority": 85,
       "to": "ThrowBody",
@@ -1988,28 +2113,8 @@
     "Any_ChainExtend": {
       "blendMs": 80,
       "eventName": "ChainExtend",
-      "excludeFrom": [
-        "LookAround",
-        "IdleToWalk",
-        "IdleToRun",
-        "Walk",
-        "Run",
-        "RunSprint",
-        "RunToIdle",
-        "Turn180",
-        "Strafe",
-        "StrafeSwordDraw",
-        "StrafeSwordSheath",
-        "StrafeSwordAttack",
-        "StrafeForward",
-        "StrafeRight",
-        "StrafeBack",
-        "StrafeLeft"
-      ],
       "from": "*",
-      "fromGroups": [
-        "Locomotion"
-      ],
+      "guard": "tag('can_idle_action') && !CarryingBody",
       "key": "L",
       "priority": 68,
       "to": "SwordExtend",
@@ -2018,71 +2123,54 @@
     "Any_ClimbFromHangEv": {
       "blendMs": 140,
       "eventName": "ClimbFromHang",
-      "excludeFrom": [
-        "ClimbJumpUp",
-        "ClimbFromHang"
-      ],
       "from": "*",
-      "fromGroups": [
-        "Parkour/Hang"
-      ],
+      "guard": "tag('hanging')",
       "priority": 36,
       "to": "ClimbFromHang",
       "when": "event"
     },
     "Any_ClimbFromHangJump": {
       "blendMs": 140,
-      "excludeFrom": [
-        "ClimbJumpUp",
-        "ClimbFromHang"
-      ],
       "from": "*",
-      "fromGroups": [
-        "Parkour/Hang"
-      ],
+      "guard": "tag('hanging')",
       "priority": 30,
       "to": "ClimbFromHang",
       "when": "pressed:jump"
     },
+    "Any_ClimbHang": {
+      "blendMs": 80,
+      "eventName": "Climb",
+      "from": "*",
+      "guard": "tag('can_parkour')",
+      "key": "P",
+      "priority": 60,
+      "to": "ClimbJumpUp",
+      "when": "event"
+    },
     "Any_Dodge": {
       "blendMs": 80,
       "eventName": "Dodge",
-      "excludeFrom": [
-        "LookAround",
-        "RunToIdle",
-        "IdleToWalk",
-        "IdleToRun",
-        "Turn180",
-        "StrafeSwordDraw",
-        "StrafeSwordSheath",
-        "StrafeSwordAttack",
-        "StrafeForward",
-        "StrafeRight",
-        "StrafeBack",
-        "StrafeLeft"
-      ],
       "from": "*",
-      "fromGroups": [
-        "Locomotion"
-      ],
+      "guard": "tag('can_parkour')",
       "key": "F",
       "priority": 64,
       "to": "RunDiveRoll",
       "when": "event"
     },
+    "Any_DrawSword": {
+      "blendMs": 120,
+      "eventName": "WeaponToggle",
+      "from": "*",
+      "guard": "state == 'Idle'",
+      "key": "E",
+      "priority": 60,
+      "to": "SwordDraw",
+      "when": "event"
+    },
     "Any_DropDownCrouch": {
       "blendMs": 120,
-      "excludeFrom": [
-        "ClimbJumpUp",
-        "ClimbFromHang",
-        "LadderMount",
-        "LadderTopOut"
-      ],
       "from": "*",
-      "fromGroups": [
-        "Parkour/Hang",
-        "Parkour/Ladder"
-      ],
+      "guard": "tag('hanging') || tag('on_ladder')",
       "priority": 29,
       "to": "DropDown",
       "when": "pressed:crouch"
@@ -2090,17 +2178,8 @@
     "Any_DropDownEv": {
       "blendMs": 120,
       "eventName": "DropDown",
-      "excludeFrom": [
-        "ClimbJumpUp",
-        "ClimbFromHang",
-        "LadderMount",
-        "LadderTopOut"
-      ],
       "from": "*",
-      "fromGroups": [
-        "Parkour/Hang",
-        "Parkour/Ladder"
-      ],
+      "guard": "tag('hanging') || tag('on_ladder')",
       "priority": 35,
       "to": "DropDown",
       "when": "event"
@@ -2108,26 +2187,8 @@
     "Any_EnterStrafe": {
       "blendMs": 140,
       "eventName": "EnterStrafe",
-      "excludeFrom": [
-        "LookAround",
-        "RunSprint",
-        "RunToIdle",
-        "Strafe",
-        "IdleToWalk",
-        "IdleToRun",
-        "Turn180",
-        "StrafeSwordDraw",
-        "StrafeSwordSheath",
-        "StrafeSwordAttack",
-        "StrafeForward",
-        "StrafeRight",
-        "StrafeBack",
-        "StrafeLeft"
-      ],
       "from": "*",
-      "fromGroups": [
-        "Locomotion"
-      ],
+      "guard": "tag('can_strafe')",
       "priority": 24,
       "to": "Strafe",
       "when": "event"
@@ -2135,23 +2196,8 @@
     "Any_HeavyAttack": {
       "blendMs": 80,
       "eventName": "HeavyAttack",
-      "excludeFrom": [
-        "IdleToWalk",
-        "IdleToRun",
-        "Turn180",
-        "StrafeSwordDraw",
-        "StrafeSwordSheath",
-        "StrafeSwordAttack",
-        "StrafeForward",
-        "StrafeRight",
-        "StrafeBack",
-        "StrafeLeft",
-        "Strafe"
-      ],
       "from": "*",
-      "fromGroups": [
-        "Locomotion"
-      ],
+      "guard": "tag('can_act') && !CarryingBody && state != 'Strafe'",
       "key": "K",
       "priority": 68,
       "to": "SwordAttack",
@@ -2159,24 +2205,8 @@
     },
     "Any_HighLedge": {
       "blendMs": 100,
-      "excludeFrom": [
-        "LookAround",
-        "RunToIdle",
-        "IdleToWalk",
-        "IdleToRun",
-        "Turn180",
-        "StrafeSwordDraw",
-        "StrafeSwordSheath",
-        "StrafeSwordAttack",
-        "StrafeForward",
-        "StrafeRight",
-        "StrafeBack",
-        "StrafeLeft"
-      ],
       "from": "*",
-      "fromGroups": [
-        "Locomotion"
-      ],
+      "guard": "tag('can_parkour')",
       "priority": 72,
       "to": "ClimbUp",
       "when": "sensor:high_ledge"
@@ -2184,40 +2214,8 @@
     "Any_HitHeavy": {
       "blendMs": 60,
       "eventName": "HitHeavy",
-      "excludeFrom": [
-        "IdleToWalk",
-        "IdleToRun",
-        "Turn180",
-        "StrafeForward",
-        "StrafeRight",
-        "StrafeBack",
-        "StrafeLeft",
-        "InCoverIdle",
-        "InCoverWalk",
-        "CoverStandingIdle",
-        "CoverStandingWalk",
-        "OutOfCover",
-        "MeleeKick0",
-        "MeleeKick90",
-        "MeleeKick180",
-        "MeleeKick270",
-        "SwordAttack0",
-        "SwordAttack90",
-        "SwordAttack180",
-        "SwordAttack270",
-        "SwordExtend0",
-        "SwordExtend01",
-        "SwordExtend02",
-        "HitStaggerLight",
-        "HitStaggerHeavy",
-        "ThrowBody"
-      ],
       "from": "*",
-      "fromGroups": [
-        "Locomotion",
-        "Cover",
-        "MeleeCombat"
-      ],
+      "guard": "tag('vulnerable')",
       "priority": 88,
       "to": "HitStaggerHeavy",
       "when": "event"
@@ -2225,40 +2223,8 @@
     "Any_HitLight": {
       "blendMs": 60,
       "eventName": "HitLight",
-      "excludeFrom": [
-        "IdleToWalk",
-        "IdleToRun",
-        "Turn180",
-        "StrafeForward",
-        "StrafeRight",
-        "StrafeBack",
-        "StrafeLeft",
-        "InCoverIdle",
-        "InCoverWalk",
-        "CoverStandingIdle",
-        "CoverStandingWalk",
-        "OutOfCover",
-        "MeleeKick0",
-        "MeleeKick90",
-        "MeleeKick180",
-        "MeleeKick270",
-        "SwordAttack0",
-        "SwordAttack90",
-        "SwordAttack180",
-        "SwordAttack270",
-        "SwordExtend0",
-        "SwordExtend01",
-        "SwordExtend02",
-        "HitStaggerLight",
-        "HitStaggerHeavy",
-        "ThrowBody"
-      ],
       "from": "*",
-      "fromGroups": [
-        "Locomotion",
-        "Cover",
-        "MeleeCombat"
-      ],
+      "guard": "tag('vulnerable')",
       "priority": 86,
       "to": "HitStaggerLight",
       "when": "event"
@@ -2266,124 +2232,32 @@
     "Any_HitNMPush": {
       "blendMs": 60,
       "eventName": "HitNMPush",
-      "excludeFrom": [
-        "IdleToWalk",
-        "IdleToRun",
-        "Turn180",
-        "StrafeForward",
-        "StrafeRight",
-        "StrafeBack",
-        "StrafeLeft",
-        "InCoverIdle",
-        "InCoverWalk",
-        "CoverStandingIdle",
-        "CoverStandingWalk",
-        "OutOfCover",
-        "MeleeKick0",
-        "MeleeKick90",
-        "MeleeKick180",
-        "MeleeKick270",
-        "SwordAttack0",
-        "SwordAttack90",
-        "SwordAttack180",
-        "SwordAttack270",
-        "SwordExtend0",
-        "SwordExtend01",
-        "SwordExtend02",
-        "HitStaggerLight",
-        "HitStaggerHeavy",
-        "ThrowBody"
-      ],
       "from": "*",
-      "fromGroups": [
-        "Locomotion",
-        "Cover",
-        "MeleeCombat"
-      ],
+      "guard": "tag('vulnerable')",
       "priority": 89,
       "to": "NMStagger",
       "when": "event"
     },
     "Any_IdleToJumpSpot": {
       "blendMs": 80,
-      "excludeFrom": [
-        "LookAround",
-        "IdleToWalk",
-        "IdleToRun",
-        "Walk",
-        "Run",
-        "RunSprint",
-        "RunToIdle",
-        "Turn180",
-        "Strafe",
-        "StrafeSwordDraw",
-        "StrafeSwordSheath",
-        "StrafeSwordAttack",
-        "StrafeForward",
-        "StrafeRight",
-        "StrafeBack",
-        "StrafeLeft"
-      ],
       "from": "*",
-      "fromGroups": [
-        "Locomotion"
-      ],
+      "guard": "tag('can_idle_action')",
       "priority": 50,
       "to": "JumpSpot",
       "when": "jumping"
     },
     "Any_IdleToRun": {
       "blendMs": 140,
-      "excludeFrom": [
-        "LookAround",
-        "IdleToWalk",
-        "IdleToRun",
-        "Walk",
-        "Run",
-        "RunSprint",
-        "RunToIdle",
-        "Turn180",
-        "Strafe",
-        "StrafeSwordDraw",
-        "StrafeSwordSheath",
-        "StrafeSwordAttack",
-        "StrafeForward",
-        "StrafeRight",
-        "StrafeBack",
-        "StrafeLeft"
-      ],
       "from": "*",
-      "fromGroups": [
-        "Locomotion"
-      ],
+      "guard": "tag('can_idle_action')",
       "priority": 14,
       "to": "Run",
       "when": "running"
     },
     "Any_IdleToWalk": {
       "blendMs": 160,
-      "excludeFrom": [
-        "LookAround",
-        "IdleToWalk",
-        "IdleToRun",
-        "Walk",
-        "Run",
-        "RunSprint",
-        "RunToIdle",
-        "Turn180",
-        "Strafe",
-        "StrafeSwordDraw",
-        "StrafeSwordSheath",
-        "StrafeSwordAttack",
-        "StrafeForward",
-        "StrafeRight",
-        "StrafeBack",
-        "StrafeLeft"
-      ],
       "from": "*",
-      "fromGroups": [
-        "Locomotion"
-      ],
+      "guard": "tag('can_idle_action')",
       "priority": 12,
       "to": "Walk",
       "when": "walking"
@@ -2391,24 +2265,8 @@
     "Any_LadderMount": {
       "blendMs": 100,
       "eventName": "LadderMount",
-      "excludeFrom": [
-        "LookAround",
-        "RunToIdle",
-        "IdleToWalk",
-        "IdleToRun",
-        "Turn180",
-        "StrafeSwordDraw",
-        "StrafeSwordSheath",
-        "StrafeSwordAttack",
-        "StrafeForward",
-        "StrafeRight",
-        "StrafeBack",
-        "StrafeLeft"
-      ],
       "from": "*",
-      "fromGroups": [
-        "Locomotion"
-      ],
+      "guard": "tag('can_parkour')",
       "key": "N",
       "priority": 66,
       "to": "LadderMount",
@@ -2417,14 +2275,8 @@
     "Any_LadderTopOut": {
       "blendMs": 140,
       "eventName": "LadderTopOut",
-      "excludeFrom": [
-        "LadderMount",
-        "LadderTopOut"
-      ],
       "from": "*",
-      "fromGroups": [
-        "Parkour/Ladder"
-      ],
+      "guard": "tag('on_ladder')",
       "priority": 42,
       "to": "LadderTopOut",
       "when": "event"
@@ -2432,22 +2284,8 @@
     "Any_LightAttack": {
       "blendMs": 80,
       "eventName": "LightAttack",
-      "excludeFrom": [
-        "IdleToWalk",
-        "IdleToRun",
-        "Turn180",
-        "StrafeSwordDraw",
-        "StrafeSwordSheath",
-        "StrafeSwordAttack",
-        "StrafeForward",
-        "StrafeRight",
-        "StrafeBack",
-        "StrafeLeft"
-      ],
       "from": "*",
-      "fromGroups": [
-        "Locomotion"
-      ],
+      "guard": "tag('can_act') && !CarryingBody",
       "key": "J",
       "priority": 66,
       "to": "MeleeKick",
@@ -2455,24 +2293,8 @@
     },
     "Any_LowLedge": {
       "blendMs": 100,
-      "excludeFrom": [
-        "LookAround",
-        "RunToIdle",
-        "IdleToWalk",
-        "IdleToRun",
-        "Turn180",
-        "StrafeSwordDraw",
-        "StrafeSwordSheath",
-        "StrafeSwordAttack",
-        "StrafeForward",
-        "StrafeRight",
-        "StrafeBack",
-        "StrafeLeft"
-      ],
       "from": "*",
-      "fromGroups": [
-        "Locomotion"
-      ],
+      "guard": "tag('can_parkour')",
       "priority": 72,
       "to": "VaultWall",
       "when": "sensor:low_ledge"
@@ -2480,32 +2302,8 @@
     "Any_MeleeRecCover": {
       "blendMs": 120,
       "eventName": "ToggleCover",
-      "excludeFrom": [
-        "SwordDraw",
-        "SwordSheath",
-        "MeleeKick0",
-        "MeleeKick90",
-        "MeleeKick180",
-        "MeleeKick270",
-        "SwordAttack0",
-        "SwordAttack90",
-        "SwordAttack180",
-        "SwordAttack270",
-        "SwordExtend0",
-        "SwordExtend01",
-        "SwordExtend02",
-        "WallPush",
-        "HitStaggerLight",
-        "HitStaggerHeavy",
-        "PickupBody",
-        "CarryIdle",
-        "CarryWalk",
-        "ThrowBody"
-      ],
       "from": "*",
-      "fromGroups": [
-        "MeleeCombat"
-      ],
+      "guard": "tag('melee_host')",
       "priority": 75,
       "to": "IntoCover",
       "triggerEnter": 0.65,
@@ -2514,32 +2312,8 @@
     },
     "Any_MeleeRecRun": {
       "blendMs": 140,
-      "excludeFrom": [
-        "SwordDraw",
-        "SwordSheath",
-        "MeleeKick0",
-        "MeleeKick90",
-        "MeleeKick180",
-        "MeleeKick270",
-        "SwordAttack0",
-        "SwordAttack90",
-        "SwordAttack180",
-        "SwordAttack270",
-        "SwordExtend0",
-        "SwordExtend01",
-        "SwordExtend02",
-        "WallPush",
-        "HitStaggerLight",
-        "HitStaggerHeavy",
-        "PickupBody",
-        "CarryIdle",
-        "CarryWalk",
-        "ThrowBody"
-      ],
       "from": "*",
-      "fromGroups": [
-        "MeleeCombat"
-      ],
+      "guard": "tag('melee_host')",
       "priority": 72,
       "to": "Run",
       "triggerEnter": 0.65,
@@ -2548,32 +2322,8 @@
     },
     "Any_MeleeRecSprint": {
       "blendMs": 140,
-      "excludeFrom": [
-        "SwordDraw",
-        "SwordSheath",
-        "MeleeKick0",
-        "MeleeKick90",
-        "MeleeKick180",
-        "MeleeKick270",
-        "SwordAttack0",
-        "SwordAttack90",
-        "SwordAttack180",
-        "SwordAttack270",
-        "SwordExtend0",
-        "SwordExtend01",
-        "SwordExtend02",
-        "WallPush",
-        "HitStaggerLight",
-        "HitStaggerHeavy",
-        "PickupBody",
-        "CarryIdle",
-        "CarryWalk",
-        "ThrowBody"
-      ],
       "from": "*",
-      "fromGroups": [
-        "MeleeCombat"
-      ],
+      "guard": "tag('melee_host')",
       "priority": 74,
       "to": "RunSprint",
       "triggerEnter": 0.65,
@@ -2582,32 +2332,8 @@
     },
     "Any_MeleeRecWalk": {
       "blendMs": 140,
-      "excludeFrom": [
-        "SwordDraw",
-        "SwordSheath",
-        "MeleeKick0",
-        "MeleeKick90",
-        "MeleeKick180",
-        "MeleeKick270",
-        "SwordAttack0",
-        "SwordAttack90",
-        "SwordAttack180",
-        "SwordAttack270",
-        "SwordExtend0",
-        "SwordExtend01",
-        "SwordExtend02",
-        "WallPush",
-        "HitStaggerLight",
-        "HitStaggerHeavy",
-        "PickupBody",
-        "CarryIdle",
-        "CarryWalk",
-        "ThrowBody"
-      ],
       "from": "*",
-      "fromGroups": [
-        "MeleeCombat"
-      ],
+      "guard": "tag('melee_host')",
       "priority": 70,
       "to": "Walk",
       "triggerEnter": 0.65,
@@ -2617,32 +2343,8 @@
     "Any_MeleeStartupDodge": {
       "blendMs": 80,
       "eventName": "Dodge",
-      "excludeFrom": [
-        "SwordDraw",
-        "SwordSheath",
-        "MeleeKick0",
-        "MeleeKick90",
-        "MeleeKick180",
-        "MeleeKick270",
-        "SwordAttack0",
-        "SwordAttack90",
-        "SwordAttack180",
-        "SwordAttack270",
-        "SwordExtend0",
-        "SwordExtend01",
-        "SwordExtend02",
-        "WallPush",
-        "HitStaggerLight",
-        "HitStaggerHeavy",
-        "PickupBody",
-        "CarryIdle",
-        "CarryWalk",
-        "ThrowBody"
-      ],
       "from": "*",
-      "fromGroups": [
-        "MeleeCombat"
-      ],
+      "guard": "tag('melee_host')",
       "priority": 80,
       "to": "RunDiveRoll",
       "triggerExit": 0.22,
@@ -2652,18 +2354,8 @@
     "Any_OutCover": {
       "blendMs": 180,
       "eventName": "ToggleCover",
-      "excludeFrom": [
-        "IntoCover",
-        "InCoverIdle",
-        "InCoverWalk",
-        "CoverStandingIdle",
-        "CoverStandingWalk",
-        "OutOfCover"
-      ],
       "from": "*",
-      "fromGroups": [
-        "Cover"
-      ],
+      "guard": "tag('in_cover')",
       "priority": 52,
       "to": "OutOfCover",
       "when": "event"
@@ -2671,22 +2363,8 @@
     "Any_PickupBody": {
       "blendMs": 120,
       "eventName": "PickupBody",
-      "excludeFrom": [
-        "IdleToWalk",
-        "IdleToRun",
-        "Turn180",
-        "StrafeSwordDraw",
-        "StrafeSwordSheath",
-        "StrafeSwordAttack",
-        "StrafeForward",
-        "StrafeRight",
-        "StrafeBack",
-        "StrafeLeft"
-      ],
       "from": "*",
-      "fromGroups": [
-        "Locomotion"
-      ],
+      "guard": "tag('can_act') && !CarryingBody",
       "key": "V",
       "priority": 74,
       "to": "PickupBody",
@@ -2694,79 +2372,34 @@
     },
     "Any_Roll": {
       "blendMs": 80,
-      "excludeFrom": [
-        "LookAround",
-        "RunToIdle",
-        "IdleToWalk",
-        "IdleToRun",
-        "Turn180",
-        "StrafeSwordDraw",
-        "StrafeSwordSheath",
-        "StrafeSwordAttack",
-        "StrafeForward",
-        "StrafeRight",
-        "StrafeBack",
-        "StrafeLeft"
-      ],
       "from": "*",
-      "fromGroups": [
-        "Locomotion"
-      ],
+      "guard": "tag('can_parkour')",
       "priority": 68,
       "to": "RunDiveRoll",
       "when": "sensor:roll"
     },
     "Any_RunJump": {
       "blendMs": 80,
-      "excludeFrom": [
-        "Idle",
-        "IdleSword",
-        "LookAround",
-        "RunToIdle",
-        "IdleToWalk",
-        "IdleToRun",
-        "Turn180",
-        "StrafeSwordDraw",
-        "StrafeSwordSheath",
-        "StrafeSwordAttack",
-        "StrafeForward",
-        "StrafeRight",
-        "StrafeBack",
-        "StrafeLeft"
-      ],
       "from": "*",
-      "fromGroups": [
-        "Locomotion"
-      ],
+      "guard": "tag('can_parkour') && !tag('can_idle_action')",
       "priority": 50,
       "to": "RunJump",
       "when": "jumping"
     },
+    "Any_SheathSword": {
+      "blendMs": 120,
+      "eventName": "WeaponToggle",
+      "from": "*",
+      "guard": "state == 'IdleSword'",
+      "priority": 60,
+      "to": "SwordSheath",
+      "when": "event"
+    },
     "Any_Shove": {
       "blendMs": 100,
       "eventName": "Shove",
-      "excludeFrom": [
-        "LookAround",
-        "IdleToWalk",
-        "IdleToRun",
-        "Walk",
-        "Run",
-        "RunSprint",
-        "RunToIdle",
-        "Turn180",
-        "Strafe",
-        "StrafeSwordDraw",
-        "StrafeSwordSheath",
-        "StrafeSwordAttack",
-        "StrafeForward",
-        "StrafeRight",
-        "StrafeBack",
-        "StrafeLeft"
-      ],
       "from": "*",
-      "fromGroups": [
-        "Locomotion"
-      ],
+      "guard": "tag('can_idle_action') && !CarryingBody",
       "key": "H",
       "priority": 58,
       "to": "WallPush",
@@ -2775,35 +2408,8 @@
     "Any_SlopeSlide": {
       "blendMs": 120,
       "eventName": "StartSlide",
-      "excludeFrom": [
-        "IdleSword",
-        "LookAround",
-        "IdleToWalk",
-        "IdleToRun",
-        "RunToIdle",
-        "Turn180",
-        "StrafeSwordDraw",
-        "StrafeSwordSheath",
-        "StrafeSwordAttack",
-        "StrafeForward",
-        "StrafeRight",
-        "StrafeBack",
-        "StrafeLeft",
-        "JumpSpot",
-        "RunJump",
-        "LandStop",
-        "LandRun",
-        "LandHard",
-        "RunDiveRoll",
-        "WebSwing",
-        "SlopeSlide",
-        "SlopeSlideExit"
-      ],
       "from": "*",
-      "fromGroups": [
-        "Locomotion",
-        "Parkour/Air"
-      ],
+      "guard": "tag('can_slide')",
       "key": "Z",
       "priority": 74,
       "to": "SlopeSlide",
@@ -2812,199 +2418,64 @@
     "Any_StrafeActionDone": {
       "blendMs": 150,
       "eventName": "StrafeActionDone",
-      "excludeFrom": [
-        "Strafe",
-        "StrafeForward",
-        "StrafeRight",
-        "StrafeBack",
-        "StrafeLeft"
-      ],
       "from": "*",
-      "fromGroups": [
-        "Locomotion/Strafe"
-      ],
+      "guard": "tag('strafe_action')",
       "priority": 30,
       "to": "Strafe",
       "when": "event"
     },
     "Any_Strafe_runback": {
       "blendMs": 150,
-      "excludeFrom": [
-        "LookAround",
-        "RunSprint",
-        "RunToIdle",
-        "Strafe",
-        "IdleToWalk",
-        "IdleToRun",
-        "Turn180",
-        "StrafeSwordDraw",
-        "StrafeSwordSheath",
-        "StrafeSwordAttack",
-        "StrafeForward",
-        "StrafeRight",
-        "StrafeBack",
-        "StrafeLeft"
-      ],
       "from": "*",
-      "fromGroups": [
-        "Locomotion"
-      ],
+      "guard": "tag('can_strafe')",
       "priority": 16,
       "to": "Strafe",
       "when": "sensor:runback"
     },
     "Any_Strafe_runleft": {
       "blendMs": 150,
-      "excludeFrom": [
-        "LookAround",
-        "RunSprint",
-        "RunToIdle",
-        "Strafe",
-        "IdleToWalk",
-        "IdleToRun",
-        "Turn180",
-        "StrafeSwordDraw",
-        "StrafeSwordSheath",
-        "StrafeSwordAttack",
-        "StrafeForward",
-        "StrafeRight",
-        "StrafeBack",
-        "StrafeLeft"
-      ],
       "from": "*",
-      "fromGroups": [
-        "Locomotion"
-      ],
+      "guard": "tag('can_strafe')",
       "priority": 16,
       "to": "Strafe",
       "when": "sensor:runleft"
     },
     "Any_Strafe_runright": {
       "blendMs": 150,
-      "excludeFrom": [
-        "LookAround",
-        "RunSprint",
-        "RunToIdle",
-        "Strafe",
-        "IdleToWalk",
-        "IdleToRun",
-        "Turn180",
-        "StrafeSwordDraw",
-        "StrafeSwordSheath",
-        "StrafeSwordAttack",
-        "StrafeForward",
-        "StrafeRight",
-        "StrafeBack",
-        "StrafeLeft"
-      ],
       "from": "*",
-      "fromGroups": [
-        "Locomotion"
-      ],
+      "guard": "tag('can_strafe')",
       "priority": 16,
       "to": "Strafe",
       "when": "sensor:runright"
     },
     "Any_Strafe_walkback": {
       "blendMs": 150,
-      "excludeFrom": [
-        "LookAround",
-        "RunSprint",
-        "RunToIdle",
-        "Strafe",
-        "IdleToWalk",
-        "IdleToRun",
-        "Turn180",
-        "StrafeSwordDraw",
-        "StrafeSwordSheath",
-        "StrafeSwordAttack",
-        "StrafeForward",
-        "StrafeRight",
-        "StrafeBack",
-        "StrafeLeft"
-      ],
       "from": "*",
-      "fromGroups": [
-        "Locomotion"
-      ],
+      "guard": "tag('can_strafe')",
       "priority": 16,
       "to": "Strafe",
       "when": "sensor:walkback"
     },
     "Any_Strafe_walkleft": {
       "blendMs": 150,
-      "excludeFrom": [
-        "LookAround",
-        "RunSprint",
-        "RunToIdle",
-        "Strafe",
-        "IdleToWalk",
-        "IdleToRun",
-        "Turn180",
-        "StrafeSwordDraw",
-        "StrafeSwordSheath",
-        "StrafeSwordAttack",
-        "StrafeForward",
-        "StrafeRight",
-        "StrafeBack",
-        "StrafeLeft"
-      ],
       "from": "*",
-      "fromGroups": [
-        "Locomotion"
-      ],
+      "guard": "tag('can_strafe')",
       "priority": 16,
       "to": "Strafe",
       "when": "sensor:walkleft"
     },
     "Any_Strafe_walkright": {
       "blendMs": 150,
-      "excludeFrom": [
-        "LookAround",
-        "RunSprint",
-        "RunToIdle",
-        "Strafe",
-        "IdleToWalk",
-        "IdleToRun",
-        "Turn180",
-        "StrafeSwordDraw",
-        "StrafeSwordSheath",
-        "StrafeSwordAttack",
-        "StrafeForward",
-        "StrafeRight",
-        "StrafeBack",
-        "StrafeLeft"
-      ],
       "from": "*",
-      "fromGroups": [
-        "Locomotion"
-      ],
+      "guard": "tag('can_strafe')",
       "priority": 16,
       "to": "Strafe",
       "when": "sensor:walkright"
     },
     "Any_ToSprint": {
       "blendMs": 160,
-      "excludeFrom": [
-        "IdleSword",
-        "LookAround",
-        "RunSprint",
-        "RunToIdle",
-        "IdleToWalk",
-        "IdleToRun",
-        "Turn180",
-        "StrafeSwordDraw",
-        "StrafeSwordSheath",
-        "StrafeSwordAttack",
-        "StrafeForward",
-        "StrafeRight",
-        "StrafeBack",
-        "StrafeLeft"
-      ],
       "from": "*",
-      "fromGroups": [
-        "Locomotion"
-      ],
+      "guard": "tag('can_sprint')",
       "priority": 20,
       "to": "RunSprint",
       "when": "sensor:sprint"
@@ -3012,25 +2483,8 @@
     "Any_ToggleCover": {
       "blendMs": 150,
       "eventName": "ToggleCover",
-      "excludeFrom": [
-        "LookAround",
-        "RunToIdle",
-        "Strafe",
-        "IdleToWalk",
-        "IdleToRun",
-        "Turn180",
-        "StrafeSwordDraw",
-        "StrafeSwordSheath",
-        "StrafeSwordAttack",
-        "StrafeForward",
-        "StrafeRight",
-        "StrafeBack",
-        "StrafeLeft"
-      ],
       "from": "*",
-      "fromGroups": [
-        "Locomotion"
-      ],
+      "guard": "tag('can_cover')",
       "key": "Q",
       "priority": 52,
       "to": "IntoCover",
@@ -3039,24 +2493,8 @@
     "Any_VaultOver": {
       "blendMs": 100,
       "eventName": "VaultOver",
-      "excludeFrom": [
-        "LookAround",
-        "RunToIdle",
-        "IdleToWalk",
-        "IdleToRun",
-        "Turn180",
-        "StrafeSwordDraw",
-        "StrafeSwordSheath",
-        "StrafeSwordAttack",
-        "StrafeForward",
-        "StrafeRight",
-        "StrafeBack",
-        "StrafeLeft"
-      ],
       "from": "*",
-      "fromGroups": [
-        "Locomotion"
-      ],
+      "guard": "tag('can_parkour')",
       "key": "O",
       "priority": 70,
       "to": "VaultOver",
@@ -3065,35 +2503,8 @@
     "Any_WebSwing": {
       "blendMs": 100,
       "eventName": "WebSwing",
-      "excludeFrom": [
-        "IdleSword",
-        "LookAround",
-        "IdleToWalk",
-        "IdleToRun",
-        "Walk",
-        "RunToIdle",
-        "Turn180",
-        "Strafe",
-        "StrafeSwordDraw",
-        "StrafeSwordSheath",
-        "StrafeSwordAttack",
-        "StrafeForward",
-        "StrafeRight",
-        "StrafeBack",
-        "StrafeLeft",
-        "LandStop",
-        "LandRun",
-        "LandHard",
-        "RunDiveRoll",
-        "WebSwing",
-        "SlopeSlide",
-        "SlopeSlideExit"
-      ],
       "from": "*",
-      "fromGroups": [
-        "Locomotion",
-        "Parkour/Air"
-      ],
+      "guard": "tag('can_webswing')",
       "key": "Y",
       "priority": 74,
       "to": "WebSwing",
@@ -3126,15 +2537,6 @@
       "priority": 20,
       "to": "CarryIdle",
       "when": "idle"
-    },
-    "ClimbEv": {
-      "blendMs": 80,
-      "eventName": "Climb",
-      "from": "Idle",
-      "key": "P",
-      "priority": 60,
-      "to": "ClimbJumpUp",
-      "when": "event"
     },
     "ClimbFromHangDone": {
       "blendMs": 150,
@@ -3204,15 +2606,6 @@
       "priority": 25,
       "to": "IdleSword",
       "when": "finished"
-    },
-    "DrawSwordEv": {
-      "blendMs": 120,
-      "eventName": "WeaponToggle",
-      "from": "Idle",
-      "key": "E",
-      "priority": 60,
-      "to": "SwordDraw",
-      "when": "event"
     },
     "DropDone": {
       "blendMs": 150,
@@ -3601,14 +2994,6 @@
       "priority": 25,
       "to": "Idle",
       "when": "finished"
-    },
-    "SheathSwordEv": {
-      "blendMs": 120,
-      "eventName": "WeaponToggle",
-      "from": "IdleSword",
-      "priority": 60,
-      "to": "SwordSheath",
-      "when": "event"
     },
     "ShimmyLStopEv": {
       "blendMs": 100,
