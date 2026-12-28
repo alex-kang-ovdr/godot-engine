@@ -312,7 +312,8 @@ func _physics_process(dt):
 		playback.start(state,true)
 		recover_hit.clear()
 	if entering:
-		action_dir = forward
+		var h_vel_e := Vector3(velocity.x, 0.0, velocity.z)
+		action_dir = h_vel_e.normalized() if (mode == "roll" and not moving and h_vel_e.length() > 1.0) else forward
 		if mode=="launch": velocity.y = props.launch
 		elif jump and not physics_asset and not props: velocity.y = jump_velocity
 		if mode=="ragdoll" and not rag:
