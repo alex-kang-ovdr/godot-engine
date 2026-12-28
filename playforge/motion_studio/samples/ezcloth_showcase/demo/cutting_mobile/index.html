@@ -1007,7 +1007,7 @@
   </div>
   <script>
     const find = selector => document.querySelector(selector);
-    const engine = find('#engine');
+    let engine = find('#engine');
     find('[data-doc="collision"]').title = '스프링, 파라미터, 뷰모드, 개발 API와 충돌 설정';
     const startup = find('#startup');
     const statusText = find('#status');
@@ -1268,6 +1268,7 @@
       switchingRole = role || '';
       clearTimeout(watchdog);
       for (const button of commands) button.disabled = true;
+      loadingTimeout();
       if (initializedRoles.has(role)) return;
       startup.dataset.role = switchingRole;
       startup.hidden = false;
@@ -1276,7 +1277,6 @@
       retry.hidden = true;
       const label = ROLE_LABELS[switchingRole] || '캐릭터';
       statusText.textContent = label + ' 불러오는 중...';
-      loadingTimeout();
     }
 
     let recovered = false;
@@ -1293,23 +1293,33 @@
           watchdog = setTimeout(check, 250);
           return;
         }
-        if (recovered) return showError('쇼군 화면을 시작하지 못했습니다.');
-        recovered = true;
-        initializedRoles.clear();
-        ready = false;
-        statusText.textContent = '쇼군 화면 다시 시작 중…';
-        loadingTimeout();
-        engine.src = './engine/index.html?role=shogun&contact=' + contactMode + '&retry=1';
+        recoverScene('쇼군 첫 화면');
       }
       watchdog = setTimeout(check, 250);
+    }
+
+    function recoverScene(stage, manual = false) {
+      if (recovered && !manual) return showError(stage + ' 단계에서 응답이 없습니다. 연결을 확인하고 다시 시도해 주세요.');
+      recovered = true;
+      const role = switchingRole || latestRole || initialRole;
+      initializedRoles.clear();
+      ready = false;
+      showSwitching(role);
+      statusText.textContent = ROLE_LABELS[role] + ' 새로 불러오는 중…';
+      // Discard the old WindowProxy so late messages cannot complete the new load.
+      const next = engine.cloneNode(false);
+      next.addEventListener('error', () => showError());
+      next.src = './engine/index.html?role=' + role + '&contact=' + contactMode + '&retry=' + Date.now();
+      engine.replaceWith(next);
+      engine = next;
     }
 
     function loadingTimeout() {
       clearTimeout(watchdog);
       watchdog = setTimeout(() => {
-        statusText.textContent = '장면을 준비하는 데 시간이 걸리고 있습니다.';
-        retry.hidden = false;
-      }, 90000);
+        if (document.hidden) return loadingTimeout();
+        recoverScene(statusText.textContent || '장면 준비');
+      }, 45000);
     }
 
     function showError(message) {
@@ -1324,7 +1334,7 @@
 
     function updateState(state) {
       if (state.busy) {
-        showSwitching(switchingRole || state.role);
+        if (!switchingRole) showSwitching(state.role);
         return;
       }
       // 이전 캐릭터의 지연 상태 패킷이 전환 로딩 창을 조기 종료하지 않도록 무시한다.
@@ -1333,6 +1343,7 @@
       }
       if (!ready || !startup.hidden || switchingRole) {
         clearTimeout(watchdog);
+        recovered = false;
         ready = true;
         switchingRole = '';
         startup.hidden = true;
@@ -2635,7 +2646,7 @@
     window.addEventListener('keydown', event => {
       if (event.key === 'Escape' && !docsModal.hidden) docsModal.hidden = true;
     });
-    retry.addEventListener('click', () => location.reload());
+    retry.addEventListener('click', () => recoverScene('', true));
     engine.addEventListener('error', () => showError());
     window.addEventListener('message', event => {
       if (event.origin !== location.origin || event.source !== engine.contentWindow) return;
@@ -2684,10 +2695,10 @@
         if (worker.state === 'activated' || worker.state === 'redundant') resolve();
       }));
     }
-    // Always start the viewer, including in storage-restricted mobile webviews.
+    // Give the matching worker a bounded window to replace any older engine cache.
     Promise.race([prepareLocalCache().catch(() => {}), new Promise(resolve => setTimeout(resolve, 2500))])
       .then(() => {
-        engine.src = './engine/index.html?role=' + initialRole + '&contact=' + contactMode;
+        if (!recovered) engine.src = './engine/index.html?role=' + initialRole + '&contact=' + contactMode;
       });
   </script>
 </body>

@@ -37,6 +37,16 @@ const PANEL_CHAINS := [
 	{"pattern": "loincloth_bk_SHOGUN_%02d", "start": 1, "end": 4, "width": 0.085, "kind": "armor"},
 ]
 const PANEL_TIP_EXTENSIONS := {"fr": 0.126, "bk": 0.098}
+# Front simulation panel tapers away from the inner thighs at bind time.
+const PANEL_FIT := {
+	"loincloth_fr": {"offset": Vector3(0,0,0.087), "width_scale": 0.84, "center_contacts": true},
+	"loincloth_bk": {"offset": Vector3.ZERO, "width_scale": 1.0, "center_contacts": false},
+}
+const LOIN_TUNING := {
+	"damping": 0.32, "particle_friction": 0.08, "particle_radius": 0.35,
+	"world_damp_rot": 0.82, "world_damp_loc": 0.82, "local_range_stiffness": 0.09,
+}
+const LOIN_PASSES := 2
 const PANEL_LOCAL_RANGE_FACTORS := {"armor": 22.0, "tassel": 62.0, "hair": 62.0}
 const LAYER_WAIST_OPTIONS := {
 	"minGapCm": 0.8,

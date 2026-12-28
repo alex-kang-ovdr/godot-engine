@@ -44,6 +44,7 @@ const assert = require('node:assert/strict');
       downloads.length = assets.length = 0;
       await page.evaluate(() => { window.loadingScreens = 0; });
       const start = Date.now();
+      await page.locator('#actor-btn').tap();
       await page.locator('[data-cmd="' + role + '"]').first().tap();
       await ready(role);
       assert.deepEqual(downloads, expected, role);

@@ -36,11 +36,20 @@ test('public suit keeps the spherical response without region editing', () => {
 
 test('both materials resolve the same standalone deformation library', () => {
   const root = 'res://addons/playforge_material_deform/shaders/';
+  const growth = 'res://scripts/repair_growth.gdshaderinc';
   function dependencies(material) {
     const seen = new Set();
     function visit(src) {
       for (const [,path] of src.matchAll(/^\s*#include "([^"]+)"/gm)) {
         if (seen.has(path)) continue;
+        if (path === growth && material === 'shogun') {
+          const include = readFileSync(new URL('../'+path.slice(6), import.meta.url),'utf8');
+          assert.match(include,/uniform float growth_clock/);
+          assert.match(include,/varying float growth_depth/);
+          assert.ok(readFileSync(new URL('../tools/build_cutting_web.ps1', import.meta.url),'utf8').includes(path.slice(6)));
+          seen.add(path);
+          continue;
+        }
         assert.ok(path.startsWith(root), path);
         seen.add(path);
         const code = readFileSync(new URL('../../../../rendering/'+path.slice(6), import.meta.url),'utf8');
@@ -53,6 +62,6 @@ test('both materials resolve the same standalone deformation library', () => {
   }
   const shared = ['interaction','damage','noise','wetness','limits','quality'];
   const modules = names => new Set(names.map(name=>root+name+'.gdshaderinc'));
-  assert.deepEqual(dependencies('shogun'), modules(shared));
+  assert.deepEqual(dependencies('shogun'), modules(shared).add(growth));
   assert.deepEqual(dependencies('suit'), modules([...shared,'regions','surface']));
 });

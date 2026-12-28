@@ -243,9 +243,15 @@ func _chain(actor: RefCounted, pattern: String, start: int, end: int, width: flo
 	var transverse := Vector3.RIGHT if "loincloth" in pattern or kind == "tassel" else Vector3.BACK
 	return _sheet(kind, actor.bone_parents[ids[0]], ids, root, tip, transverse, width, labels, rests, parents)
 
-func _build_panel_cloth(kind: String, root: Vector3, tip: Vector3, transverse: Vector3, width: float, divisions: int, gt: Dictionary) -> Dictionary:
+func _build_panel_cloth(kind: String, root: Vector3, tip: Vector3, transverse: Vector3, width: float, divisions: int, gt: Dictionary, panel_id: String) -> Dictionary:
 	var hard := kind == "armor"
 	var defaults: Dictionary = ShogunProfile.panel_group_defaults(kind)
+	var fit: Dictionary = ShogunProfile.PANEL_FIT.get(panel_id, {})
+	if not fit.is_empty():
+		gt = gt.duplicate()
+		for key in ShogunProfile.LOIN_TUNING:
+			if gt.get(key, defaults[key]) == defaults[key]:
+				gt[key] = ShogunProfile.LOIN_TUNING[key]
 	var side := transverse.slide(root.direction_to(tip)).normalized() * width
 	var bind_rest := PackedVector3Array()
 	var mask := PackedFloat32Array()
@@ -288,7 +294,11 @@ func _build_panel_cloth(kind: String, root: Vector3, tip: Vector3, transverse: V
 			tr = 500.0
 		var dm := 1.0 if (en_range and m > 0.0 and (divisions < 3 or row <= root_rows)) else 0.0
 		for lane in [-1, 0, 1]:
-			bind_rest.append(p + side * lane)
+			var point: Vector3 = p + side * lane
+			if not fit.is_empty():
+				point += fit.offset * t
+				point.x *= lerpf(1.0, fit.width_scale, t)
+			bind_rest.append(point)
 			mask.append(m)
 			travel.append(tr)
 			dist_mask.append(dm * SimGraphs.distance_strength(curves,t))
@@ -304,6 +314,9 @@ func _build_panel_cloth(kind: String, root: Vector3, tip: Vector3, transverse: V
 	var eff_sim_method := int(gt.get("simulation_method", defaults.simulation_method))
 	var eff_substeps := mini(clampi(int(gt.get("substeps", defaults.substeps)), 1, 4), 2) if kind == "hair" else clampi(int(gt.get("substeps", defaults.substeps)), 1, 4)
 	var collision_mask := mask.duplicate()
+	if fit.get("center_contacts", false) and not curves.has("contact"):
+		for i in collision_mask.size():
+			if i % 3 != 1: collision_mask[i] = 0.0
 	var cloth := Cloth.new()
 	var config := {
 		"travelCm": travel,
@@ -332,6 +345,7 @@ func _build_panel_cloth(kind: String, root: Vector3, tip: Vector3, transverse: V
 	}
 	config.enableMinNormal = curves.get("min_normal",false)
 	if config.enableMinNormal: config.minNormalSlackCm = 0.0
+	if not fit.is_empty(): config.standardIterations = ShogunProfile.LOIN_PASSES
 	SimGraphs.bind_options(config, curves)
 	_spring_samples(config, kind, divisions, gt)
 	var contact_depths := PackedFloat32Array()
@@ -350,7 +364,7 @@ func _sheet(kind: String, parent: int, ids: PackedInt32Array, root: Vector3, tip
 	var divisions := maxi(segments, 3 if ids.size() >= 5 else 2) if hard else 2
 	var gt: Dictionary = group_tuning.get(kind, default_group_params(kind))
 	var meta := _panel_layer_meta(labels)
-	var built := _build_panel_cloth(kind, root, tip, transverse, width, divisions, gt)
+	var built := _build_panel_cloth(kind, root, tip, transverse, width, divisions, gt, meta.panel_id)
 	if built.is_empty():
 		return false
 	var faces: Array[PackedInt32Array] = []
@@ -567,7 +581,7 @@ func set_group_tuning(kind: String, cfg: Dictionary, use_curve: bool, curve: Dic
 			var next_ids := all_ids.slice(start_k)
 			var next_root: Vector3 = (b_rests[start_k] as Vector3) if (roots_changed or start_k > 0) and start_k < b_rests.size() else (panel.get("default_root", panel.root) as Vector3)
 			var next_parent: int = int(b_parents[start_k]) if (roots_changed or start_k > 0) and start_k < b_parents.size() else int(panel.get("all_parent", panel.parent))
-			var built := _build_panel_cloth(kind, next_root, panel.tip, panel.transverse, panel.width, panel.divisions, next)
+			var built := _build_panel_cloth(kind, next_root, panel.tip, panel.transverse, panel.width, panel.divisions, next, panel.panel_id)
 			if built.is_empty():
 				return false
 			staged.append({"index": i, "built": built, "ids": next_ids, "root": next_root, "parent": next_parent, "start_k": start_k})

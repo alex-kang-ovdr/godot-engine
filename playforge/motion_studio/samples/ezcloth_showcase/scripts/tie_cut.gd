@@ -1,5 +1,10 @@
 extends RefCounted
 
+const Fold = preload("res://scripts/repair_fold.gd")
+var fold_fabric: ShaderMaterial
+var _fold_mat: ShaderMaterial
+var _fold_builder: Fold
+var _fold_mesh: ArrayMesh
 const Binding = preload("res://addons/motion_studio_ezcloth/runtime/binding.gd")
 var _palette := Binding.StripPalette.new()
 const WetLoad = preload("res://scripts/wet_load.gd")
@@ -386,7 +391,13 @@ func _advance_ten(dt: float, frame: Transform3D, inv: Transform3D) -> bool:
 				piece.pos[i] = pos
 	return true
 
+func _clear_fold() -> void:
+	_fold_mat = null
+	_fold_builder = null
+	_fold_mesh = null
+
 func reset() -> void:
+	_clear_fold()
 	_ten_rows = 0
 	_ten_time = 0.0
 	grab_row = -1
@@ -414,6 +425,7 @@ func share_wet_material(source: ShaderMaterial) -> void:
 	if not available: return
 	fabric=source.duplicate()
 	fabric.set_shader_parameter("has_abdomen",false)
+	fold_fabric = Fold.material_for(fabric)
 	_intact.surface_set_material(0, fabric)
 	_cloth.get_node("Necktie").mesh.surface_set_material(0,fabric)
 
@@ -506,6 +518,7 @@ func stroke(camera: Camera3D, start: Vector2, end: Vector2) -> bool:
 		for gap in merged: total += gap.y-gap.x
 		if total <= partial_fraction + 0.00001: return true
 		var panel := _cloth.get_node("Necktie") as MeshInstance3D
+		_clear_fold()
 		if total < 0.9999:
 			partial_row = row
 			partial_side = signf(lo+hi-1.0)
@@ -549,9 +562,44 @@ func advance(dt: float) -> void:
 		ten = null
 	_render()
 
+# Each strip band uses its existing hem bones. One shared hinge opens each
+# clipped row between its successive row times.
+func _queue_fold(first_row: int) -> void:
+	var src := _intact.surface_get_arrays(0)
+	var vertices: PackedVector3Array = src[Mesh.ARRAY_VERTEX]
+	var ids: PackedInt32Array = src[Mesh.ARRAY_INDEX]
+	var depth := PackedFloat32Array()
+	for v in vertices: depth.append((TOP-v.y)/PITCH)
+	var kept := PackedInt32Array()
+	var rows := {}
+	for i in range(0,ids.size(),3):
+		var low := maxf(depth[ids[i]],maxf(depth[ids[i+1]],depth[ids[i+2]]))
+		if low <= first_row + 0.001:
+			for j in 3: kept.append(ids[i+j])
+			continue
+		var row := floori(minf(depth[ids[i]],minf(depth[ids[i+1]],depth[ids[i+2]]))+0.001)
+		if not rows.has(row): rows[row] = {"ids":PackedInt32Array(),"depth":depth,"row":row}
+		for j in 3: rows[row].ids.append(ids[i+j])
+	_fold_builder = Fold.new()
+	_fold_builder.setup(src,_intact.surface_get_format(0),fold_fabric,kept,{0:rows.values()},first_row)
+
+func _prepare_fold(first_row: int) -> void:
+	if _fold_builder == null:
+		_queue_fold(first_row)
+		return
+	if not _fold_builder.advance_until(Time.get_ticks_usec()+1500): return
+	var fold := _fold_builder.result
+	_fold_mesh = fold.mesh
+	_fold_builder = null
+
 # Seed each new row from the surviving hem as the mesh regrows.
 func _repair(dt: float) -> void:
 	_age += dt
+	if fabric and _pieces.size() > 1 and not _fold_mesh:
+		_prepare_fold(_pieces[0].pos.size()-1)
+		if not _fold_mesh:
+			_age = minf(_age, REPAIR_DELAY)
+			return
 	if _age < REPAIR_DELAY: return
 	if partial_row > 0 and _pieces.size() == 1:
 		var prog := clampf((_age - REPAIR_DELAY) / REPAIR_TIME, 0.0, 1.0)
@@ -570,8 +618,12 @@ func _repair(dt: float) -> void:
 	if _repair_from == 0:
 		_repair_from = strip.pos.size()-1
 		_pieces.resize(1)
+		if _fold_mesh:
+			_fold_mat = _fold_mesh.surface_get_material(0)
+			_cloth.get_node("Necktie").mesh = _fold_mesh
 	var progress := clampf((_age-REPAIR_DELAY)/REPAIR_TIME, 0.0, 1.0)
 	_front = lerpf(_repair_from, BANDS, progress)
+	if _fold_mat: _fold_mat.set_shader_parameter("repair_clock",_front)
 	while strip.pos.size() <= ceili(_front):
 		var i := strip.pos.size()
 		var offset := strip.basis * (_rest[i]-_rest[i-1])
@@ -580,6 +632,8 @@ func _repair(dt: float) -> void:
 		count = 0
 		_repair_from = 0
 		_front = BANDS
+		_clear_fold()
+		_cloth.get_node("Necktie").mesh = _intact
 
 func _render() -> void:
 	for id in _collar:
@@ -605,7 +659,7 @@ func _render() -> void:
 			var turn := Basis(Quaternion(piece.basis*rest_axis,axis)) * piece.basis
 			if row == 0: turn = piece.basis
 			var pos := piece.pos[i]
-			if row > _front:
+			if row > _front and not _fold_mat:
 				pos = piece.pos[i-1].lerp(pos, _front-(row-1))
 			var pose_hi := inv * Transform3D(turn, pos - turn*_rest[row])
 			var pose_lo := pose_hi

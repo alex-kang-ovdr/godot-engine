@@ -25,7 +25,12 @@ self.addEventListener('fetch', event => {
   // Stream the response to Godot while the browser persists the other branch.
   let write;
   const result = (async () => {
+    // A stalled viewer retries once with fresh responses, preserving other tabs' caches.
+    const client = event.clientId && await self.clients.get(event.clientId);
+    const source = client?.url || request.referrer;
+    const refresh = source && new URL(source).searchParams.has('retry');
     let store;
+    if (refresh) return fetch(request, {cache:'no-store'});
     try {
       store = await caches.open(cacheName);
       const hit = await store.match(key, {ignoreVary:true});

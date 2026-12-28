@@ -91,7 +91,9 @@ vec3 hair_lit_albedo(vec3 color_linear) {
 
 #include "hair_wetness.gdshaderinc"
 
+#include "res://scripts/repair_growth.gdshaderinc"
 void fragment() {
+	if (growth_clock >= 0.0 && growth_depth > growth_clock) discard;
 	float alpha_value;
 	float depth_value;
 	float id_value;

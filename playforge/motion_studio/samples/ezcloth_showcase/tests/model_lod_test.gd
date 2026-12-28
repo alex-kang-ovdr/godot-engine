@@ -17,11 +17,11 @@ func run() -> void:
 			var count: int = lab.model_lod.triangles
 			var d = lab.dynamics
 			print(role," lod=",lab.lod_level," points=",d.surface_rest.size()," triangles=",count," full=",full)
-			if lab.lod_level != lod or d.surface_rest.size() != [112,60,24][lod] or (count >= prev if lod else count != full):
+			if lab.lod_level != lod or d.surface_rest.size() != [112,60,24][lod] * (2 if role == "tachy" else 1) or (count >= prev if lod else count != full):
 				quit(1)
 				return
 			for k in d.rest.size():
-				var pinned: bool = k < d.columns or k >= (d.rows-1)*d.columns or k % d.columns == d.columns-1
+				var pinned: bool = k < d.columns or k >= (d.rows-1)*d.columns or k % d.columns in [0,d.columns-1]
 				if pinned != (d.surface_weights[k] == 0.0):
 					push_error("Incorrect surface border at %s / %d / %d" % [role,lod,k])
 					quit(1)
@@ -59,6 +59,16 @@ func run() -> void:
 			if lab.lod_level != level or lab.hair_cut.cuts != 1 or lab.actor.hair.link_count() != links:
 				quit(1)
 				return
+			# The live cut must preserve all untouched surfaces at the active LOD.
+			for node in lab.hair_cut._static_arrays:
+				var source: ArrayMesh
+				for slot in lab.hair_cut._surfaces:
+					if slot.node == node: source = slot.original
+				for idx in lab.hair_cut._static_arrays[node]:
+					if node.mesh.surface_get_arrays(idx)[Mesh.ARRAY_INDEX] != source.surface_get_arrays(idx)[Mesh.ARRAY_INDEX]:
+						push_error("Sibling LOD changed during cut at %s / %d / %d" % [role,level,idx])
+						quit(1)
+						return
 			for slot in lab.hair_cut._surfaces:
 				if not slot.ids.is_empty() and slot.node.mesh.surface_get_array_index_len(slot.slot) != slot.ids.size():
 					quit(1)

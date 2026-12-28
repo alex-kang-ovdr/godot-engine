@@ -177,6 +177,13 @@ func _run() -> void:
 		var scale_px := float(root.size.y) / 900.0
 		var partial_ok: bool = lab.hair_cut.stroke(lab.camera, wp - Vector2(68, 0)*scale_px, wp + Vector2(6, 0)*scale_px)
 		print("SHOGUN_CUT waist partial ok=", partial_ok, " flaps=", lab.hair_cut.hanging_flaps.size(), " partial_cuts=", lab.hair_cut.partial_cuts, " split_tris=", lab.hair_cut.split_triangles)
+		var growth_sections := 0
+		for surf in lab.hair_cut._surfaces:
+			var expected: bool = surf.group_cards or surf.node.name == "M16_WaistCloth"
+			check(surf.grow == expected, "Shogun recovery mode " + str(surf.node.name))
+			if surf.grow: growth_sections += 1
+		check(growth_sections == 4, "three hair sections and long red waist fabric grow")
+		check(lab.hair_cut.hanging_flaps.size() <= lab.hair_cut.Profile.STROKE_LIMITS.waist, "waist stroke exceeded panel budget")
 		check(partial_ok and lab.hair_cut.hanging_flaps.size() >= 1, "shogun waist partial hanging cut failed")
 		check(lab.hair_cut.split_triangles > 0, "shogun waist partial cut did not clip straddling triangles")
 		var d0: Vector3 = lab.hair_cut.hanging_flaps[0].cur_dir if not lab.hair_cut.hanging_flaps.is_empty() else Vector3.ZERO
@@ -193,16 +200,20 @@ func _run() -> void:
 			var flaps_before: int = lab.hair_cut.hanging_flaps.size()
 			var flap0: Dictionary = lab.hair_cut.hanging_flaps[0]
 			var patch = flap0.patch
-			print("WAIST fraction=", patch.fraction, " pins=", patch.pinned.size(), " error=", patch.anchor_error)
-			check(absf(patch.fraction - 0.5) < 0.12 and patch.pinned.size() > 1, "waist cut width or seam anchors incorrect")
-			check(patch.anchor_error < 0.001, "waist seam separated")
+			print("WAIST fraction=", patch.fraction, " pins=", patch.pinned.size(), " error=", _pin_error(patch, lab.actor.model.cloak_cloth))
+			check(absf(patch.fraction - 0.5) < 0.12 and patch.pinned.size() >= 2 and patch.pinned.size() <= 4, "waist cut width or representative seam anchors incorrect")
+			check(_pin_error(patch, lab.actor.model.cloak_cloth) < 0.001, "waist seam separated")
 			var turn_start: float = lab.gizmo_value("turn")
 			var seam_error := 0.0
+			var surface_distance := 0.0
 			for step in 48:
 				lab.set_turn(turn_start + sin(PI * (step+1)/48.0)*25.0)
 				lab._physics_process(1.0/60.0)
-				seam_error = maxf(seam_error,patch.anchor_error)
-			print("WAIST turn seam mm=",seam_error*1000.0)
+				seam_error = maxf(seam_error,_pin_error(patch, lab.actor.model.cloak_cloth))
+				for i in patch.pinned:
+					var surface: Vector3 = lab.actor.model.stage_xf * patch.targets[i]
+					surface_distance = maxf(surface_distance, surface.distance_to(patch.cloth.points[i]))
+			print("WAIST turn parent mm=", seam_error*1000.0, " skinned vertex mm=", surface_distance*1000.0)
 			check(seam_error < 0.001,"turn separated waist cut seam")
 			check(patch.cloth.settings.damping == lab.actor.model.cloak_cloth.settings.damping and patch.cloth.acceleration == lab.actor.model.cloak_cloth.acceleration, "waist solver settings changed")
 			var left := Vector2.ZERO
@@ -218,9 +229,9 @@ func _run() -> void:
 			var extension := 0.75 - before
 			var lo := maxf(0, seam_gap.x - extension)
 			check(patch.recut(lab.actor, lab.camera, left + axis*lo, left + axis*(lo+0.75)), "waist extension missed")
-			check(absf(patch.fraction-0.75) < 0.002 and not patch.pinned.is_empty(), "waist 75% coverage")
+			check(absf(patch.fraction-0.75) < 0.002 and patch.pinned.size() >= 2 and patch.pinned.size() <= 4, "waist 75% coverage or representative seam anchors")
 			lab._physics_process(1.0/60.0)
-			check(patch.anchor_error < 0.001, "waist extension detached pins")
+			check(_pin_error(patch, lab.actor.model.cloak_cloth) < 0.001, "waist extension detached pins")
 			var full_ok: bool = lab.hair_cut.stroke(lab.camera, left - axis * 0.1, right + axis * 0.1)
 			check(full_ok and lab.hair_cut.hanging_flaps.size() < flaps_before and not lab.hair_cut.debris.is_empty(), "shogun hanging flap second cut failed (%d -> %d)" % [flaps_before, lab.hair_cut.hanging_flaps.size()])
 			for _f2 in 10:
@@ -228,6 +239,18 @@ func _run() -> void:
 			if render:
 				await RenderingServer.frame_post_draw
 				root.get_texture().get_image().save_png(out.path_join("shogun_waist_full_cut.png"))
+			for frame in 305: lab.hair_cut.advance(1.0/60)
+			var waist_growing := false
+			for surf in lab.hair_cut._surfaces:
+				if surf.node.name == "M16_WaistCloth" and surf.has("fold"):
+					var mat: ShaderMaterial = surf.fold.mat
+					waist_growing = mat.shader == surf.original.surface_get_material(surf.slot).shader and is_equal_approx(mat.get_shader_parameter("growth_clock"),0.5)
+			check(waist_growing, "red waist fabric grows halfway without rotation at 5.25s")
+			if render:
+				await RenderingServer.frame_post_draw
+				root.get_texture().get_image().save_png(out.path_join("shogun_waist_growing.png"))
+			for frame in 136: lab.hair_cut.advance(1.0/60)
+			check(lab.hair_cut.cuts == 0, "waist growth completed")
 		lab.reset()
 		check(lab.hair_cut.hanging_flaps.is_empty() and lab.actor.link_count() == total_links, "shogun waist cut reset failed")
 		lab.framing(false)
@@ -262,7 +285,8 @@ func _run() -> void:
 			root.get_texture().get_image().save_png(out.path_join("shogun_loincloth_lower_cut.png"))
 		# 상단(붉은 오비 바로 아래 마운팅 캡 포함) 재절단 검증
 		var lc_hi_p: Vector2 = lab.camera.unproject_position(lab.hair_cut.center(sid_lc, 0) + Vector3(0.0, 0.018, 0.0))
-		var lc_ok2: bool = lab.hair_cut.stroke(lab.camera, lc_hi_p - Vector2(160, 0), lc_hi_p + Vector2(160, 0))
+		# Start inside the side ornaments so they do not consume the two armor slots.
+		var lc_ok2: bool = lab.hair_cut.stroke(lab.camera, lc_hi_p - Vector2(82, 0), lc_hi_p + Vector2(82, 0))
 		var links_after2: int = lab.actor.link_count()
 		var tris_after2 := count_strip_tris(sid_lc)
 		print("SHOGUN_CUT loincloth upper ok=", lc_ok2, " links=", links_after1, "->", links_after2, " tris=", tris_after1, "->", tris_after2)
@@ -272,11 +296,11 @@ func _run() -> void:
 		if render:
 			await RenderingServer.frame_post_draw
 			root.get_texture().get_image().save_png(out.path_join("shogun_loincloth_upper_cut.png"))
-		for frame in 280: lab.hair_cut.advance(1.0/60)
+		for frame in 160: lab.hair_cut.advance(1.0/60)
 		check(count_strip_tris(sid_lc) == tris_after2, "recut should restart delay")
-		for frame in 56: lab.hair_cut.advance(1.0/60)
+		for frame in 155: lab.hair_cut.advance(1.0/60)
 		check(count_strip_tris(sid_lc) > tris_after2 and lab.hair_cut.cuts > 0, "loincloth progressive repair")
-		for frame in 50: lab.hair_cut.advance(1.0/60)
+		for frame in 141: lab.hair_cut.advance(1.0/60)
 		check(lab.actor.cut_strips.is_empty() and count_strip_tris(sid_lc) == init_lc_tris, "loincloth automatic repair")
 		lab.reset()
 		check(lab.actor.link_count() == total_links and count_strip_tris(sid_lc) == init_lc_tris, "shogun loincloth reset failed")
@@ -405,7 +429,7 @@ func _run() -> void:
 	if render:
 		await RenderingServer.frame_post_draw
 		root.get_texture().get_image().save_png(out.path_join("shogun_hair_cut.png"))
-	for frame in 391: lab.hair_cut.advance(1.0 / 60.0)
+	for frame in 451: lab.hair_cut.advance(1.0 / 60.0)
 	check(lab.hair_cut.cuts == 0 and lab.actor.link_count() == total_links and lab.actor.cut_hair_lanes.is_empty(), "shogun hair automatic repair")
 	lab.reset()
 	check(lab.actor.link_count() == total_links and lab.hair_cut.debris.is_empty() and lab.hair_cut.hanging_flaps.is_empty(), "shogun hair reset failed")
@@ -454,3 +478,14 @@ func _run() -> void:
 
 	print("CUTTING_SHOGUN_TEST ok=%s errors=%d" % [str(errors == 0), errors])
 	quit(0 if errors == 0 else 1)
+
+func _pin_error(patch, parent) -> float:
+	var worst := 0.0
+	var seen := {}
+	for k in patch.pinned.size():
+		var src: int = patch.parent_indices[k]
+		check(not seen.has(src), "duplicate parent particle")
+		seen[src] = true
+		var pos: Vector3 = patch.cloth.points[patch.pinned[k]]
+		worst = maxf(worst, pos.distance_to(parent.points[src]))
+	return worst

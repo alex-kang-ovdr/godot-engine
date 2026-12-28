@@ -144,7 +144,9 @@ vec3 _srgb_to_lin(vec3 c) {
 
 // 정점 단계: 바인드 좌표(CUSTOM0.xyz)와 갑옷 플래그(CUSTOM0.w)를 보존하고,
 // 갑옷 부위는 눌림/당김을 억제하는 대신 충격 지점에 실제 3D 찌그러짐(함몰 + 외곽 융기)을 적용한다.
+#include "res://scripts/repair_growth.gdshaderinc"
 void vertex() {
+	growth_depth = CUSTOM2.x;
 	rest = CUSTOM0.xyz;
 	v_armor = armor_override >= 0.0 ? armor_override : CUSTOM0.w;
 	float contact_strain = 0.0;
@@ -267,6 +269,7 @@ vec3 fabric_micro_normal(vec2 uv, float mode, float scale, float strength) {
 }
 
 void fragment() {
+	if (growth_clock >= 0.0 && growth_depth > growth_clock) discard;
 	vec2 uv = UV;
 	vec4 m1 = use_tex_mask1 ? texture(tex_mask1, uv * mask1_tile) : vec4(0.0);
 	vec4 m2 = use_tex_mask2 ? texture(tex_mask2, uv) : vec4(0.0);

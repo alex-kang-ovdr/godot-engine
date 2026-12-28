@@ -11,9 +11,12 @@ const DEBRIS := {
 	"enableStandard":false, "enableStretch":false, "enableBend":false,
 	"enableDistanceSpring":false, "simulationMethod":1, "stiffness":0.0,
 	"targetFramerate":60, "particleMass":1.0, "damping":0.027}
-const REPAIR_DELAY := 5.0
-const REPAIR_TIME := 1.5
-const REPAIR_STEPS := 30
+# Admit complete strips only. A single large strip can exceed the face target.
+const STROKE_LIMITS := {"hair": 3, "waist": 2, "armor": 2}
+const FACE_TARGET := 4000
+const SLICE_USEC := 5000
+const REPAIR_DELAY := 3.0
+const REPAIR_TIME := 4.5
 const MAX_DT := 0.05
 const FLAP_WIDTH := 0.11
 const TEAR := {

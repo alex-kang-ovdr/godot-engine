@@ -55,6 +55,14 @@ func configure(vertices: PackedVector3Array, indices: PackedInt32Array,
 	_lod_settings = {}
 	return true
 
+## One-way pin binding. Step the parent first, in the same world space.
+## Only zero-mobility child particles are eligible. Rebind after configure().
+func bind_parent_fixed_points(parent: RefCounted, children: PackedInt32Array, sources: PackedInt32Array) -> bool:
+	return solver != null and parent != null and parent.solver != null and solver.bind_parent_fixed_points(parent.solver, children, sources)
+
+func clear_parent_fixed_points() -> void:
+	if solver: solver.clear_parent_fixed_points()
+
 ## Apply independently selected cloth and collider quality levels. Level 0
 ## restores native baseline; level 4 turns cloth simulation off / collision off.
 func apply_lod(cloth_level: int, collision_level: int) -> bool:

@@ -13,7 +13,14 @@ uniform float backlight_strength : hint_range(0.0, 1.5) = 0.30;
 
 #include "res://addons/paragon_materials/shaders/hair_wetness.gdshaderinc"
 
+#include "res://scripts/repair_growth.gdshaderinc"
+
+void vertex() {
+	growth_depth = CUSTOM2.x;
+}
+
 void fragment() {
+	if (growth_clock >= 0.0 && growth_depth > growth_clock) discard;
 	float wet = lock_wetness((INV_VIEW_MATRIX * vec4(VERTEX, 1.0)).xyz);
 	float u = fract(UV.x);
 	if (is_wisp_only > 0.5 || u >= wisp_u_cutoff) {

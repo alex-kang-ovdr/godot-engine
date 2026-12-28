@@ -83,7 +83,10 @@ func _run() -> void:
 			var tc2: Vector2 = lab.camera.unproject_position(lab.tie.center_world(0.5))
 			check(lab.tie.stroke(lab.camera, tc2 - Vector2(90, 0), tc2 + Vector2(90, 0)), "eve full tie cut missed")
 			check(lab.tie.partial_row == -1, "eve tie stayed partial after full swipe")
-			for k in 220: lab.tie.advance(1.0/60)
+			for k in 315: lab.tie.advance(1.0/60)
+			check(lab.tie._fold_mat != null and lab.tie._fold_mat.get_shader_parameter("repair_clock") > 6.0,"tie fold shader")
+			for k in 145: lab.tie.advance(1.0/60)
+			check(lab.tie._fold_mat == null and lab.tie._cloth.get_node("Necktie").mesh == lab.tie._intact,"tie original mesh")
 			check(lab.tie.ten != null and lab.tie.ten.points.size() == 39 and lab.tie.count == 0, "EzCloth tie repair")
 			lab.tie.reset()
 		if render:
@@ -166,15 +169,21 @@ func _run() -> void:
 			check(cut.stroke(lab.camera,mid-Vector2(200,1),mid+Vector2(200,1)) and hair.link_count()<n,"repeat cut")
 		var remaining := 0
 		for s in cut._surfaces: remaining += s.ids.size()
-		for frame in (290 if role == 'eve' else 218): cut.advance(1.0/60)
+		for frame in (170 if role == 'eve' else 98): cut.advance(1.0/60)
 		var waiting := 0
 		for s in cut._surfaces: waiting += s.ids.size()
 		check(waiting == remaining and cut.cuts > 0, role+" early repair")
-		for frame in 44: cut.advance(1.0/60)
+		for frame in 130: cut.advance(1.0/60)
+		var folding := false
+		for s in cut._surfaces:
+			if not s.has("fold"): continue
+			folding = true
+			check(s.fold.node.mesh.surface_get_material(0) == s.fold.mat and s.fold.node.get_node(s.fold.node.skeleton) == s.node.get_node(s.node.skeleton) and s.grow and s.fold.mat.get_shader_parameter("growth_clock") > 0.0 and s.fold.mat.shader == s.original.surface_get_material(s.slot).shader, role+" active fold shader")
+		check(folding, role+" missing fold mesh")
 		var during := 0
 		for s in cut._surfaces: during += s.ids.size()
 		check(during > remaining and cut.cuts > 0, role+" progressive repair")
-		for frame in 60: cut.advance(1.0/60)
+		for frame in 156: cut.advance(1.0/60)
 		check(cut.cuts == 0 and hair.link_count()==lab.links and cut.removed.is_empty(), role+" automatic repair")
 		for s in cut._surfaces: check(s.node.mesh==s.original, role+" original mesh")
 		lab.reset()

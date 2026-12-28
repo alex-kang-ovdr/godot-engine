@@ -5,7 +5,10 @@
   let profile = fixedProfile || {};
   // DEV_ONLY_BEGIN
   let contactModeKey = "", contactStart, lastTap;
-  const profileReady = fetch('../api/cutting-profile', {cache:'no-store'}).then(r => r.ok ? r.json() : {}).catch(() => ({}));
+  const profileAbort = new AbortController();
+  const profileTimer = setTimeout(() => profileAbort.abort(), 8000);
+  const profileReady = fetch('../api/cutting-profile', {cache:'no-store',signal:profileAbort.signal})
+    .then(r => r.ok ? r.json() : {}).catch(() => ({})).finally(() => clearTimeout(profileTimer));
   // DEV_ONLY_END
   const queue = [], pointers = new Map();
   function persistedGraphs(graphs) {
@@ -28,7 +31,23 @@
   }
   const live = fixedProfile && window.createCuttingSession(enqueue);
   function fail(message) { send({type:'cut-error', message}); }
+  let cutGL, fence, deadline;
   window.CutBridge = {
+    // Do not let another WebGL draw block the main thread behind a cut upload.
+    cutSubmitted() {
+      cutGL ||= document.getElementById('canvas')?.getContext('webgl2');
+      if (!cutGL || fence) return;
+      fence = cutGL.fenceSync(cutGL.SYNC_GPU_COMMANDS_COMPLETE, 0);
+      deadline = performance.now() + 500;
+    },
+    cutPending(cancel) {
+      if (!fence) return false;
+      if (!cancel && performance.now() < deadline &&
+          cutGL.clientWaitSync(fence, 0, 0) === cutGL.TIMEOUT_EXPIRED) return true;
+      cutGL.deleteSync(fence);
+      fence = null;
+      return false;
+    },
     initialRole,
     gesture(phase, name, x, y, view) { live?.gesture(phase,name,x,y,JSON.parse(view)); },
     get locked() {return fixedProfile !== null},

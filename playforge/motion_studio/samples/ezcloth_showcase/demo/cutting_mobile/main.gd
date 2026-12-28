@@ -20,6 +20,31 @@ var last_depth:=0.0
 var bridge
 var live_input = preload("res://demo/cutting_mobile/live_input.gd").new()
 var live_tool := ""
+var _cut_draw_held := false
+var _cut_gpu_wait := false
+var _cut_present_pending := false
+
+func _cut_submitted() -> void:
+	bridge.cutSubmitted()
+	_cut_gpu_wait = true
+
+# Reuse the last presented frame while the local blade holds the pose.
+# Resume after the first animation tick so no stationary skeleton is submitted.
+func _physics_process(dt: float) -> void:
+	super._physics_process(dt)
+	if _cut_draw_held and not dragging: _resume_cut_draw()
+
+func _resume_cut_draw() -> void:
+	if _cut_gpu_wait:
+		bridge.cutPending(true)
+		_cut_gpu_wait = false
+		RenderingServer.render_loop_enabled = true
+	if _cut_draw_held:
+		RenderingServer.render_loop_enabled = true
+		_cut_draw_held = false
+
+func _exit_tree() -> void:
+	_resume_cut_draw()
 
 func owns_remote(tool: String) -> bool:
 	return live_input.owners.has(tool)
@@ -33,6 +58,7 @@ func _gesture(phase: String, x := 0.0, y := 0.0) -> void:
 	if phase in ["up", "cancel"]: live_tool = ""
 
 func cancel() -> void:
+	_resume_cut_draw()
 	_gesture("cancel")
 	super.cancel()
 var saved_walk: Variant
@@ -45,6 +71,7 @@ func _ready() -> void:
 	super._ready()
 	get_viewport().msaa_3d = Viewport.MSAA_DISABLED
 	hud.hide()
+	get_viewport().size_changed.connect(_resume_cut_draw)
 	set_process_unhandled_input(false)
 	Engine.max_fps = 45
 
@@ -230,6 +257,24 @@ func _install(data:PackedByteArray) -> void:
 	# DEV_ONLY_END
 	_publish()
 
+func stroke_at(tool: String, cam: Camera3D, first: Vector2, last: Vector2) -> bool:
+	if tool != "hair": return super.stroke_at(tool,cam,first,last)
+	if tie.available: tie.stroke(cam,first,last)
+	if not hair_cut.stroke_finished.is_connected(_on_cut_finished):
+		hair_cut.stroke_finished.connect(_on_cut_finished)
+		hair_cut.repair_revealed.connect(_on_repair_revealed)
+	hair_cut.enqueue_stroke(cam,first,last)
+	return true
+
+func _on_repair_revealed() -> void:
+	# The overlay first enters the WebGL pipeline at reveal, after the delay.
+	_cut_present_pending = true
+
+func _on_cut_finished(hit: bool) -> void:
+	if hit:
+		_damage_changed()
+		_cut_present_pending = true
+
 func update_camera() -> void:
 	super.update_camera()
 	camera.h_offset = 0.0
@@ -335,6 +380,15 @@ func _publish(busy: bool = false) -> void:
 	bridge.state(JSON.stringify(payload))
 
 func _process(_dt:float) -> void:
+	if _cut_gpu_wait:
+		_cut_gpu_wait = bridge.cutPending(false)
+		RenderingServer.render_loop_enabled = not _cut_gpu_wait
+	# The repair overlay uploads after the main mesh. Fence its first draw too.
+	var uploading: bool = hair_cut != null and (hair_cut._running or hair_cut._preparing)
+	if (uploading or _cut_present_pending) and RenderingServer.render_loop_enabled:
+		_cut_present_pending = uploading
+		if not RenderingServer.frame_post_draw.is_connected(_cut_submitted):
+			RenderingServer.frame_post_draw.connect(_cut_submitted, CONNECT_ONE_SHOT)
 	if not pending.is_empty():
 		if bridge.ready:
 			var data:PackedByteArray = JavaScriptBridge.js_buffer_to_packed_byte_array(bridge.take())
@@ -357,6 +411,7 @@ func _process(_dt:float) -> void:
 	var events: Array = JSON.parse_string(bridge.drain())
 	for e in events:
 		if not pending.is_empty(): break
+		if e[0] not in ["move","up"]: _resume_cut_draw()
 		# DEV_ONLY_BEGIN
 		if e[0]=="chest38" and e.size()==2 and e[1] is Dictionary:
 			_chest38(e[1])
@@ -483,6 +538,11 @@ func _process(_dt:float) -> void:
 				if e[0]=="down":
 					if owns_remote(TOOLS[tool_id]): continue
 					begin_press(p)
+					if dragging and tool_id == 1 and not hair_cut._running and live_input.owners.is_empty() \
+							and water.wet == 0.0 and water.mesh.visible_instance_count == 0 and not pull.active:
+						if RenderingServer.render_loop_enabled:
+							RenderingServer.render_loop_enabled = false
+							_cut_draw_held = true
 					if bridge.locked and not camera_mode and not turntable.pointer_claimed:
 						live_tool = "hair" if tool_id == 2 else TOOLS[tool_id]
 						_gesture("down",e[1],e[2])

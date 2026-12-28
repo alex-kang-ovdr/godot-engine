@@ -107,13 +107,13 @@ func _run() -> void:
 	var seam := tie._cloth.get_bone_pose(11) * tie._rest[6]
 	var fall := tie._cloth.get_bone_pose(12) * tie._rest[6]
 	_check(seam.y-fall.y > 0.25, "rendered seam separated")
-	for i in 99: tie.advance(1.0/60)
-	_check(tie._pieces.size() == 2 and tie._pieces[0].pos.size() == 7, "no repair before 2 seconds")
-	for i in 46: tie.advance(1.0/60)
-	print("REPAIR t=2.75s front=",tie._front," count=",tie.count)
+	for i in 159: tie.advance(1.0/60)
+	_check(tie._pieces.size() == 2 and tie._pieces[0].pos.size() == 7, "no repair before 3 seconds")
+	for i in 136: tie.advance(1.0/60)
+	print("REPAIR t=5.25s front=",tie._front," count=",tie.count)
 	_check(tie._pieces.size() == 1 and is_equal_approx(tie._front,9.0) and tie.count == 1, "progressive repair")
-	for i in 45: tie.advance(1.0/60)
-	_check(tie.count == 0 and tie._pieces[0].pos.size() == 13, "fully repaired at 3.5s")
+	for i in 135: tie.advance(1.0/60)
+	_check(tie.count == 0 and tie._pieces[0].pos.size() == 13, "fully repaired at 7.5s")
 	_check(tie._cloth.get_bone_pose(11).is_equal_approx(tie._cloth.get_bone_pose(12)), "rendered seam rejoined")
 	for fraction in [0.7, 0.3]:
 		hit = camera.unproject_position(tie.center_world(fraction))

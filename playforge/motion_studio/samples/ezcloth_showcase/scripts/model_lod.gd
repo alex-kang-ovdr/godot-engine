@@ -52,6 +52,7 @@ func apply(level: int, hair_cut) -> bool:
 			if slot.node == node:
 				clipped = clipped or node.mesh != slot.original
 				slot.original = mesh
+		hair_cut.set_sibling_lod(node, entries[j].surfaces, level)
 		if clipped:
 			hair_cut._rebuild_hair(node,mesh)
 		else:

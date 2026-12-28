@@ -335,6 +335,7 @@ func _publish_wetness() -> void:
 		targets.append(suit.abdomen.material)
 	if tie != null and tie.fabric != null:
 		targets.append(tie.fabric)
+		if tie.fold_fabric: targets.append(tie.fold_fabric)
 	for material in targets:
 		if material is ShaderMaterial:
 			Deform.wet(material, _spots, count, _elapsed)

@@ -49,6 +49,13 @@ bool valid(Vector3 v) { return v.is_finite() && v.length_squared()<1.e12f; }
 
 class EzClothSolver : public RefCounted {
     GDCLASS(EzClothSolver, RefCounted)
+    // Weak, same-thread dependency. Reconfiguration invalidates all prior indices.
+    struct ParentPin { int child, source; };
+    std::vector<ParentPin> parent_pins;
+    uint64_t parent_id=0, parent_revision=0, topology_revision=0;
+    EzClothSolver *pin_parent() const {
+        return parent_id ? Object::cast_to<EzClothSolver>(ObjectDB::get_instance(parent_id)) : nullptr;
+    }
     ez::Surface cloth;
     struct SkinPoint {
         Vector3 rest, normal;
@@ -334,6 +341,8 @@ protected:
         ADD_PROPERTY(PropertyInfo(Variant::FLOAT,"wind_scale",PROPERTY_HINT_RANGE,"0,100,0.01"),"set_wind_scale","get_wind_scale");
         ClassDB::bind_method(D_METHOD("apply_local_force","index","force"),&EzClothSolver::apply_local_force);
         ClassDB::bind_method(D_METHOD("set_stitches","rows"),&EzClothSolver::set_stitches);
+        ClassDB::bind_method(D_METHOD("bind_parent_fixed_points","parent","children","sources"),&EzClothSolver::bind_parent_fixed_points);
+        ClassDB::bind_method(D_METHOD("clear_parent_fixed_points"),&EzClothSolver::clear_parent_fixed_points);
         ClassDB::bind_method(D_METHOD("set_dynamic_attachment","index","target","strength"),&EzClothSolver::set_dynamic_attachment,DEFVAL(1.f));
         ClassDB::bind_method(D_METHOD("remove_dynamic_attachment","index"),&EzClothSolver::remove_dynamic_attachment);
         ClassDB::bind_method(D_METHOD("clear_dynamic_attachments"),&EzClothSolver::clear_dynamic_attachments);
@@ -890,6 +899,31 @@ public:
         stitches.swap(next);
         return true;
     }
+    // Advance parent before child in the same world space.
+    bool bind_parent_fixed_points(const Ref<EzClothSolver> &parent, const PackedInt32Array &children,
+                                  const PackedInt32Array &sources) {
+        if (!ready || parent.is_null() || !parent->ready || children.is_empty() ||
+            children.size()!=sources.size() || children.size()>int64_t(cloth.sim.current.size())) return false;
+        for (auto *p=parent.ptr();p;p=p->pin_parent()) if (p==this) return false;
+        std::vector<ParentPin> pins;
+        pins.reserve(children.size());
+        std::vector<uint8_t> used(cloth.sim.current.size());
+        for (int i=0;i<children.size();++i) {
+            int c=children[i], s=sources[i];
+            if (c<0 || size_t(c)>=used.size() || used[c] || cloth.sim.inv_mass[c]!=0 ||
+                s<0 || size_t(s)>=parent->cloth.sim.current.size()) return false;
+            used[c]=1;
+            pins.push_back({c,s});
+        }
+        parent_pins.swap(pins);
+        parent_id=parent->get_instance_id();
+        parent_revision=parent->topology_revision;
+        return true;
+    }
+    void clear_parent_fixed_points() {
+        parent_pins.clear();
+        parent_id=parent_revision=0;
+    }
     bool set_dynamic_attachment(int i,Vector3 target,float strength) {
         if (!movable_particle(i) || !valid(target) || !std::isfinite(strength) || strength<0 || strength>1) return false;
         auto &inputs=cloth.sim.dynamic_attachments;
@@ -913,6 +947,8 @@ public:
     float get_particle_mass(int index) const { return ready ? cloth.sim.particle_mass(index) : 0.f; }
     bool configure(const PackedVector3Array &vertices, const PackedInt32Array &indices,
                    const PackedFloat32Array &alpha, const Dictionary &settings) {
+        ++topology_revision;
+        clear_parent_fixed_points();
         ready=false;
         clear_reference_skin();
         elapsed=0;
@@ -1579,6 +1615,9 @@ private:
         if (!ready || target.size()!=int(sim.current.size()) || capsules.size()%2 ||
                 !valid(acceleration) || !valid(frame.origin) || !frame.basis.is_finite() ||
                 !std::isfinite(dt) || dt<0) return {};
+        const auto *parent=pin_parent();
+        if (parent_id && (!parent || !parent->ready || parent->topology_revision!=parent_revision ||
+                          parent->previous_dt<=0)) return {};
         for (int i=0;i<target.size();++i) if (!valid(target[i])) return {};
         shapes.clear();
         for (int i=0;i<capsules.size();i+=2) {
@@ -1624,6 +1663,12 @@ private:
                 p+=(cloth.centres()[i]-p)*(attraction+(1-attraction)*inverse*inverse);
             }
             prev=p-v;
+        }
+        // Set the same fixed state as animated pins before spring/contact passes.
+        for (const auto &pin:parent_pins) {
+            const int i=pin.child;
+            const Vec p=parent->cloth.sim.current[pin.source];
+            cloth.targets[i]=sim.current[i]=sim.previous[i]=p*(units/parent->units);
         }
         if (!cloth.distance_targets.empty()) {
             if (profile.active) profile.set_normals(reference_normals);

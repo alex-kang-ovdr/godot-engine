@@ -1,4 +1,5 @@
 extends RefCounted
+const Fold = preload("res://scripts/repair_fold.gd")
 const Profile = preload("res://scripts/ezcloth_profiles/cut.gd")
 
 var gravity_vector := Vector3.DOWN
@@ -11,7 +12,8 @@ var actor
 var hair
 var cuts := 0
 var _cut_age := 0.0
-var _repair_step := 0
+var _preparing := false
+var _settled_step := 0
 # 일부만 잘려 매달린 채 진자·바람 물리 시뮬레이션 중인 조각 목록.
 var partial_cuts := 0
 var hanging_flaps: Array[Dictionary] = []
@@ -22,6 +24,9 @@ var detached_triangles := 0
 var split_triangles := 0
 var _limits := {}
 var _surfaces := []
+# Immutable sibling surfaces share their buffers across cuts and model LODs.
+var _static_arrays := {}
+var _lod_indices := {}
 var _original := {}
 var _bone_strand := {}
 
@@ -29,11 +34,105 @@ var _is_shogun := false
 var _shogun_lanes: Array[Dictionary] = []
 var _last_rig_pos := Vector3.ZERO
 
+# Interactive cuts yield between bounded batches. Keep the synchronous API
+# for offline captures and callers that need the exact hit result immediately.
+var _deadline := 0
+var _cancelled := false
+var _queue := []
+var _poses := {}
+var _centers := {}
+var _pending_parts := []
+var _pending_meshes := {}
+var _frame_budget := Profile.SLICE_USEC
+var _running := false
+signal stroke_finished(hit: bool)
+signal repair_revealed
+signal _slice_ready
+var _resume_callback: JavaScriptObject
+var _slice_channel: JavaScriptObject
+
+func _resume_cut(_args: Array) -> void:
+	_slice_ready.emit()
+
+func enqueue_stroke(cam: Camera3D, start: Vector2, end: Vector2) -> void:
+	if start.distance_to(end) < 4: return
+	var view := Camera3D.new()
+	view.projection = cam.projection
+	view.size = cam.size
+	view.fov = cam.fov
+	view.keep_aspect = cam.keep_aspect
+	view.h_offset = cam.h_offset
+	view.v_offset = cam.v_offset
+	view.current = false
+	actor.add_child(view)
+	view.top_level = true
+	view.global_transform = cam.global_transform
+	_queue.append([view,start,end])
+	if not _running: _drain()
+
+func _drain() -> void:
+	_running = true
+	if OS.has_feature("web"):
+		_resume_callback = JavaScriptBridge.create_callback(_resume_cut)
+		# Yield via browser tasks without nested timer clamping.
+		_slice_channel = JavaScriptBridge.create_object("MessageChannel")
+		_slice_channel.port1.onmessage = _resume_callback
+	while not _queue.is_empty():
+		var request: Array = _queue.pop_front()
+		_cancelled = false
+		# Bound the input handler itself. On very slow renderers the next
+		# slices can consume more of the existing frame interval.
+		_frame_budget = 4000
+		_deadline = Time.get_ticks_usec() + _frame_budget
+		# All surfaces see the same skeleton even if the animation advances.
+		for s in _surfaces:
+			var skin: Skin = s.node.skin
+			if not _poses.has(skin): _poses[skin] = _skin_poses(skin)
+		if _is_shogun:
+			for id in _shogun_lanes.size():
+				for row in _shogun_lanes[id].rows:
+					_centers[Vector2i(id,row)] = center(id,row)
+		var hit := await _stroke(request[0],request[1],request[2])
+		_deadline = 0
+		_poses.clear()
+		_centers.clear()
+		if is_instance_valid(request[0]): request[0].queue_free()
+		if not _cancelled and is_instance_valid(actor):
+			for node in _pending_meshes: node.mesh = _pending_meshes[node]
+			for part in _pending_parts:
+				if is_instance_valid(part): part.show()
+		_pending_meshes.clear()
+		_pending_parts.clear()
+		stroke_finished.emit(hit and not _cancelled)
+		_cancelled = false
+	if _slice_channel:
+		_slice_channel.port1.close()
+		_slice_channel.port2.close()
+		_slice_channel = null
+	_resume_callback = null
+	_running = false
+
+func _next_frame() -> bool:
+	# A slow WebGL draw must not gate every batch. Returning to the event
+	# loop also lets the browser deliver input between slices on one thread.
+	if _resume_callback:
+		_slice_channel.port2.postMessage(0)
+		await _slice_ready
+	else:
+		await actor.get_tree().process_frame
+	if not is_instance_valid(actor) or not actor.is_inside_tree(): _cancelled = true
+	if not _cancelled:
+		_frame_budget = Profile.SLICE_USEC
+		_deadline = Time.get_ticks_usec() + _frame_budget
+	return not _cancelled
+
 func setup(a) -> void:
 	actor = a
 	hair = a.hair
 	_is_shogun = (str(a.source) == "shogun")
 	_surfaces.clear()
+	_static_arrays.clear()
+	_lod_indices.clear()
 	_original.clear()
 	_bone_strand.clear()
 	_shogun_lanes.clear()
@@ -42,6 +141,7 @@ func setup(a) -> void:
 	_last_rig_pos = actor.rig.global_position if actor and actor.rig else Vector3.ZERO
 	if _is_shogun:
 		_setup_shogun(a)
+		_warm_materials()
 		return
 	for key in ["standard_links","bend_links","stretch_links","sim_quads","p_inv_mass"]:
 		_original[key] = hair.get(key).duplicate()
@@ -73,6 +173,55 @@ func setup(a) -> void:
 		_group_cards(ids,owners)
 		_surfaces.append({"node":mesh,"slot":slot.surface,"mat":slot.translucent,"arr":arr,"fmt":fmt,
 			"ids":ids,"owners":owners,"orig_owners":owners.duplicate(),"original":mesh.mesh,"group_cards":true})
+
+	_warm_materials()
+
+func _warm_materials() -> void:
+	# Reading unchanged geometry from a live WebGL buffer stalls the GPU.
+	# Gather only siblings outside the cut slots, once before the first draw.
+	var warmed := {}
+	var slots := {}
+	for s in _surfaces:
+		if not slots.has(s.node): slots[s.node] = {}
+		slots[s.node][s.slot] = true
+	for node: MeshInstance3D in slots:
+		var mesh := node.mesh as ArrayMesh
+		for idx in mesh.get_surface_count():
+			if slots[node].has(idx): continue
+			if not _static_arrays.has(node): _static_arrays[node] = {}
+			_static_arrays[node][idx] = mesh.surface_get_arrays(idx)
+	for s in _surfaces:
+		s.grow = s.group_cards or s.node.name == "M16_WaistCloth"
+		var source: ShaderMaterial = s.original.surface_get_material(s.slot)
+		s.fold_material = source.duplicate() if s.grow else Fold.material_for(source)
+		s.bind_arrays = s.arr.duplicate(true)
+		s.bind_mesh = s.original
+		if OS.has_feature("web") and s.grow:
+			var key := [source.shader, s.fmt]
+			if not warmed.has(key):
+				warmed[key] = true
+				_warm_growth(s)
+
+# Compile the skinned CUSTOM2 layout with the initial model draw. A degenerate
+# triangle exercises the real vertex layout without writing any pixels.
+func _warm_growth(s: Dictionary) -> void:
+	var data: Array = s.arr.duplicate()
+	var count: int = data[Mesh.ARRAY_VERTEX].size()
+	if count == 0: return
+	for i in Mesh.ARRAY_INDEX:
+		if data[i] != null: data[i] = data[i].slice(0,int(data[i].size()/count))
+	data[Mesh.ARRAY_INDEX] = PackedInt32Array([0,0,0])
+	var warm := Fold.new()
+	warm.setup(data, s.fmt, s.fold_material, data[Mesh.ARRAY_INDEX], {}, -1, true)
+	warm._grow_batch()
+	var node := _repair_instance(s.node, warm.result.mesh)
+	RenderingServer.frame_post_draw.connect(node.queue_free, CONNECT_ONE_SHOT)
+
+func _drop_fold(s: Dictionary) -> void:
+	s.erase("builder")
+	if s.has("fold"):
+		if is_instance_valid(s.fold.node): s.fold.node.free()
+		s.erase("fold")
 
 # 쇼군 전체 19개 EzCloth 스트립(헤어 5 + 허리천 4 + 어깨갑옷 2 + 장식 4 + 힙플랩 2 + 로인클로스 2)을
 # suit.setup() 이후 라이브 ArrayMesh(SHOGUN_FABRIC/CUSTOM0 보존)에 직접 바인딩한다.
@@ -222,16 +371,22 @@ func _group_cards(ids: PackedInt32Array, owners: PackedInt32Array) -> void:
 	for i in root.size(): root[i] = i
 	for k in range(0,ids.size(),3):
 		var a := ids[k]
-		while root[a] != a: a = root[a]
-		for j in [1,2]:
+		while root[a] != a:
+			root[a] = root[root[a]]
+			a = root[a]
+		for j in range(1,3):
 			var b := ids[k+j]
-			while root[b] != b: b = root[b]
+			while root[b] != b:
+				root[b] = root[root[b]]
+				b = root[b]
 			if a != b: root[b] = a
 	var votes := {}
 	var winner := {}
 	for v in owners.size():
 		var a := v
-		while root[a] != a: a = root[a]
+		while root[a] != a:
+			root[a] = root[root[a]]
+			a = root[a]
 		root[v] = a
 		if owners[v] == -1: continue
 		var id := owners[v]
@@ -243,41 +398,38 @@ func _group_cards(ids: PackedInt32Array, owners: PackedInt32Array) -> void:
 	for v in owners.size(): owners[v] = winner.get(root[v],-1)
 
 func reset() -> void:
+	if _running:
+		_cancelled = true
+		for request in _queue: request[0].queue_free()
+		_queue.clear()
+		for s in _surfaces:
+			if not s.has("repair"): s.repair = {}
 	_restore_meshes()
 	if not _is_shogun: hair.reset_state()
 
 func _restore_meshes() -> void:
+	_preparing = false
 	_cut_age = 0.0
-	_repair_step = 0
 	for s in _surfaces:
-		s.erase("repair")
+		_drop_fold(s)
+		if not s.erase("repair"): continue
+		s.node.mesh = s.original
+		if s.bind_mesh != s.original:
+			s.bind_mesh = s.original
+			s.bind_arrays = s.original.surface_get_arrays(s.slot)
+		s.arr = s.bind_arrays.duplicate()
+		s.ids = s.arr[Mesh.ARRAY_INDEX]
+		s.owners = s.orig_owners.duplicate()
 	for f in hanging_flaps:
 		if is_instance_valid(f.node): f.node.free()
 	hanging_flaps.clear()
 	partial_cuts = 0
 	split_triangles = 0
 	if _is_shogun:
-		for s in _surfaces:
-			s.node.mesh = s.original
-			s.arr = s.original.surface_get_arrays(s.slot)
-			s.ids = (s.arr[Mesh.ARRAY_INDEX] as PackedInt32Array).duplicate()
-			s.owners = (s.orig_owners as PackedInt32Array).duplicate()
-		for d in debris:
-			if is_instance_valid(d.node): d.node.free()
-		debris.clear()
-		removed.clear()
-		_limits.clear()
-		cuts = 0
-		detached_triangles = 0
 		actor.cut_hair_lanes.clear()
 		actor.cut_strips.clear()
-		return
-	for key in _original: hair.set(key,_original[key].duplicate())
-	for s in _surfaces:
-		s.node.mesh = s.original
-		s.arr = s.original.surface_get_arrays(s.slot)
-		s.ids = (s.arr[Mesh.ARRAY_INDEX] as PackedInt32Array).duplicate()
-		s.owners = (s.orig_owners as PackedInt32Array).duplicate()
+	else:
+		for key in _original: hair.set(key,_original[key].duplicate())
 	for d in debris:
 		if is_instance_valid(d.node): d.node.free()
 	debris.clear()
@@ -290,6 +442,8 @@ func _head() -> Transform3D:
 	return actor.rig.global_transform * actor.rig.get_bone_global_pose(hair.head_bone)
 
 func center(id: int, row: int) -> Vector3:
+	if not _centers.is_empty() and _centers.has(Vector2i(id,row)):
+		return _centers[Vector2i(id,row)]
 	if _is_shogun:
 		var lane: Dictionary = _shogun_lanes[clampi(id, 0, _shogun_lanes.size() - 1)]
 		if bool(lane.get("is_waist", false)):
@@ -366,13 +520,17 @@ func _sever_hanging_flaps(cam: Camera3D, start: Vector2, end: Vector2) -> bool:
 		return false
 	var blade := (end - start).normalized()
 	var severed_any := false
+	var affected := {}
 	for i in range(hanging_flaps.size() - 1, -1, -1):
 		var flap: Dictionary = hanging_flaps[i]
 		if not is_instance_valid(flap.node):
 			hanging_flaps.remove_at(i)
 			continue
+		var category := _category(flap.strip_id)
+		if affected.get(category,0) >= Profile.STROKE_LIMITS[category]: continue
 		if flap.has("patch"):
 			if not flap.patch.recut(actor, cam, start, end): continue
+			affected[category] = affected.get(category,0)+1
 			if flap.patch.fraction < 0.9999:
 				severed_any = true
 				continue
@@ -388,6 +546,7 @@ func _sever_hanging_flaps(cam: Camera3D, start: Vector2, end: Vector2) -> bool:
 		var hit_bar := Geometry2D.segment_intersects_segment(start - blade * 6, end + blade * 6, m_s - side_n, m_s + side_n) is Vector2
 		if not flap.has("patch") and not hit_len and not hit_bar:
 			continue
+		if not flap.has("patch"): affected[category] = affected.get(category,0)+1
 		var sid := int(flap.strip_id)
 		var row := int(flap.row)
 		actor.cut_strips[sid] = {"mode": "full", "row": row}
@@ -416,14 +575,18 @@ func _classify_strip_cut(id: int, cam: Camera3D, start: Vector2, end: Vector2, b
 	var band_px := 48.0
 	for si in _surfaces.size():
 		var s: Dictionary = _surfaces[si]
-		var xyz: PackedVector3Array = skin_cache[si] if si < skin_cache.size() else _skin(s)
+		var xyz: PackedVector3Array = skin_cache[si] if si < skin_cache.size() else await _skin(s)
 		var owner: PackedInt32Array = s.owners
 		var live_ids: PackedInt32Array = s.ids
 		var live := PackedByteArray()
 		live.resize(owner.size())
 		for li in live_ids.size():
+			if _deadline and li % 2048 == 0 and Time.get_ticks_usec() >= _deadline:
+				if not await _next_frame(): return {}
 			live[live_ids[li]] = 1
 		for v in owner.size():
+			if _deadline and v % 512 == 0 and Time.get_ticks_usec() >= _deadline:
+				if not await _next_frame(): return {}
 			if live[v] == 0 or owner[v] != id:
 				continue
 			var ps := cam.unproject_position(xyz[v])
@@ -454,11 +617,36 @@ func _classify_strip_cut(id: int, cam: Camera3D, start: Vector2, end: Vector2, b
 	return {"partial": true, "hinge_world": hinge_w, "hinge_side": hinge_side}
 
 func stroke(cam: Camera3D, start: Vector2, end: Vector2) -> bool:
+	if _running: return false
+	return _stroke.call(cam,start,end)
+
+func _stroke(cam: Camera3D, start: Vector2, end: Vector2) -> bool:
 	if start.distance_to(end) < 4: return false
-	var hit := _cut(cam, start, end)
+	var hit := await _cut(cam, start, end)
 	if hit:
+		# A cut during preparation discards only the private buffers. During
+		# animation the completed bands already belong to the live index list.
+		var changed := {}
+		for s in _surfaces:
+			var had_fold: bool = s.has("fold")
+			_drop_fold(s)
+			if not had_fold: continue
+			if _settled_step > 0:
+				for pieces in s.repair.values():
+					for i in range(pieces.size()-1,-1,-1):
+						var piece: Dictionary = pieces[i]
+						if not piece.has("bands"): continue
+						var pending := PackedInt32Array()
+						for ids in piece.bands.values(): pending.append_array(ids)
+						if pending.is_empty(): pieces.remove_at(i)
+						else: piece.ids = pending
+			if _settled_step > 0: changed[s.node] = s.original
+		for node in changed:
+			await _rebuild_hair(node,changed[node])
+			if _running and _cancelled: return false
+		_preparing = true
+		_settled_step = 0
 		_cut_age = 0.0
-		_repair_step = 0
 	return hit
 
 func _cut(cam: Camera3D, start: Vector2, end: Vector2) -> bool:
@@ -466,7 +654,7 @@ func _cut(cam: Camera3D, start: Vector2, end: Vector2) -> bool:
 	if _sever_hanging_flaps(cam, start, end):
 		return true
 	if _is_shogun:
-		return _stroke_shogun(cam, start, end)
+		return await _stroke_shogun(cam, start, end)
 	var selected := {}
 	var blade := (end-start).normalized()
 	for id in hair.strands.size():
@@ -487,23 +675,30 @@ func _cut(cam: Camera3D, start: Vector2, end: Vector2) -> bool:
 			if st.zone == hair.Zone.PONYTAIL and r == st.rows-1:
 				var ext: Vector2 = (b-a).normalized()*(0.30*cam.get_viewport().size.y/cam.size)
 				b += ext; lb += ext; rb += ext
-			var hit_c := Geometry2D.segment_intersects_segment(start-blade*6,end+blade*6,a,b) is Vector2
-			var hit_l := Geometry2D.segment_intersects_segment(start-blade*6,end+blade*6,la,lb) is Vector2
-			var hit_r := Geometry2D.segment_intersects_segment(start-blade*6,end+blade*6,ra,rb) is Vector2
-			if not hit_c and not hit_l and not hit_r: continue
+			var along := INF
+			for hit in [Geometry2D.segment_intersects_segment(start-blade*6,end+blade*6,a,b),
+					Geometry2D.segment_intersects_segment(start-blade*6,end+blade*6,la,lb),
+					Geometry2D.segment_intersects_segment(start-blade*6,end+blade*6,ra,rb)]:
+				if hit is Vector2: along = minf(along, (hit-start).dot(blade))
+			if along == INF: continue
 			var side := signf(blade.cross(b-a))
 			if side == 0.0: side = 1.0
 			# 한쪽 레일에만 닿아도 헤어는 절단선 아래를 즉시 분리한다.
-			selected[id] = {"row": r, "side": side, "partial": false}
+			selected[id] = {"along": along, "row": r, "side": side, "partial": false}
 			break
 	if selected.is_empty(): return false
 	var broken := {}
 	var changed := {}
-	for surface in _surfaces:
-		if _split_surface(surface, cam, start, blade, selected, broken):
+	var plan := await _plan(selected,cam,start,blade)
+	for job in plan:
+		var surface: Dictionary = job.surface
+		if await _split_surface(job, cam, start, blade, selected, broken):
 			changed[surface.node] = surface.original
+		if _running and _cancelled: return false
 	if broken.is_empty(): return false
-	for node in changed: _rebuild_hair(node,changed[node])
+	for node in changed:
+		await _rebuild_hair(node,changed[node])
+		if _running and _cancelled: return false
 	for id in broken:
 		var info: Dictionary = selected[id]
 		var row: int = info.row
@@ -511,8 +706,8 @@ func _cut(cam: Camera3D, start: Vector2, end: Vector2) -> bool:
 		for r in range(row,st.rows):
 			for p in [st.left_ids[r],st.right_ids[r]]:
 				removed[p] = true
-				hair.p_inv_mass[p] = 0.0
 		_limits[id] = row
+	for p in removed: hair.p_inv_mass[p] = 0.0
 	_filter_hair_links()
 	cuts += 1
 	return true
@@ -537,20 +732,28 @@ func _stroke_shogun(cam: Camera3D, start: Vector2, end: Vector2) -> bool:
 
 	# 각 표면 스키닝을 한 번만 수행해 히트 판정/부분절단 분류/삼각형 클리핑에서 재사용한다.
 	var skin_cache: Array[PackedVector3Array] = []
+	var first_hit := {}
+	var screens: Array[PackedVector2Array] = []
 	var hit_sum := {}
 	var hit_cnt := {}
 	var waist_spans := {}
 	for s in _surfaces:
-		var xyz := _skin(s)
+		var xyz := await _skin(s)
+		if _running and _cancelled: return false
 		skin_cache.append(xyz)
 		var screen_pts := PackedVector2Array()
 		screen_pts.resize(xyz.size())
 		for v in xyz.size():
+			if _deadline and v % 512 == 0 and Time.get_ticks_usec() >= _deadline:
+				if not await _next_frame(): return false
 			screen_pts[v] = cam.unproject_position(xyz[v])
+		screens.append(screen_pts)
 		var ids: PackedInt32Array = s.ids
 		var owner: PackedInt32Array = s.owners
 		var do_group := bool(s.get("group_cards", true))
 		for k in range(0, ids.size(), 3):
+			if _deadline and k % 384 == 0 and Time.get_ticks_usec() >= _deadline:
+				if not await _next_frame(): return false
 			var a := ids[k]
 			var b := ids[k + 1]
 			var c := ids[k + 2]
@@ -572,11 +775,17 @@ func _stroke_shogun(cam: Camera3D, start: Vector2, end: Vector2) -> bool:
 					var t := u.lerp(v, du / (du - dv)).dot(blade)
 					var span: Vector2 = waist_spans.get(sid, Vector2(INF, -INF))
 					waist_spans[sid] = Vector2(minf(span.x, t), maxf(span.y, t))
-			var hit := (Geometry2D.segment_intersects_segment(s_ext, e_ext, pa, pb) is Vector2) \
-				or (Geometry2D.segment_intersects_segment(s_ext, e_ext, pb, pc) is Vector2) \
-				or (Geometry2D.segment_intersects_segment(s_ext, e_ext, pc, pa) is Vector2)
-			if not hit:
-				continue
+			var da := blade.cross(pa-start)
+			var db := blade.cross(pb-start)
+			var dc := blade.cross(pc-start)
+			if minf(da,minf(db,dc)) > 0.0 or maxf(da,maxf(db,dc)) < 0.0: continue
+			var along := INF
+			for hit in [Geometry2D.segment_intersects_segment(s_ext,e_ext,pa,pb),
+					Geometry2D.segment_intersects_segment(s_ext,e_ext,pb,pc),
+					Geometry2D.segment_intersects_segment(s_ext,e_ext,pc,pa)]:
+				if hit is Vector2: along = minf(along, (hit-start).dot(blade))
+			if along == INF: continue
+			first_hit[sid] = minf(first_hit.get(sid,INF),along)
 			var mid_w := (xyz[a] + xyz[b] + xyz[c]) / 3.0
 			hit_sum[sid] = (hit_sum.get(sid, Vector3.ZERO) as Vector3) + mid_w
 			hit_cnt[sid] = int(hit_cnt.get(sid, 0)) + 1
@@ -655,21 +864,27 @@ func _stroke_shogun(cam: Camera3D, start: Vector2, end: Vector2) -> bool:
 				"span": span, "opening": Vector2(lo, hi), "hinge_world": hit_mid_w,
 				"hinge_side": 1.0 if hi < 1.0 else -1.0}
 			continue
-		var cls := _classify_strip_cut(sid, cam, start, end, blade, hit_mid_w, skin_cache)
+		var cls := await _classify_strip_cut(sid, cam, start, end, blade, hit_mid_w, skin_cache)
+		if _running and _cancelled: return false
 		selected[sid] = {"row": row, "side": side, "partial": bool(cls.partial), "hinge_world": cls.hinge_world, "hinge_side": float(cls.hinge_side)}
 
 	var broken := {}
 	var changed := {}
 	# 이번 스트로크에서 새로 생성된 매달린 조각이 아래 정리 루프에 즉시 낙하 처리되지 않도록 기존 개수를 기록한다.
 	var prev_flap_count := hanging_flaps.size()
-	for si in _surfaces.size():
-		var surface: Dictionary = _surfaces[si]
-		if _split_surface(surface, cam, start, blade, selected, broken, skin_cache[si]):
+	for sid in selected:
+		selected[sid].along = first_hit.get(sid,(cam.unproject_position(hit_sum[sid]/float(hit_cnt[sid]))-start).dot(blade))
+	var plan := await _plan(selected,cam,start,blade,skin_cache,screens)
+	for job in plan:
+		var surface: Dictionary = job.surface
+		if await _split_surface(job, cam, start, blade, selected, broken):
 			changed[surface.node] = surface.original
+		if _running and _cancelled: return false
 	if broken.is_empty():
 		return false
 	for node in changed:
-		_rebuild_hair(node, changed[node])
+		await _rebuild_hair(node, changed[node])
+		if _running and _cancelled: return false
 	# 상부를 다시 잘랐을 때 아래쪽에 매달려 있던 기존 조각이 공중에 남지 않도록 낙하 파편으로 전환한다.
 	for fi in range(prev_flap_count - 1, -1, -1):
 		if fi >= hanging_flaps.size():
@@ -702,11 +917,22 @@ func _stroke_shogun(cam: Camera3D, start: Vector2, end: Vector2) -> bool:
 	cuts += 1
 	return true
 
+func set_sibling_lod(node: MeshInstance3D, baked: Dictionary, level: int) -> void:
+	_lod_indices.erase(node)
+	if level == 0 or not _static_arrays.has(node): return
+	var indices := {}
+	for idx in _static_arrays[node]:
+		if baked.has(idx): indices[idx] = baked[idx][level]
+	_lod_indices[node] = indices
+
 func _rebuild_hair(node: MeshInstance3D, original: ArrayMesh) -> void:
 	# 클리핑으로 확장된 s.arr 정점 버퍼와 s.ids 인덱스로 라이브 메시를 재구성한다.
 	var mesh := ArrayMesh.new()
 	for idx in original.get_surface_count():
-		var data: Array = original.surface_get_arrays(idx)
+		if _deadline and Time.get_ticks_usec() >= _deadline:
+			if not await _next_frame(): return
+		var mat := original.surface_get_material(idx)
+		var data: Array
 		var fmt: int = original.surface_get_format(idx)
 		for s in _surfaces:
 			if s.node != node or s.slot != idx: continue
@@ -714,23 +940,41 @@ func _rebuild_hair(node: MeshInstance3D, original: ArrayMesh) -> void:
 			fmt = int(s.fmt)
 			# Godot treats an empty index stream as non-indexed triangles.
 			data[Mesh.ARRAY_INDEX] = s.ids if not s.ids.is_empty() else PackedInt32Array([0,0,0])
+		if data.is_empty():
+			data = _static_arrays[node][idx]
+			if _lod_indices.has(node) and _lod_indices[node].has(idx):
+				data = data.duplicate()
+				data[Mesh.ARRAY_INDEX] = _lod_indices[node][idx]
 		mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES,data,[],{},fmt)
-		mesh.surface_set_material(idx,original.surface_get_material(idx))
+		mesh.surface_set_material(idx,mat)
 		mesh.surface_set_name(idx,original.surface_get_name(idx))
-	node.mesh = mesh
+	if _running: _pending_meshes[node] = mesh
+	else: node.mesh = mesh
 
-func _skin(s: Dictionary) -> PackedVector3Array:
-	var skin: Skin = s.node.skin
+func _skin_poses(skin: Skin) -> Array[Transform3D]:
 	var poses: Array[Transform3D] = []
 	for j in skin.get_bind_count():
 		poses.append(actor.rig.global_transform * actor.rig.get_bone_global_pose(skin.get_bind_bone(j)) * skin.get_bind_pose(j))
+	return poses
+
+func _skin(s: Dictionary, selected: Dictionary = {}) -> PackedVector3Array:
+	var skin: Skin = s.node.skin
+	var poses: Array[Transform3D] = _poses[skin] if _poses.has(skin) else _skin_poses(skin)
 	var joints: PackedInt32Array = s.arr[Mesh.ARRAY_BONES]
 	var weights: PackedFloat32Array = s.arr[Mesh.ARRAY_WEIGHTS]
 	var xyz: PackedVector3Array = s.arr[Mesh.ARRAY_VERTEX].duplicate()
+	var owners: PackedInt32Array = s.owners
+	var filter_cards := not selected.is_empty() and bool(s.group_cards)
 	for i in xyz.size():
-		var result := Vector3.ZERO
-		for j in range(i*4,i*4+4):
-			if weights[j] > 0: result += (poses[joints[j]] * xyz[i])*weights[j]
+		if _deadline and i % 512 == 0 and Time.get_ticks_usec() >= _deadline:
+			if not await _next_frame(): return PackedVector3Array()
+		if filter_cards and not selected.has(owners[i]): continue
+		var pos := xyz[i]
+		var j := i*4
+		var result := (poses[joints[j]] * pos)*weights[j] if weights[j] > 0 else Vector3.ZERO
+		if weights[j+1] > 0: result += (poses[joints[j+1]] * pos)*weights[j+1]
+		if weights[j+2] > 0: result += (poses[joints[j+2]] * pos)*weights[j+2]
+		if weights[j+3] > 0: result += (poses[joints[j+3]] * pos)*weights[j+3]
 		xyz[i] = result
 	return xyz
 
@@ -870,15 +1114,106 @@ func _waist_seam(ctx: Dictionary, cam: Camera3D, id: int, info: Dictionary, ids:
 				ids[k+(j+1)%3] = m
 				ids.append_array(PackedInt32Array([m, b, c]))
 				break
+	# Only the parent particles on the retained side of this panel can hold a flap.
+	var retained := PackedInt32Array()
+	var waist = actor.waist
+	var island := int((_shogun_lanes[id].ids[0] - waist._base) / waist.BONES_PER_ISLAND)
+	for j in actor.model.sim_points.size():
+		if waist._component[j] != island: continue
+		var screen := cam.unproject_position(actor.rig.global_transform * actor.model.sim_points[j])
+		if blade.cross(screen - start) * float(info.side) <= 0.0:
+			retained.append(j)
+	info.retained = retained
 	info.seam = seam
 	return ids
 
-func _split_surface(s: Dictionary, cam: Camera3D, start: Vector2, blade: Vector2, selected: Dictionary, broken: Dictionary, cached_xyz := PackedVector3Array()) -> bool:
-	var xyz: PackedVector3Array = cached_xyz.duplicate() if not cached_xyz.is_empty() else _skin(s)
-	var screen_pts := PackedVector2Array()
-	screen_pts.resize(xyz.size())
-	for vi in xyz.size():
-		screen_pts[vi] = cam.unproject_position(xyz[vi])
+func _category(id: int) -> String:
+	if not _is_shogun or _shogun_lanes[id].kind == "hair": return "hair"
+	return "waist" if _shogun_lanes[id].is_waist else "armor"
+
+# Keep the earliest complete lanes. Count clipped faces before mutating any
+# surface, including cards shared by multiple materials.
+func _plan(selected: Dictionary, cam: Camera3D, start: Vector2, blade: Vector2,
+		skins: Array = [], screens: Array = []) -> Array:
+	var order := selected.keys()
+	order.sort_custom(func(a,b): return selected[a].along < selected[b].along if selected[a].along != selected[b].along else a < b)
+	var counts := {}
+	var costs := {}
+	for id in order:
+		var category := _category(id)
+		var n := int(counts.get(category,0))
+		if not _is_shogun and n >= Profile.STROKE_LIMITS[category]:
+			selected.erase(id)
+			continue
+		counts[category] = n+1
+		costs[id] = 0
+	var plan := []
+	for si in _surfaces.size():
+		var s: Dictionary = _surfaces[si]
+		var owner: PackedInt32Array = s.owners
+		var relevant := false
+		for id in selected:
+			if owner.has(id):
+				relevant = true
+				break
+		if not relevant: continue
+		var xyz: PackedVector3Array = skins[si] if not skins.is_empty() else await _skin(s,selected)
+		if _running and _cancelled: return []
+		var points: PackedVector2Array = screens[si] if not screens.is_empty() else PackedVector2Array()
+		if screens.is_empty(): points.resize(xyz.size())
+		var distances := PackedFloat32Array()
+		distances.resize(xyz.size())
+		for v in xyz.size():
+			if _deadline and v % 512 == 0 and Time.get_ticks_usec() >= _deadline:
+				if not await _next_frame(): return []
+			if screens.is_empty():
+				if s.group_cards and not selected.has(owner[v]): continue
+				points[v] = cam.unproject_position(xyz[v])
+			distances[v] = blade.cross(points[v] - start)
+		var ids: PackedInt32Array = s.ids
+		var cards: bool = s.group_cards
+		var lanes := {}
+		var hits := PackedInt32Array()
+		for k in range(0,ids.size(),3):
+			if _deadline and k % 768 == 0 and Time.get_ticks_usec() >= _deadline:
+				if not await _next_frame(): return []
+			var a := ids[k]
+			var b := ids[k+1]
+			var c := ids[k+2]
+			var id := owner[a] if cards else _tri_owner(owner,a,b,c,false)
+			if not selected.has(id): continue
+			var side: float = selected[id].side
+			var n := int(distances[a]*side >= 0.0001) + int(distances[b]*side >= 0.0001) + int(distances[c]*side >= 0.0001)
+			if n == 0: continue
+			costs[id] += 2 if n == 2 else 1
+			lanes[id] = true
+			hits.append(k)
+		if not lanes.is_empty():
+			plan.append({"surface":s,"xyz":xyz,"points":points,"distances":distances,"lanes":lanes,"hits":hits})
+	var used := 0
+	counts.clear()
+	for id in order:
+		if not selected.has(id): continue
+		var category := _category(id)
+		var n := int(counts.get(category,0))
+		if n >= Profile.STROKE_LIMITS[category] or costs[id] == 0 or (used > 0 and used + costs[id] > Profile.FACE_TARGET):
+			selected.erase(id)
+			continue
+		counts[category] = n+1
+		used += costs[id]
+	return plan
+
+func _split_surface(job: Dictionary, cam: Camera3D, start: Vector2, blade: Vector2, selected: Dictionary, broken: Dictionary) -> bool:
+	var relevant := false
+	for id in job.lanes:
+		if selected.has(id):
+			relevant = true
+			break
+	if not relevant: return false
+	var s: Dictionary = job.surface
+	var xyz: PackedVector3Array = job.xyz
+	var screen_pts: PackedVector2Array = job.points
+	var distances: PackedFloat32Array = job.distances
 	var ids: PackedInt32Array = s.ids
 	var owner: PackedInt32Array = s.owners
 	var do_group := bool(s.get("group_cards", true))
@@ -931,21 +1266,25 @@ func _split_surface(s: Dictionary, cam: Camera3D, start: Vector2, blade: Vector2
 	var kept := PackedInt32Array()
 	var pieces := {}
 
-	for k in range(0, ids.size(), 3):
+	# Keep untouched runs in their original order without scanning every
+	# triangle again. Connected hair cards already share one owner.
+	var cursor := 0
+	var hits: PackedInt32Array = job.hits
+	for h in hits.size():
+		if _deadline and h % 64 == 0 and Time.get_ticks_usec() >= _deadline:
+			if not await _next_frame(): return false
+		var k := hits[h]
 		var a := ids[k]
 		var b := ids[k + 1]
 		var c := ids[k + 2]
-		var id := _tri_owner(owner, a, b, c, do_group)
-		if not selected.has(id):
-			kept.append(a)
-			kept.append(b)
-			kept.append(c)
-			continue
-		var cur_sp: PackedVector2Array = ctx.screen_pts
+		var id := owner[a] if do_group else _tri_owner(owner,a,b,c,false)
+		if not selected.has(id): continue
+		if k > cursor: kept.append_array(ids.slice(cursor,k))
+		cursor = k + 3
 		var side_f := float(selected[id].side)
-		var da := blade.cross(cur_sp[a] - start) * side_f
-		var db := blade.cross(cur_sp[b] - start) * side_f
-		var dc := blade.cross(cur_sp[c] - start) * side_f
+		var da := distances[a] * side_f
+		var db := distances[b] * side_f
+		var dc := distances[c] * side_f
 		if absf(da) < 1e-4: da = 0.0
 		if absf(db) < 1e-4: db = 0.0
 		if absf(dc) < 1e-4: dc = 0.0
@@ -958,11 +1297,9 @@ func _split_surface(s: Dictionary, cam: Camera3D, start: Vector2, blade: Vector2
 			kept.append(c)
 		elif cut_a and cut_b and cut_c:
 			if not pieces.has(id): pieces[id] = PackedInt32Array()
-			var pout: PackedInt32Array = pieces[id]
-			pout.append(a)
-			pout.append(b)
-			pout.append(c)
-			pieces[id] = pout
+			pieces[id].append(a)
+			pieces[id].append(b)
+			pieces[id].append(c)
 		else:
 			# 절단선을 가로지르는 삼각형을 칼날 직선 교점에서 분할해 매끈한 직선 단면을 만든다.
 			split_triangles += 1
@@ -990,6 +1327,7 @@ func _split_surface(s: Dictionary, cam: Camera3D, start: Vector2, blade: Vector2
 				p_arr.append(m1); p_arr.append(v1); p_arr.append(v2)
 				p_arr.append(m1); p_arr.append(v2); p_arr.append(m2)
 			pieces[id] = p_arr
+	if cursor < ids.size(): kept.append_array(ids.slice(cursor))
 
 	if pieces.is_empty():
 		return false
@@ -1000,6 +1338,8 @@ func _split_surface(s: Dictionary, cam: Camera3D, start: Vector2, blade: Vector2
 	verts = ctx.verts
 	xyz = ctx.xyz
 	screen_pts = ctx.screen_pts
+	for vi in range(distances.size(), screen_pts.size()):
+		distances.append(blade.cross(screen_pts[vi] - start))
 	normals = ctx.normals
 	uvs = ctx.uvs
 	uv2s = ctx.uv2s
@@ -1038,9 +1378,7 @@ func _split_surface(s: Dictionary, cam: Camera3D, start: Vector2, blade: Vector2
 		var is_partial := bool(info.get("partial", false))
 		var pivot: Vector3 = (info.get("hinge_world", center(id, row)) as Vector3) if is_partial else center(id, row)
 		var indices: PackedInt32Array = pieces[id].duplicate()
-		_queue_repair(s, indices, screen_pts, start, blade)
 		detached_triangles += indices.size() / 3
-		var part := MeshInstance3D.new()
 		var mesh := ArrayMesh.new()
 		var data := []
 		data.resize(Mesh.ARRAY_MAX)
@@ -1075,6 +1413,8 @@ func _split_surface(s: Dictionary, cam: Camera3D, start: Vector2, blade: Vector2
 			if hinge_cnt_p > 0:
 				pivot = hinge_sum_p / float(hinge_cnt_p)
 		for j in indices.size():
+			if _deadline and j % 512 == 0 and Time.get_ticks_usec() >= _deadline:
+				if not await _next_frame(): return false
 			var v := indices[j]
 			if not remap.has(v):
 				remap[v] = vertices.size()
@@ -1108,6 +1448,10 @@ func _split_surface(s: Dictionary, cam: Camera3D, start: Vector2, blade: Vector2
 			p_flags |= Mesh.ARRAY_FLAG_USE_DYNAMIC_UPDATE
 		mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, data, [], {}, p_flags)
 		mesh.surface_set_material(0, s.mat)
+		var part := MeshInstance3D.new()
+		if _running:
+			part.hide()
+			_pending_parts.append(part)
 		part.mesh = mesh
 		actor.get_parent().add_child(part)
 		part.global_position = pivot
@@ -1138,6 +1482,7 @@ func _split_surface(s: Dictionary, cam: Camera3D, start: Vector2, blade: Vector2
 			if flap_cloth.is_empty():
 				var drift := rest_dir_w * 0.18
 				_detach(part, drift)
+				_queue_repair(s, id, pieces[id], distances)
 				continue
 			hanging_flaps.append({
 				"node": part,
@@ -1161,6 +1506,7 @@ func _split_surface(s: Dictionary, cam: Camera3D, start: Vector2, blade: Vector2
 				drift = Vector3.DOWN * 0.18
 			drift += cam.global_basis.x * blade.x * (0.24 + 0.04 * (id % 4)) + cam.global_basis.z * 0.2
 			_detach(part, drift)
+		_queue_repair(s, id, pieces[id], distances)
 	return true
 
 # Detached render pieces follow a free native particle. The remaining two
@@ -1179,62 +1525,100 @@ func _detach(node: Node3D, launch: Vector3) -> void:
 		return
 	debris.append({"node":node, "cloth":cloth, "rest":rest, "age":0.0})
 
-# Group the missing skinned triangles once, in order from the blade to the tip.
-# The original vertex attributes and bone bindings stay in s.arr.
-func _queue_repair(s: Dictionary, ids: PackedInt32Array, points: PackedVector2Array, start: Vector2, blade: Vector2) -> void:
+# Depth is measured on the actual blade, including clipped edge vertices.
+func _queue_repair(s: Dictionary, strip: int, ids: PackedInt32Array, distances: PackedFloat32Array) -> void:
 	var depth := PackedFloat32Array()
+	depth.resize(distances.size())
 	var far := 0.0001
-	for k in range(0, ids.size(), 3):
-		var p := (points[ids[k]] + points[ids[k+1]] + points[ids[k+2]]) / 3.0
-		var d := absf(blade.cross(p - start))
-		depth.append(d)
-		far = maxf(far, d)
-	if not s.has("repair"):
-		s.repair = []
-		for i in Profile.REPAIR_STEPS: s.repair.append(PackedInt32Array())
-	var bands: Array = s.repair
-	for i in depth.size():
-		var slot := mini(int(depth[i] / far * Profile.REPAIR_STEPS), Profile.REPAIR_STEPS - 1)
-		for j in 3: bands[slot].append(ids[3*i+j])
+	for j in ids:
+		far = maxf(far,absf(distances[j]))
+	var inv := 1.0 / far
+	for j in ids: depth[j] = absf(distances[j])*inv
+	if not s.has("repair"): s.repair = {}
+	if not s.repair.has(strip): s.repair[strip] = []
+	# A higher recut exposes a new seam. Keep the old tip behind this piece.
+	s.repair[strip].push_front({"ids":ids,"depth":depth})
+
+func _repair_instance(source: MeshInstance3D, mesh: ArrayMesh) -> MeshInstance3D:
+	var overlay := MeshInstance3D.new()
+	overlay.name = "RepairFold"
+	overlay.mesh = mesh
+	overlay.skin = source.skin
+	overlay.layers = source.layers
+	overlay.cast_shadow = source.cast_shadow
+	overlay.custom_aabb = source.get_aabb().grow(0.1)
+	overlay.skeleton = source.skeleton if source.skeleton.is_absolute() else NodePath("../"+str(source.skeleton))
+	source.add_child(overlay)
+	return overlay
+
+func _prepare_fold(dt: float) -> void:
+	var deadline := Time.get_ticks_usec()+clampi(int(dt*150000.0),1000,5000)
+	for s in _surfaces:
+		if not s.has("repair") or s.has("fold"): continue
+		if not s.has("builder"):
+			s.builder = Fold.new()
+			s.builder.setup(s.arr,s.fmt,s.fold_material,PackedInt32Array(),s.repair,-1,s.grow)
+		if not s.builder.advance_until(deadline): return
+		s.fold = s.builder.result
+		s.erase("builder")
+		# Only the missing faces need uploading. The cut body remains untouched.
+		s.fold.node = _repair_instance(s.node, s.fold.mesh)
+		s.fold.node.hide()
+	_preparing = false
 
 func _repair(dt: float) -> void:
+	if _preparing: _prepare_fold(dt)
+	var before := _cut_age
 	_cut_age += dt
+	if _preparing:
+		_cut_age = minf(_cut_age,Profile.REPAIR_DELAY-0.00001)
+		return
 	if _cut_age < Profile.REPAIR_DELAY: return
+	if before < Profile.REPAIR_DELAY and not _is_shogun:
+		# Reactivate the original EzCloth topology before the tip is visible.
+		# Rebinding it at the end snapped the newly exposed hair back into motion.
+		for key in _original: hair.set(key,_original[key].duplicate())
 	var progress := (_cut_age - Profile.REPAIR_DELAY) / Profile.REPAIR_TIME
 	if progress >= 0.999999:
 		_restore_meshes()
 		return
-	var step := int(progress * Profile.REPAIR_STEPS)
-	if step <= _repair_step: return
-	if _repair_step == 0:
-		for flap in hanging_flaps:
-			if is_instance_valid(flap.node): flap.node.free()
-		hanging_flaps.clear()
-	var changed := {}
+	var step := int(progress*Fold.STEPS)
 	for s in _surfaces:
-		if not s.has("repair"): continue
-		for i in range(_repair_step, step):
-			var band: PackedInt32Array = s.repair[i]
-			if band.is_empty(): continue
-			s.ids.append_array(band)
-			s.repair[i] = PackedInt32Array()
-			changed[s.node] = s.original
-	for node in changed: _rebuild_hair(node, changed[node])
-	_repair_step = step
+		if not s.has("fold"): continue
+		s.fold.mat.set_shader_parameter("growth_clock" if s.grow else "repair_clock",progress)
+		if not s.fold.node.visible: s.fold.node.show()
+		if step == _settled_step: continue
+		for pieces in s.repair.values():
+			for piece in pieces:
+				for band in range(_settled_step+1,step+1):
+					if piece.bands.has(band):
+						s.ids.append_array(piece.bands[band])
+						piece.bands.erase(band)
+	_settled_step = step
+	if before < Profile.REPAIR_DELAY: repair_revealed.emit()
 
 func advance(dt: float) -> void:
-	if cuts > 0 and dt > 0.0: _repair(dt)
+	if cuts > 0 and dt > 0.0 and not _running: _repair(dt)
 	if not hanging_flaps.is_empty() and dt > 0.0:
 		var wind_w: Vector3 = actor.last_wind_vec if _is_shogun else (hair.last_wind_vec if hair else Vector3.ZERO)
+		# The flap already renders relative to its seam. Retract only the
+		# visual instance; its native cloth and seam targets are unchanged.
+		var retract := smoothstep(Profile.REPAIR_DELAY,Profile.REPAIR_DELAY+Profile.REPAIR_TIME*0.20,_cut_age)
 		for flap in hanging_flaps:
 			if not is_instance_valid(flap.node): continue
+			if _running and not flap.node.visible: continue
+			if retract >= 1.0:
+				flap.node.free()
+				continue
 			if flap.has("patch"):
 				flap.patch.advance(actor, flap, dt)
-				continue
-			if flap.has("cloth"):
+			elif flap.has("cloth"):
 				_advance_hanging_cloth(flap, dt, wind_w)
+			if retract > 0.0: flap.node.scale *= 1.0-retract
+		if retract >= 1.0: hanging_flaps.clear()
 	for i in range(debris.size()-1,-1,-1):
 		var d: Dictionary = debris[i]
+		if _running and not d.node.visible: continue
 		d.age += dt
 		var cloth: RefCounted = d.cloth
 		cloth.acceleration = gravity_vector * (-Profile.FLAP.gravity.z * 0.01)

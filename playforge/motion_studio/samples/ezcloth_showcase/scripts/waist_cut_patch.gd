@@ -1,5 +1,5 @@
 extends RefCounted
-## 허리천 아래 조각의 잘리지 않은 단면을 원래 스키닝 표면에 고정한다.
+## 허리천 아래 조각의 잘리지 않은 단면을 부모 심메시 파티클에 고정한다.
 const WetLoad = preload("res://scripts/wet_load.gd")
 var _wet_load := WetLoad.new()
 const Cloth = preload("res://addons/motion_studio_ezcloth/runtime/cloth.gd")
@@ -15,8 +15,9 @@ var fraction := 0.0
 var targets := PackedVector3Array()
 var triangles := PackedInt32Array()
 var pivot := Vector3.ZERO
-var anchor_error := 0.0
+var parent_indices := PackedInt32Array()
 var _resume := PackedVector3Array()
+var _nearest := PackedInt32Array()
 var _rest := PackedVector3Array()
 
 func setup(actor, surface: Dictionary, remap: Dictionary, indices: PackedInt32Array, info: Dictionary) -> bool:
@@ -31,7 +32,7 @@ func setup(actor, surface: Dictionary, remap: Dictionary, indices: PackedInt32Ar
 	fraction = info.opening.y - info.opening.x
 	_follow(actor)
 	_rest = targets.duplicate()
-	return _configure(actor)
+	return _configure(actor, info.retained)
 
 func _follow(actor) -> void:
 	var skin: Skin = source.node.skin
@@ -51,8 +52,9 @@ func _follow(actor) -> void:
 			p += (poses[b] * rest[v]) * weights[k]
 		targets[i] = p
 
-func _configure(actor) -> bool:
-	pinned.clear()
+func _configure(actor, retained := PackedInt32Array()) -> bool:
+	var children := PackedInt32Array()
+	var sources := PackedInt32Array()
 	var alpha := PackedFloat32Array()
 	var travel := PackedFloat32Array()
 	alpha.resize(vertices.size())
@@ -69,32 +71,52 @@ func _configure(actor) -> bool:
 	var collisions := PackedFloat32Array()
 	var original: PackedVector3Array = model.sim_rest
 	var mesh_rest: PackedVector3Array = source.arr[Mesh.ARRAY_VERTEX]
+	# Recutting changes seam membership, not the source-to-cloth mapping.
+	if _nearest.is_empty():
+		if retained.is_empty(): return false
+		_nearest.resize(vertices.size())
+		for i in vertices.size():
+			var best := INF
+			var p := mesh_rest[vertices[i]]
+			var on_seam := seam.has(i)
+			for j in original.size():
+				if on_seam and j not in retained: continue
+				var d := original[j].distance_squared_to(p)
+				if d < best:
+					best = d
+					_nearest[i] = j
 	for i in vertices.size():
-		var nearest := 0
-		var best := INF
-		var p := mesh_rest[vertices[i]]
-		for j in original.size():
-			var d := original[j].distance_squared_to(p)
-			if d < best:
-				best = d
-				nearest = j
+		var nearest := _nearest[i]
 		profile.sim_depth_t[i] = model.sim_depth_t[nearest]
 		travel[i] = model.cloak_cloth.settings.travelCm[nearest]
 		alpha[i] = model.sim_alpha[nearest]
 		if mask.size() == original.size(): collisions.append(mask[nearest])
-	for i in seam:
-		var u: float = seam[i]
-		var connected := true
-		var edge_epsilon := float(ShogunProfile.WAIST_CUT.edge_epsilon)
-		for gap in openings:
-			if (gap.x <= 0.0 or u > gap.x + edge_epsilon) and (gap.y >= 1.0 or u < gap.y - edge_epsilon):
-				connected = false
-				break
-		if connected:
-			pinned.append(i)
+	# Use native pins: soft attachment targets can drift during contact projection.
+	var intervals: Array[Vector2] = []
+	var cursor := 0.0
+	for gap in openings:
+		if gap.x > cursor: intervals.append(Vector2(cursor,gap.x))
+		cursor = maxf(cursor,gap.y)
+	if cursor < 1.0: intervals.append(Vector2(cursor,1.0))
+	var epsilon := float(ShogunProfile.WAIST_CUT.edge_epsilon)
+	for interval in intervals:
+		var closest := {}
+		for i in seam:
+			if seam[i] >= interval.x-epsilon and seam[i] <= interval.y+epsilon:
+				var j := _nearest[i]
+				if j in sources: continue
+				if not closest.has(j) or mesh_rest[vertices[i]].distance_squared_to(original[j]) < mesh_rest[vertices[closest[j]]].distance_squared_to(original[j]):
+					closest[j] = i
+		var candidates := closest.values()
+		candidates.sort_custom(func(a,b): return seam[a] < seam[b])
+		var count := mini(4 if intervals.size() == 1 else 2,candidates.size())
+		for k in count:
+			var i: int = candidates[roundi(float(k)*(candidates.size()-1)/maxi(1,count-1))]
+			children.append(i)
+			sources.append(_nearest[i])
 			alpha[i] = 0.0
 			travel[i] = 0.0
-	if pinned.is_empty(): return false
+	if children.is_empty(): return false
 	var cfg: Dictionary = actor.model.cloak_cloth.settings.duplicate(true)
 	cfg.travelCm = travel
 	profile.sim_alpha = alpha
@@ -104,7 +126,13 @@ func _configure(actor) -> bool:
 	cfg.distanceMask = cfg.constraintProfile.distanceMask
 	if not collisions.is_empty(): cfg.collisionMask = collisions
 	cfg.slowMotionFactor = actor.model.cloak_cloth.solver.slow_motion_factor
-	return cloth.configure(_rest, triangles, alpha, cfg)
+	var next := Cloth.new()
+	if not next.configure(_rest, triangles, alpha, cfg): return false
+	if not next.bind_parent_fixed_points(model.cloak_cloth, children, sources): return false
+	cloth = next
+	pinned = children
+	parent_indices = sources
+	return true
 
 func advance(actor, flap: Dictionary, dt: float) -> void:
 	_follow(actor)
@@ -119,17 +147,14 @@ func advance(actor, flap: Dictionary, dt: float) -> void:
 	if not _resume.is_empty():
 		goal = _resume
 		_resume = PackedVector3Array()
-		for i in pinned: goal[i] = targets[i]
 	if not cloth.set_ground_plane(model.collidable_groups.get("floor",true), model.ground_plane_y): return
 	if not cloth.step(stage * goal, model.cloth_stage_frame, model.cloth_stage_shapes, dt, false):
 		push_error("Waist cut EzCloth step failed")
 		return
 	var points := stage.affine_inverse() * cloth.points
 	pivot = Vector3.ZERO
-	anchor_error = 0.0
 	for i in pinned:
-		pivot += targets[i]
-		anchor_error = maxf(anchor_error, targets[i].distance_to(points[i]))
+		pivot += points[i]
 	pivot /= pinned.size()
 	var avg := Vector3.ZERO
 	for i in points.size():
@@ -170,17 +195,16 @@ func recut(actor, camera: Camera3D, start: Vector2, end: Vector2) -> bool:
 			lo = minf(lo, gap.x)
 			hi = maxf(hi, gap.y)
 	next.append(Vector2(lo,hi))
+	next.sort_custom(func(a,b): return a.x < b.x)
 	var total := 0.0
 	for gap in next: total += gap.y - gap.x
 	if total <= fraction + float(ShogunProfile.WAIST_CUT.fraction_epsilon): return true
 	if total < float(ShogunProfile.WAIST_CUT.full_epsilon):
 		var old := openings
-		var previous_pins := pinned.duplicate()
 		var pose: PackedVector3Array = actor.model.stage_xf.affine_inverse() * cloth.points
 		openings = next
 		if not _configure(actor):
 			openings = old
-			pinned = previous_pins
 			return true
 		_resume = pose
 	openings = next
