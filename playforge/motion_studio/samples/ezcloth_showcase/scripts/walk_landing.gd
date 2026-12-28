@@ -24,6 +24,7 @@ var _armed := [false, false]
 var _height := Vector2.ZERO
 var _clock := 0.0
 var _suit
+var _at_rest := false
 
 func _ready_patches() -> bool:
 	if not _patches.is_empty(): return true
@@ -96,6 +97,7 @@ func _update_solver_settings() -> void:
 			_patches[patch_index].solver.set_dynamic_attachment(channel, _rest[channel], Profile.REST_GAIN / period)
 
 func bind_regions(suit) -> void:
+	if _suit != suit: _at_rest = false
 	_suit = suit
 	if not suit or not suit._material: return
 	for j in 2:
@@ -151,6 +153,8 @@ func _back_surface(suit, xy: Vector2) -> Vector3:
 	return best if best.z < 0.24 else nearest
 
 func reset(suit) -> void:
+	if _at_rest and _suit == suit: return
+	_at_rest = true
 	_suit = suit
 	_armed.fill(false)
 	_height = Vector2.ZERO
@@ -163,6 +167,7 @@ func reset(suit) -> void:
 	_upload(suit)
 
 func advance(actor, suit, dt: float) -> void:
+	_at_rest = false
 	_suit = suit
 	if not _ready_patches():
 		push_error("EzCloth landing patch initialization failed")

@@ -31,21 +31,34 @@
   }
   const live = fixedProfile && window.createCuttingSession(enqueue);
   function fail(message) { send({type:'cut-error', message}); }
-  let cutGL, fence, deadline;
+  let cutGL;
+  const draws = [];
+  let fastFrames = 0;
   window.CutBridge = {
-    // Do not let another WebGL draw block the main thread behind a cut upload.
+    // Track only this canvas. Allow a second in-flight frame after sustained
+    // timely completions, never an unbounded queue behind a slow upload.
     cutSubmitted() {
       cutGL ||= document.getElementById('canvas')?.getContext('webgl2');
-      if (!cutGL || fence) return;
-      fence = cutGL.fenceSync(cutGL.SYNC_GPU_COMMANDS_COMPLETE, 0);
-      deadline = performance.now() + 500;
+      if (!cutGL || draws.length >= 2) return;
+      const fence = cutGL.fenceSync(cutGL.SYNC_GPU_COMMANDS_COMPLETE, 0);
+      if (fence) draws.push({fence, submitted:performance.now()});
     },
     cutPending(cancel) {
-      if (!fence) return false;
-      if (!cancel && performance.now() < deadline &&
-          cutGL.clientWaitSync(fence, 0, 0) === cutGL.TIMEOUT_EXPIRED) return true;
-      cutGL.deleteSync(fence);
-      fence = null;
+      if (!draws.length) return false;
+      const now = performance.now();
+      while (draws.length) {
+        const {fence, submitted} = draws[0];
+        const age = now - submitted;
+        if (!cancel && age < 500 &&
+            cutGL.clientWaitSync(fence, 0, 0) === cutGL.TIMEOUT_EXPIRED) {
+          if (draws.length === 1 && fastFrames >= 4 && age < 35) return false;
+          fastFrames = 0;
+          return true;
+        }
+        cutGL.deleteSync(fence);
+        draws.shift();
+        if (!cancel) fastFrames = age < 35 ? Math.min(fastFrames + 1, 4) : 0;
+      }
       return false;
     },
     initialRole,

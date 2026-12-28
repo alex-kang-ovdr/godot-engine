@@ -24,12 +24,25 @@ var live_tool := ""
 var _cut_draw_held := false
 var _cut_gpu_wait := false
 
+# Physics may advance several times between WebGL submissions. Only the
+# final pose needs CPU frame rotations and a texture upload.
+var _surface_pending := false
+
+func _request_surface_pose() -> void:
+	_surface_pending = true
+
+func _flush_surface_pose() -> void:
+	if not _surface_pending: return
+	_surface_pending = false
+	if dynamics and dynamics.direct_surface:
+		_upload_surface_pose()
+
 func _cut_submitted() -> void:
 	bridge.cutSubmitted()
 	_cut_gpu_wait = true
 
 # Reuse the last presented frame while the local blade holds the pose.
-# Resume after the first animation tick so no stationary skeleton is submitted.
+# Also release the hold if the gesture ends outside the input handler.
 func _physics_process(dt: float) -> void:
 	if _installing or _first_draw >= 0: return
 	super._physics_process(dt)
@@ -45,6 +58,8 @@ func _resume_cut_draw() -> void:
 		_cut_draw_held = false
 
 func _exit_tree() -> void:
+	if RenderingServer.frame_post_draw.is_connected(_cut_submitted):
+		RenderingServer.frame_post_draw.disconnect(_cut_submitted)
 	_resume_cut_draw()
 
 func owns_remote(tool: String) -> bool:
@@ -72,9 +87,12 @@ func _ready() -> void:
 	super._ready()
 	get_viewport().msaa_3d = Viewport.MSAA_DISABLED
 	hud.hide()
+	# Input can resume rendering in the middle of a tick. Track that first
+	# submission as well as the frames for which drawing was already enabled.
+	RenderingServer.frame_post_draw.connect(_cut_submitted)
 	get_viewport().size_changed.connect(_resume_cut_draw)
 	set_process_unhandled_input(false)
-	Engine.max_fps = 45
+	Engine.max_fps = 60
 	# Bound catch-up after driver stalls without changing the fixed timestep.
 	Engine.max_physics_steps_per_frame = 3
 	get_viewport().size_changed.connect(_limit_render_pixels)
@@ -84,7 +102,7 @@ func _limit_render_pixels() -> void:
 	var vp := get_viewport()
 	var size := vp.get_visible_rect().size
 	# Limit high-DPI shading cost without resizing input or HTML controls.
-	vp.scaling_3d_scale = clampf(sqrt(1000000.0 / maxf(1.0, size.x * size.y)), 0.5, 1.0)
+	vp.scaling_3d_scale = clampf(sqrt(640000.0 / maxf(1.0, size.x * size.y)), 0.5, 1.0)
 
 # DEV_ONLY_BEGIN
 var _experiment: Node2D
@@ -161,6 +179,7 @@ func _preview_region(part: int, cover: float) -> void:
 # DEV_ONLY_END
 
 func _park_actor() -> void:
+	_flush_surface_pose()
 	# DEV_ONLY_BEGIN
 	if _walk_region: _preview_region(0,0.0)
 	# DEV_ONLY_END
@@ -386,12 +405,14 @@ func _publish(busy: bool = false) -> void:
 	bridge.state(JSON.stringify(payload))
 
 func _process(_dt:float) -> void:
+	_process_input(_dt)
+	if RenderingServer.render_loop_enabled and not _installing:
+		_flush_surface_pose()
+
+func _process_input(_dt:float) -> void:
 	if _cut_gpu_wait:
 		_cut_gpu_wait = bridge.cutPending(false)
 		RenderingServer.render_loop_enabled = not _cut_gpu_wait
-	# Keep input responsive during GPU backpressure, including the repair delay.
-	if RenderingServer.render_loop_enabled and not RenderingServer.frame_post_draw.is_connected(_cut_submitted):
-		RenderingServer.frame_post_draw.connect(_cut_submitted, CONNECT_ONE_SHOT)
 	if _installing: return
 	if not pending.is_empty():
 		if bridge.ready:
@@ -558,6 +579,7 @@ func _process(_dt:float) -> void:
 					_gesture("up",e[1],e[2])
 					if not owns_remote("pull") and pull.held: pull.move(p)
 					release_press()
+					if _cut_draw_held: _resume_cut_draw()
 					if dragging:
 						dragging=false
 						tip=p

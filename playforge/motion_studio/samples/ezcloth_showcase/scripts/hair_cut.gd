@@ -43,7 +43,9 @@ var _poses := {}
 var _centers := {}
 var _pending_parts := []
 var _pending_meshes := {}
-var _frame_budget := Profile.SLICE_USEC
+var _last_prepare_frame := -1
+var _slice_frame := -1
+var _slices_this_frame := 0
 var _running := false
 signal stroke_finished(hit: bool)
 signal repair_revealed
@@ -80,10 +82,7 @@ func _drain() -> void:
 	while not _queue.is_empty():
 		var request: Array = _queue.pop_front()
 		_cancelled = false
-		# Bound the input handler itself. On very slow renderers the next
-		# slices can consume more of the existing frame interval.
-		_frame_budget = 4000
-		_deadline = Time.get_ticks_usec() + _frame_budget
+		_deadline = Time.get_ticks_usec() + Profile.SLICE_USEC
 		# All surfaces see the same skeleton even if the animation advances.
 		for s in _surfaces:
 			var skin: Skin = s.node.skin
@@ -115,15 +114,21 @@ func _drain() -> void:
 func _next_frame() -> bool:
 	# A slow WebGL draw must not gate every batch. Returning to the event
 	# loop also lets the browser deliver input between slices on one thread.
-	if _resume_callback:
+	var frame := Engine.get_process_frames()
+	if frame != _slice_frame:
+		_slice_frame = frame
+		_slices_this_frame = 0
+	# MessageChannel tasks can otherwise run back to back until the browser
+	# misses a draw. Leave room for the active pose and mesh submission.
+	if _resume_callback and _slices_this_frame < 2:
+		_slices_this_frame += 1
 		_slice_channel.port2.postMessage(0)
 		await _slice_ready
 	else:
 		await actor.get_tree().process_frame
 	if not is_instance_valid(actor) or not actor.is_inside_tree(): _cancelled = true
 	if not _cancelled:
-		_frame_budget = Profile.SLICE_USEC
-		_deadline = Time.get_ticks_usec() + _frame_budget
+		_deadline = Time.get_ticks_usec() + Profile.SLICE_USEC
 	return not _cancelled
 
 func setup(a) -> void:
@@ -224,6 +229,20 @@ func _warm_growth(s: Dictionary) -> void:
 	warm._grow_batch()
 	var node := _repair_instance(s.node, warm.result.mesh)
 	RenderingServer.frame_post_draw.connect(node.queue_free, CONNECT_ONE_SHOT)
+	# Detached pieces use an unskinned layout. Prime its two material passes
+	# too, so their first submission is not on the release frame.
+	for slot in [Mesh.ARRAY_BONES, Mesh.ARRAY_WEIGHTS, Mesh.ARRAY_COLOR, Mesh.ARRAY_TEX_UV2,
+			Mesh.ARRAY_CUSTOM1, Mesh.ARRAY_CUSTOM2, Mesh.ARRAY_CUSTOM3]:
+		data[slot] = null
+	var detached := ArrayMesh.new()
+	var format := int(s.fmt) & (Mesh.ARRAY_FORMAT_CUSTOM_MASK << Mesh.ARRAY_FORMAT_CUSTOM0_SHIFT)
+	detached.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, data, [], {}, format)
+	detached.surface_set_material(0, s.mat)
+	var preview := MeshInstance3D.new()
+	preview.mesh = detached
+	preview.custom_aabb = s.node.get_aabb().grow(0.1)
+	s.node.add_child(preview)
+	RenderingServer.frame_post_draw.connect(preview.queue_free, CONNECT_ONE_SHOT)
 
 func _drop_fold(s: Dictionary) -> void:
 	s.erase("builder")
@@ -953,10 +972,19 @@ func _rebuild_hair(node: MeshInstance3D, original: ArrayMesh) -> void:
 			if _lod_indices.has(node) and _lod_indices[node].has(idx):
 				data = data.duplicate()
 				data[Mesh.ARRAY_INDEX] = _lod_indices[node][idx]
+		# Packing and uploading a surface cannot be interrupted midway.
+		if _deadline and Time.get_ticks_usec() + Profile.SLICE_USEC / 2 >= _deadline:
+			if not await _next_frame(): return
 		mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES,data,[],{},fmt)
 		mesh.surface_set_material(idx,mat)
 		mesh.surface_set_name(idx,original.surface_get_name(idx))
-	if _running: _pending_meshes[node] = mesh
+	if _running:
+		_pending_meshes[node] = mesh
+		# Leave a presentation boundary between packing and exposing new geometry.
+		if _resume_callback and not _cancelled:
+			await actor.get_tree().process_frame
+			if not is_instance_valid(actor) or not actor.is_inside_tree(): _cancelled = true
+			_deadline = Time.get_ticks_usec() + Profile.SLICE_USEC
 	else: node.mesh = mesh
 
 func _skin_poses(skin: Skin) -> Array[Transform3D]:
@@ -1396,6 +1424,7 @@ func _split_surface(job: Dictionary, cam: Camera3D, start: Vector2, blade: Vecto
 		var p_tangents := PackedFloat32Array()
 		var p_customs := PackedFloat32Array()
 		var remap := {}
+		var max_depth := 0.0001
 		var com_sum := Vector3.ZERO
 		# 부분 절단 조각의 피벗을 클리핑된 직선 단면의 미절단 측 실제 정점으로 잡아 0mm 틈새로 고정한다.
 		if is_partial and not info.has("seam"):
@@ -1426,6 +1455,7 @@ func _split_surface(job: Dictionary, cam: Camera3D, start: Vector2, blade: Vecto
 			var v := indices[j]
 			if not remap.has(v):
 				remap[v] = vertices.size()
+				max_depth = maxf(max_depth, absf(distances[v]))
 				var lv := xyz[v] - pivot
 				vertices.append(lv)
 				com_sum += lv
@@ -1454,6 +1484,8 @@ func _split_surface(job: Dictionary, cam: Camera3D, start: Vector2, blade: Vecto
 			p_flags |= (Mesh.ARRAY_CUSTOM_RGBA_FLOAT if custom_stride == 4 else Mesh.ARRAY_CUSTOM_RGB_FLOAT) << Mesh.ARRAY_FORMAT_CUSTOM0_SHIFT
 		if info.has("seam"):
 			p_flags |= Mesh.ARRAY_FLAG_USE_DYNAMIC_UPDATE
+		if _deadline and Time.get_ticks_usec() + Profile.SLICE_USEC / 2 >= _deadline:
+			if not await _next_frame(): return false
 		mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, data, [], {}, p_flags)
 		mesh.surface_set_material(0, s.mat)
 		var part := MeshInstance3D.new()
@@ -1490,7 +1522,7 @@ func _split_surface(job: Dictionary, cam: Camera3D, start: Vector2, blade: Vecto
 			if flap_cloth.is_empty():
 				var drift := rest_dir_w * 0.18
 				_detach(part, drift)
-				_queue_repair(s, id, pieces[id], distances)
+				_queue_repair(s, id, pieces[id], distances, remap, max_depth)
 				continue
 			hanging_flaps.append({
 				"node": part,
@@ -1514,7 +1546,7 @@ func _split_surface(job: Dictionary, cam: Camera3D, start: Vector2, blade: Vecto
 				drift = Vector3.DOWN * 0.18
 			drift += cam.global_basis.x * blade.x * (0.24 + 0.04 * (id % 4)) + cam.global_basis.z * 0.2
 			_detach(part, drift)
-		_queue_repair(s, id, pieces[id], distances)
+		_queue_repair(s, id, pieces[id], distances, remap, max_depth)
 	return true
 
 # Detached render pieces follow a free native particle. The remaining two
@@ -1534,14 +1566,12 @@ func _detach(node: Node3D, launch: Vector3) -> void:
 	debris.append({"node":node, "cloth":cloth, "rest":rest, "age":0.0})
 
 # Depth is measured on the actual blade, including clipped edge vertices.
-func _queue_repair(s: Dictionary, strip: int, ids: PackedInt32Array, distances: PackedFloat32Array) -> void:
+func _queue_repair(s: Dictionary, strip: int, ids: PackedInt32Array, distances: PackedFloat32Array, vertices: Dictionary, far: float) -> void:
 	var depth := PackedFloat32Array()
 	depth.resize(distances.size())
-	var far := 0.0001
-	for j in ids:
-		far = maxf(far,absf(distances[j]))
+	# The detach pass already visited every distinct source vertex.
 	var inv := 1.0 / far
-	for j in ids: depth[j] = absf(distances[j])*inv
+	for j in vertices: depth[j] = absf(distances[j])*inv
 	if not s.has("repair"): s.repair = {}
 	if not s.repair.has(strip): s.repair[strip] = []
 	# A higher recut exposes a new seam. Keep the old tip behind this piece.
@@ -1560,7 +1590,12 @@ func _repair_instance(source: MeshInstance3D, mesh: ArrayMesh) -> MeshInstance3D
 	return overlay
 
 func _prepare_fold(dt: float) -> void:
-	var deadline := Time.get_ticks_usec()+clampi(int(dt*150000.0),1000,5000)
+	# Catch-up physics ticks share a single preparation budget on Web.
+	if OS.has_feature("web"):
+		var frame := Engine.get_process_frames()
+		if frame == _last_prepare_frame: return
+		_last_prepare_frame = frame
+	var deadline := Time.get_ticks_usec()+clampi(int(dt*150000.0),1000,Profile.SLICE_USEC)
 	for s in _surfaces:
 		if not s.has("repair") or s.has("fold"): continue
 		if not s.has("builder"):

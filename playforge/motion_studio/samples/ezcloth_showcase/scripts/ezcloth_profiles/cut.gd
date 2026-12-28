@@ -14,7 +14,7 @@ const DEBRIS := {
 # Admit complete strips only. A single large strip can exceed the face target.
 const STROKE_LIMITS := {"hair": 3, "waist": 2, "armor": 2}
 const FACE_TARGET := 4000
-const SLICE_USEC := 5000
+const SLICE_USEC := 2500
 const REPAIR_DELAY := 3.0
 const REPAIR_TIME := 4.5
 const MAX_DT := 0.05

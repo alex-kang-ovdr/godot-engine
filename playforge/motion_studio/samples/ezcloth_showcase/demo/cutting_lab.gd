@@ -781,6 +781,14 @@ func pose(dt:=0.0) -> void:
 	tie.wind=actor.hair.last_wind_vec
 	hair_cut.advance(dt)
 
+func _upload_surface_pose() -> void:
+	var start := Time.get_ticks_usec()
+	dynamics.update_render_surface(suit)
+	dynamics.last_step_us += Time.get_ticks_usec() - start
+
+func _request_surface_pose() -> void:
+	_upload_surface_pose()
+
 func _step_chest(dt: float, animate: bool) -> void:
 	if dynamics.contacts.revision != sim_graphs.revision and not dynamics.contacts.bind(self):
 		push_error("Invalid shared collider selection")
@@ -801,9 +809,7 @@ func _step_chest(dt: float, animate: bool) -> void:
 			push_error("EzCloth dynamics failed")
 		else:
 			if dynamics.direct_surface and i == steps-1:
-				var start := Time.get_ticks_usec()
-				dynamics.update_render_surface(suit)
-				dynamics.last_step_us += Time.get_ticks_usec()-start
+				_request_surface_pose()
 			if dt > 0.0: chest_profile.live.record(dynamics)
 	if dt > 0.0:
 		chest_profile.end_frame()
