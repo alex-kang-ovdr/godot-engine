@@ -584,13 +584,14 @@
         "id": "Broadsword",
         "bone": "RightArmPalm",
         "shape": "sword",
+        "asset": "res://props/kendo_sword.scn",
         "offset": [
-          0.05,
-          0.0,
-          0.0
+          0.088,
+          -0.008,
+          0.008
         ],
         "rotation": [
-          90.0,
+          -90.0,
           0.0,
           0.0
         ],
@@ -599,14 +600,14 @@
         "ragdoll_detach": true,
         "inactive_bone": "SheathBack",
         "inactive_offset": [
-          0.0,
-          0.0,
-          0.02
+          -0.093,
+          0.132,
+          -0.037
         ],
         "inactive_rotation": [
-          180.0,
-          0.0,
-          20.0
+          -62.1,
+          -124.4,
+          125.10000000000001
         ],
         "inactive_scale": 1.0
       },
@@ -620,15 +621,16 @@
         "id": "Scabbard",
         "bone": "SheathBack",
         "shape": "scabbard",
+        "asset": "res://props/kendo_scabbard.scn",
         "offset": [
-          0.0,
-          0.0,
-          0.0
+          -0.093,
+          0.132,
+          -0.037
         ],
         "rotation": [
-          180.0,
-          0.0,
-          20.0
+          -62.1,
+          -124.4,
+          125.10000000000001
         ],
         "scale": 1.0
       },
@@ -2458,8 +2460,7 @@
         "id": "VaultWall",
         "loop": false,
         "speed": -1.0,
-        "launch": 0.0,
-        "mirror": true
+        "launch": 0.0
       },
       "source": "MCP",
       "delay": 0.0
@@ -3617,6 +3618,119 @@
       "arguments": {
         "op": "state_group",
         "id": "SwordExtend02",
+        "group": "MeleeCombat"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "state",
+        "id": "SwordGuard",
+        "name": "Sword Guard (Kendo)",
+        "x": 710.0,
+        "y": 720.0
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "playback",
+        "id": "SwordGuard",
+        "loop": true,
+        "speed": -1.0,
+        "launch": 0.0
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "physics",
+        "id": "SwordGuard",
+        "mode": "motion",
+        "speed": 1.0,
+        "launch": 0.0,
+        "gravity": 9.8
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_bind",
+      "arguments": {
+        "slot": "SwordGuard",
+        "clip": "IdleSword"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "state_group",
+        "id": "SwordGuard",
+        "group": "MeleeCombat"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "state",
+        "id": "GuardClash",
+        "name": "Guard Clash / Recoil",
+        "x": 920.0,
+        "y": 720.0
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "playback",
+        "id": "GuardClash",
+        "loop": false,
+        "speed": -1.0,
+        "launch": 0.0,
+        "clip_speed": 1.65
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "physics",
+        "id": "GuardClash",
+        "mode": "once",
+        "speed": 0.0,
+        "launch": 0.0,
+        "gravity": 9.8
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_bind",
+      "arguments": {
+        "slot": "GuardClash",
+        "clip": "WallPush"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "state_group",
+        "id": "GuardClash",
         "group": "MeleeCombat"
       },
       "source": "MCP",
@@ -7125,6 +7239,316 @@
     {
       "tool": "map_graph",
       "arguments": {
+        "op": "link",
+        "id": "Guard_Idle",
+        "from": "Idle",
+        "to": "SwordGuard",
+        "when": "event",
+        "priority": 70,
+        "blend": 0.08,
+        "value": 0.0,
+        "event_name": "GuardParry",
+        "key": "I"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "link",
+        "id": "Guard_IdleSword",
+        "from": "IdleSword",
+        "to": "SwordGuard",
+        "when": "event",
+        "priority": 70,
+        "blend": 0.08,
+        "value": 0.0,
+        "event_name": "GuardParry"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "link",
+        "id": "Guard_Walk",
+        "from": "Walk",
+        "to": "SwordGuard",
+        "when": "event",
+        "priority": 70,
+        "blend": 0.08,
+        "value": 0.0,
+        "event_name": "GuardParry"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "link",
+        "id": "Guard_Run",
+        "from": "Run",
+        "to": "SwordGuard",
+        "when": "event",
+        "priority": 70,
+        "blend": 0.08,
+        "value": 0.0,
+        "event_name": "GuardParry"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "link",
+        "id": "Guard_RunSprint",
+        "from": "RunSprint",
+        "to": "SwordGuard",
+        "when": "event",
+        "priority": 70,
+        "blend": 0.08,
+        "value": 0.0,
+        "event_name": "GuardParry"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "link",
+        "id": "Guard_Strafe",
+        "from": "Strafe",
+        "to": "SwordGuard",
+        "when": "event",
+        "priority": 70,
+        "blend": 0.08,
+        "value": 0.0,
+        "event_name": "GuardParry"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "link",
+        "id": "GuardRec_MeleeKick",
+        "from": "MeleeKick",
+        "to": "SwordGuard",
+        "when": "event",
+        "priority": 76,
+        "blend": 0.08,
+        "value": 0.0,
+        "event_name": "GuardParry",
+        "trigger_enter": 0.65,
+        "trigger_normalized": true
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "link",
+        "id": "GuardRec_SwordAttack",
+        "from": "SwordAttack",
+        "to": "SwordGuard",
+        "when": "event",
+        "priority": 76,
+        "blend": 0.08,
+        "value": 0.0,
+        "event_name": "GuardParry",
+        "trigger_enter": 0.65,
+        "trigger_normalized": true
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "link",
+        "id": "GuardRec_SwordExtend",
+        "from": "SwordExtend",
+        "to": "SwordGuard",
+        "when": "event",
+        "priority": 76,
+        "blend": 0.08,
+        "value": 0.0,
+        "event_name": "GuardParry",
+        "trigger_enter": 0.65,
+        "trigger_normalized": true
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "link",
+        "id": "GuardRel",
+        "from": "SwordGuard",
+        "to": "IdleSword",
+        "when": "event",
+        "priority": 65,
+        "blend": 0.1,
+        "value": 0.0,
+        "event_name": "GuardRelease"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "link",
+        "id": "GuardMoveWalk",
+        "from": "SwordGuard",
+        "to": "Walk",
+        "when": "walking",
+        "priority": 30,
+        "blend": 0.12,
+        "value": 0.0
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "link",
+        "id": "GuardMoveRun",
+        "from": "SwordGuard",
+        "to": "Run",
+        "when": "running",
+        "priority": 30,
+        "blend": 0.12,
+        "value": 0.0
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "link",
+        "id": "GuardCounterH",
+        "from": "SwordGuard",
+        "to": "SwordAttack",
+        "when": "event",
+        "priority": 75,
+        "blend": 0.06,
+        "value": 0.0,
+        "event_name": "HeavyAttack"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "link",
+        "id": "GuardCounterL",
+        "from": "SwordGuard",
+        "to": "MeleeKick",
+        "when": "event",
+        "priority": 74,
+        "blend": 0.06,
+        "value": 0.0,
+        "event_name": "LightAttack"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "link",
+        "id": "Clash_SwordGuard",
+        "from": "SwordGuard",
+        "to": "GuardClash",
+        "when": "event",
+        "priority": 89,
+        "blend": 0.04,
+        "value": 0.0,
+        "event_name": "BladeClash"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "link",
+        "id": "Clash_SwordAttack",
+        "from": "SwordAttack",
+        "to": "GuardClash",
+        "when": "event",
+        "priority": 89,
+        "blend": 0.04,
+        "value": 0.0,
+        "event_name": "BladeClash"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "link",
+        "id": "Clash_SwordExtend",
+        "from": "SwordExtend",
+        "to": "GuardClash",
+        "when": "event",
+        "priority": 89,
+        "blend": 0.04,
+        "value": 0.0,
+        "event_name": "BladeClash"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "link",
+        "id": "ClashDone",
+        "from": "GuardClash",
+        "to": "IdleSword",
+        "when": "finished",
+        "priority": 25,
+        "blend": 0.12,
+        "value": 0.0
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "link",
+        "id": "ClashCounter",
+        "from": "GuardClash",
+        "to": "SwordAttack",
+        "when": "event",
+        "priority": 78,
+        "blend": 0.06,
+        "value": 0.0,
+        "event_name": "HeavyAttack",
+        "trigger_enter": 0.35,
+        "trigger_normalized": true
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
         "op": "generator",
         "id": "IntoCover",
         "kind": "docking",
@@ -7152,9 +7576,20 @@
         ],
         "params": {
           "u_start": 0.0,
-          "u_end": 0.72,
+          "u_end": 0.78,
+          "xz_start": 0.24,
+          "xz_end": 0.78,
+          "y_start": 0.18,
+          "y_end": 0.76,
+          "anim_span_fwd": 0.787,
+          "anim_span_y": 1.212,
+          "lock_xz_end": 0.22,
+          "lock_y_start": 0.2,
+          "lock_y_end": 0.42,
+          "rot_end": 0.2,
           "warp_y": true,
-          "warp_rotation": true
+          "warp_rotation": true,
+          "no_collision": true
         }
       },
       "source": "MCP",
@@ -7171,9 +7606,20 @@
         ],
         "params": {
           "u_start": 0.0,
-          "u_end": 0.8,
+          "u_end": 0.86,
+          "xz_start": 0.45,
+          "xz_end": 0.86,
+          "y_start": 0.1,
+          "y_end": 0.86,
+          "anim_span_fwd": 0.787,
+          "anim_span_y": 2.424,
+          "lock_xz_end": 0.2,
+          "lock_y_start": 0.14,
+          "lock_y_end": 0.28,
+          "rot_end": 0.2,
           "warp_y": true,
-          "warp_rotation": true
+          "warp_rotation": true,
+          "no_collision": true
         }
       },
       "source": "MCP",
@@ -7682,6 +8128,70 @@
         "op": "link",
         "id": "HitH_SwordExtend",
         "from": "SwordExtend",
+        "to": "HitStaggerHeavy",
+        "when": "event",
+        "priority": 88,
+        "blend": 0.06,
+        "value": 0.0,
+        "event_name": "HitHeavy"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "link",
+        "id": "HitL_SwordGuard",
+        "from": "SwordGuard",
+        "to": "HitStaggerLight",
+        "when": "event",
+        "priority": 86,
+        "blend": 0.06,
+        "value": 0.0,
+        "event_name": "HitLight"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "link",
+        "id": "HitH_SwordGuard",
+        "from": "SwordGuard",
+        "to": "HitStaggerHeavy",
+        "when": "event",
+        "priority": 88,
+        "blend": 0.06,
+        "value": 0.0,
+        "event_name": "HitHeavy"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "link",
+        "id": "HitL_GuardClash",
+        "from": "GuardClash",
+        "to": "HitStaggerLight",
+        "when": "event",
+        "priority": 86,
+        "blend": 0.06,
+        "value": 0.0,
+        "event_name": "HitLight"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "link",
+        "id": "HitH_GuardClash",
+        "from": "GuardClash",
         "to": "HitStaggerHeavy",
         "when": "event",
         "priority": 88,
@@ -8267,7 +8777,7 @@
       "delay": 0.0
     }
   ],
-  "cursor": 612,
+  "cursor": 645,
   "theme": {
     "label": "Grand · Hero MotionStudio",
     "color": "65ffcf",

@@ -203,7 +203,7 @@ def print_diag(arm, label: str, frame_indices: list, fwd: Vector):
         print(f"  f={f:02d} Pelvis={rel('Pelvis')} Head={rel('Head')} LHand={rel('LeftArmPalm')} RHand={rel('RightArmPalm')} LFoot={rel('LeftLegFoot')} RFoot={rel('RightLegFoot')} chestFwd=({cfwd.dot(right):+.2f},{cfwd.dot(fwd):+.2f},{cfwd.z:+.2f})")
 
 
-def retarget_als_clip(hero_arm, hero_topo, fbx_path: str, action_name: str, is_mantle: bool, hero_fwd: Vector, dock_u_end: float = 0.72):
+def retarget_als_clip(hero_arm, hero_topo, fbx_path: str, action_name: str, is_mantle: bool, hero_fwd: Vector, mantle_cfg: dict = None):
     print(f"\n=== Retargeting {action_name} from {os.path.basename(fbx_path)} ===")
     before = set(bpy.data.objects)
     bpy.ops.import_scene.fbx(filepath=fbx_path, automatic_bone_orientation=False, use_anim=True)
@@ -251,12 +251,24 @@ def retarget_als_clip(hero_arm, hero_topo, fbx_path: str, action_name: str, is_m
     bpy.context.view_layer.update()
     p_start = pose_bone_world_pos(src_arm, "pelvis").copy()
     r_start = pose_bone_world_pos(src_arm, "root").copy() if "root" in src_arm.pose.bones else Vector()
+    src_foot_start_z = min(pose_bone_world_pos(src_arm, "foot_l").z, pose_bone_world_pos(src_arm, "foot_r").z)
     scene.frame_set(f_end)
     bpy.context.view_layer.update()
     p_end = pose_bone_world_pos(src_arm, "pelvis").copy()
     r_end = pose_bone_world_pos(src_arm, "root").copy() if "root" in src_arm.pose.bones else Vector()
     print(f"  src root: {tuple(round(x,3) for x in r_start)} -> {tuple(round(x,3) for x in r_end)}")
     print(f"  src pelvis: {tuple(round(x,3) for x in p_start)} -> {tuple(round(x,3) for x in p_end)}")
+
+    hero_foot_rest_z = min(bone_world_pos(hero_arm, "LeftLegFoot").z, bone_world_pos(hero_arm, "RightLegFoot").z)
+    if is_mantle:
+        # Leg-matched scale so bent-knee foot-to-pelvis distance matches Hero's exact leg length!
+        height_scale = (hero_pelvis_rest.z - hero_foot_rest_z) / max(0.05, p_start.z - src_foot_start_z)
+        print(f"  Mantle leg-matched h_scale={height_scale:.4f} (src_foot_z={src_foot_start_z:.3f} hero_foot_z={hero_foot_rest_z:.3f})")
+    delta_total = (align_r3 @ (p_end - p_start)) * height_scale
+    if is_mantle:
+        if mantle_cfg is None:
+            mantle_cfg = {"xz_start": 0.24, "xz_end": 0.78, "y_start": 0.18, "y_end": 0.76}
+        print(f"  Mantle D_canon={delta_total.dot(hero_fwd):.4f}m H_canon={delta_total.z:.4f}m cfg={mantle_cfg}")
 
     # Compute source root-to-pelvis offset at f_end (for GetUp centering)
     end_rel_xy = p_end - r_end
@@ -270,7 +282,7 @@ def retarget_als_clip(hero_arm, hero_topo, fbx_path: str, action_name: str, is_m
 
     inv_map = {v: k for k, v in BONE_MAP.items() if k in src_rest_r3}
     prev_q = {}
-    min_foot_z_end = 0.0
+    r_canon_by_frame = {}
 
     for f in range(f_start, f_end + 1):
         out_f = f - f_start
@@ -300,18 +312,15 @@ def retarget_als_clip(hero_arm, hero_topo, fbx_path: str, action_name: str, is_m
         src_p_w = pose_bone_world_pos(src_arm, "pelvis")
         src_r_w = pose_bone_world_pos(src_arm, "root") if "root" in src_arm.pose.bones else Vector()
         if is_mantle:
-            # Subtract the docking capsule baseline lerp(p_start, p_end, smooth01(u / dock_u_end))
-            # so feet start planted at z=0 and finish planted on ledge top with zero double-translation!
+            # Exact decoupled XZ/Y root split matching Godot _step_docking_warp() with ZERO XY crush!
+            # Verified: at u=0 dst_p_w == hero_pelvis_rest; at u=1 dst_p_w == hero_pelvis_rest.
             u = float(out_f) / max(1.0, float(f_end - f_start))
-            dock_s = smooth01(u / max(0.05, dock_u_end))
-            base_p = p_start.lerp(p_end, dock_s)
-            rel = src_p_w - base_p
-            rel_rot = align_r3 @ rel
-            dst_p_w = Vector((
-                hero_pelvis_rest.x + rel_rot.x * height_scale * 0.35,
-                hero_pelvis_rest.y + rel_rot.y * height_scale * 0.35,
-                max(0.32, hero_pelvis_rest.z + rel_rot.z * height_scale),
-            ))
+            p_world_hero = hero_pelvis_rest + (align_r3 @ (src_p_w - p_start)) * height_scale
+            s_xz = smooth01((u - mantle_cfg["xz_start"]) / max(0.01, mantle_cfg["xz_end"] - mantle_cfg["xz_start"]))
+            s_y = smooth01((u - mantle_cfg["y_start"]) / max(0.01, mantle_cfg["y_end"] - mantle_cfg["y_start"]))
+            r_canon = Vector((delta_total.x * s_xz, delta_total.y * s_xz, delta_total.z * s_y))
+            r_canon_by_frame[out_f] = r_canon.copy()
+            dst_p_w = p_world_hero - r_canon
         else:
             # GetUp: keep exact floor-contact height relative to standing rest so character rises off ground cleanly
             rel = src_p_w - src_r_w
@@ -367,6 +376,17 @@ def retarget_als_clip(hero_arm, hero_topo, fbx_path: str, action_name: str, is_m
     # Sample key frames diag
     dur_f = f_end - f_start
     print_diag(hero_arm, action_name, [0, dur_f // 4, dur_f // 2, (dur_f * 3) // 4, dur_f], hero_fwd)
+    if is_mantle:
+        print(f"CANON_WORLD [{action_name}] D_canon={delta_total.dot(hero_fwd):.4f} H_canon={delta_total.z:.4f}:")
+        for uf in [0.0, 0.25, 0.35, 0.50, 0.65, 0.80, 1.0]:
+            kf = int(round(uf * dur_f))
+            scene.frame_set(kf)
+            bpy.context.view_layer.update()
+            rc = r_canon_by_frame.get(kf, Vector())
+            def rw(bn):
+                p = pose_bone_world_pos(hero_arm, bn) + rc
+                return f"(f={p.dot(hero_fwd):+.2f},z={p.z:+.2f})"
+            print(f"  u={uf:.2f} f={kf:02d} lH={rw('LeftArmPalm')} rH={rw('RightArmPalm')} lF={rw('LeftLegFoot')} rF={rw('RightLegFoot')}")
 
     # Clean up temporary imported ALS objects and action
     for o in added:
@@ -609,17 +629,17 @@ def main():
 
     # 1. Retarget 4 real ALS clips exported from AdvancedLocomotionCpp
     als_clips = [
-        ("ALS_CLF_GetUp_Front.fbx", "ALS_GetUp_Front", False, 1.0),
-        ("ALS_CLF_GetUp_Back.fbx", "ALS_GetUp_Back", False, 1.0),
-        ("ALS_N_Mantle_1m_RH.fbx", "ALS_Mantle_1m", True, 0.72),
-        ("ALS_N_Mantle_2m.fbx", "ALS_Mantle_2m", True, 0.80),
+        ("ALS_CLF_GetUp_Front.fbx", "ALS_GetUp_Front", False, None),
+        ("ALS_CLF_GetUp_Back.fbx", "ALS_GetUp_Back", False, None),
+        ("ALS_N_Mantle_1m_RH.fbx", "ALS_Mantle_1m", True, {"xz_start": 0.24, "xz_end": 0.78, "y_start": 0.18, "y_end": 0.76}),
+        ("ALS_N_Mantle_2m.fbx", "ALS_Mantle_2m", True, {"xz_start": 0.45, "xz_end": 0.86, "y_start": 0.10, "y_end": 0.86}),
     ]
     new_actions = []
-    for fname, aname, is_mantle, dock_u in als_clips:
+    for fname, aname, is_mantle, mcfg in als_clips:
         fp = os.path.join(ALS_EXPORTS_DIR, fname)
         if not os.path.exists(fp):
             raise FileNotFoundError(f"Missing ALS FBX: {fp}")
-        act = retarget_als_clip(hero_arm, hero_topo, fp, aname, is_mantle, hero_fwd, dock_u)
+        act = retarget_als_clip(hero_arm, hero_topo, fp, aname, is_mantle, hero_fwd, mcfg)
         new_actions.append(act)
 
     # 2. Author Mixamo-reference full-body Overhead Pickup / CarryIdle / CarryWalk / Throw

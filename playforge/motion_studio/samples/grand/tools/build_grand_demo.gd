@@ -253,6 +253,147 @@ func _add_block(parent: Node3D, nm: String, size: Vector3, pos: Vector3, color_h
 	mi.material_override = mat
 	sb.add_child(mi)
 
+func _kendo_mat(tint: Color, metal: float = 0.0, rough: float = 0.45, glow: float = 0.0) -> StandardMaterial3D:
+	var mat := StandardMaterial3D.new()
+	mat.albedo_color = tint
+	mat.metallic = metal
+	mat.roughness = rough
+	if glow > 0.0:
+		mat.emission_enabled = true
+		mat.emission = tint
+		mat.emission_energy_multiplier = glow
+	return mat
+
+func _kendo_cyl(parent: Node3D, nm: String, mat: StandardMaterial3D, size: Vector3, z_pos: float, taper: float = 1.0) -> MeshInstance3D:
+	# Reuses exact cylinder geometry from samples/kendo_demo/fighter.gd, oriented with blade along -Z,
+	# wider cutting edge along +/-X, and right-hand grip at origin (0,0,0).
+	var mi := MeshInstance3D.new()
+	mi.name = nm
+	var mesh := CylinderMesh.new()
+	mesh.radial_segments = 8
+	mesh.height = size.y
+	mesh.bottom_radius = size.x * 0.5
+	mesh.top_radius = mesh.bottom_radius * taper
+	mi.mesh = mesh
+	mi.material_override = mat
+	mi.position = Vector3(0.0, 0.0, z_pos)
+	mi.rotation_degrees = Vector3(-90.0, 0.0, 0.0)
+	mi.scale = Vector3(1.0, 1.0, size.z / maxf(0.001, size.x))
+	parent.add_child(mi)
+	return mi
+
+func _save_prop_scene(root_node: Node3D, res_path: String) -> bool:
+	for ch in root_node.find_children("*", "", true, false):
+		ch.owner = root_node
+	var ps := PackedScene.new()
+	if ps.pack(root_node) != OK:
+		root_node.free()
+		push_error("Failed to pack prop: " + res_path)
+		return false
+	root_node.free()
+	var out_abs := ProjectSettings.globalize_path(res_path)
+	DirAccess.make_dir_recursive_absolute(out_abs.get_base_dir())
+	var err := ResourceSaver.save(ps, res_path)
+	if err != OK:
+		push_error("Failed to save prop %s: %d" % [res_path, err])
+		return false
+	return true
+
+func _build_kendo_sword(res_path: String, steel_col: Color, steel_glow: float, trim_col: Color, cloth_col: Color) -> bool:
+	var root_n := Node3D.new()
+	root_n.name = "KendoSword"
+	var m_steel := _kendo_mat(steel_col, 0.85, 0.24, steel_glow)
+	var m_trim := _kendo_mat(trim_col, 0.78, 0.34, 0.12)
+	var m_cloth := _kendo_mat(cloth_col, 0.05, 0.78, 0.0)
+	# Kendo GRIPS[1] = +0.063 shifted to origin: z_prop = 0.063 - y_kendo
+	_kendo_cyl(root_n, "hilt", m_cloth, Vector3(0.044, 0.34, 0.044), 0.095, 1.0)
+	for wrap in 6:
+		_kendo_cyl(root_n, "wrap" + str(wrap), m_trim, Vector3(0.047, 0.006, 0.047), 0.136 - float(wrap) * 0.014, 1.0)
+	_kendo_cyl(root_n, "pommel", m_trim, Vector3(0.056, 0.04, 0.056), 0.260, 1.0)
+	_kendo_cyl(root_n, "guard", m_trim, Vector3(0.17, 0.033, 0.17), -0.069, 0.85)
+	_kendo_cyl(root_n, "edge", m_steel, Vector3(0.054, 0.92, 0.030), -0.542, 0.66)
+	_kendo_cyl(root_n, "tip", m_steel, Vector3(0.036, 0.118, 0.022), -1.059, 0.0)
+	return _save_prop_scene(root_n, res_path)
+
+func _build_kendo_props() -> bool:
+	var ok1 := _build_kendo_sword("res://props/kendo_sword.scn", Color("c8f4f8"), 0.25, Color("72e0a8"), Color("18262e"))
+	var ok2 := _build_kendo_sword("res://props/kendo_sword_dark.scn", Color("2a3240"), 0.08, Color("f2a93b"), Color("1d191c"))
+	var saya := Node3D.new()
+	saya.name = "KendoScabbard"
+	var m_saya := _kendo_mat(Color("1c1d24"), 0.20, 0.50, 0.0)
+	var m_gold := _kendo_mat(Color("d6ab62"), 0.72, 0.32, 0.05)
+	_kendo_cyl(saya, "body", m_saya, Vector3(0.064, 0.98, 0.038), -0.52, 0.88)
+	_kendo_cyl(saya, "collar", m_gold, Vector3(0.072, 0.045, 0.044), -0.045, 1.0)
+	_kendo_cyl(saya, "cap", m_gold, Vector3(0.058, 0.05, 0.036), -1.00, 0.78)
+	var ok3 := _save_prop_scene(saya, "res://props/kendo_scabbard.scn")
+	if ok1 and ok2 and ok3:
+		print("BUILT Kendo sword props: kendo_sword.scn, kendo_sword_dark.scn, kendo_scabbard.scn")
+		return true
+	return false
+
+func _compute_attachment_transforms(actor: Node) -> Dictionary:
+	# Compute exact hand grip (blade -Z along Pinky->Index, edge +X toward knuckles) and
+	# back holster (diagonal down-left across back, zero chest clipping) directly from Hero's skeleton!
+	var out := {
+		"hand_offset": [0.088, -0.008, 0.008],
+		"hand_rot": [-90.0, 0.0, 0.0],
+		"sheath_offset": [0.0, 0.0, 0.0],
+		"sheath_rot": [0.0, 0.0, 0.0],
+	}
+	var skels := actor.find_children("*", "Skeleton3D", true, false)
+	if skels.is_empty():
+		return out
+	var skel: Skeleton3D = skels[0] as Skeleton3D
+	var ap: AnimationPlayer = actor.get_node_or_null("AnimationPlayer") as AnimationPlayer
+	if is_instance_valid(ap) and ap.has_animation("Idle"):
+		ap.play("Idle")
+		ap.seek(0.0, true)
+		ap.pause()
+	# Hand grip axis check on IdleSword if available
+	if is_instance_valid(ap) and ap.has_animation("IdleSword"):
+		ap.play("IdleSword")
+		ap.seek(0.0, true)
+		ap.pause()
+		var pi := skel.find_bone("RightArmPalm")
+		var ii := skel.find_bone("RightArmDigit21")
+		var ki := skel.find_bone("RightArmDigit51")
+		if pi >= 0 and ii >= 0 and ki >= 0:
+			var pxf := skel.get_bone_global_pose(pi)
+			var p2i := (pxf.basis.inverse() * (skel.get_bone_global_pose(ii).origin - skel.get_bone_global_pose(ki).origin)).normalized()
+			var b_rot := Basis.from_euler(Vector3(deg_to_rad(-90.0), 0.0, 0.0))
+			var blade_dir := (-b_rot.z).normalized()
+			print("DIAG hand grip: blade_dir=%s pinky->index=%s dot=%.4f" % [str(blade_dir), str(p2i), blade_dir.dot(p2i)])
+	if is_instance_valid(ap) and ap.has_animation("Idle"):
+		ap.play("Idle")
+		ap.seek(0.0, true)
+		ap.pause()
+	var si := skel.find_bone("SheathBack")
+	var fl := skel.find_bone("LeftLegFoot")
+	var tl := skel.find_bone("LeftLegDigit11")
+	var fr := skel.find_bone("RightLegFoot")
+	if si >= 0 and fl >= 0 and tl >= 0 and fr >= 0:
+		var sxf := skel.get_bone_global_pose(si)
+		var fwd := skel.get_bone_global_pose(tl).origin - skel.get_bone_global_pose(fl).origin
+		fwd.y = 0.0
+		fwd = fwd.normalized() if fwd.length() > 0.001 else Vector3.BACK
+		var left := skel.get_bone_global_pose(fl).origin - skel.get_bone_global_pose(fr).origin
+		left.y = 0.0
+		left = left.normalized() if left.length() > 0.001 else Vector3.RIGHT
+		var desired_dir_w := (left * 0.36 + Vector3.DOWN * 0.92 - fwd * 0.06).normalized()
+		var desired_up_w := (-fwd).slide(desired_dir_w).normalized()
+		var desired_z_w := -desired_dir_w
+		var desired_x_w := desired_up_w.cross(desired_z_w).normalized()
+		desired_up_w = desired_z_w.cross(desired_x_w).normalized()
+		var desired_basis_w := Basis(desired_x_w, desired_up_w, desired_z_w)
+		var local_basis := (sxf.basis.inverse() * desired_basis_w).orthonormalized()
+		var eul := local_basis.get_euler()
+		var off_local := sxf.basis.inverse() * (fwd * 0.015 - left * 0.09 + Vector3.UP * 0.14)
+		out["sheath_offset"] = [snappedf(off_local.x, 0.001), snappedf(off_local.y, 0.001), snappedf(off_local.z, 0.001)]
+		out["sheath_rot"] = [snappedf(rad_to_deg(eul.x), 0.1), snappedf(rad_to_deg(eul.y), 0.1), snappedf(rad_to_deg(eul.z), 0.1)]
+		var verify_w := (sxf.basis * Basis.from_euler(eul) * Vector3(0.0, 0.0, -1.0)).normalized()
+		print("DIAG sheath: world_dir=%s y=%.3f dot_fwd=%.3f off=%s rot=%s" % [str(verify_w), verify_w.y, verify_w.dot(fwd), str(out.sheath_offset), str(out.sheath_rot)])
+	return out
+
 func _build_course_stage() -> bool:
 	var stage := Node3D.new()
 	stage.name = "GrandCourse"
@@ -423,16 +564,20 @@ func _build_grand_history_and_v6() -> bool:
 		if v.has("max"): va.max = v.max
 		ok = ok and _g(b, h, w, va)
 
-	# Attachments (Broadsword grip aligned with RightArmPalm +Y so blade extends cleanly forward from fist)
+	# Attachments: exact Kendo sword geometry, fixed RightArmPalm grip (-90 deg X -> blade -Z out thumb side!),
+	# and computed SheathBack diagonal back holster (zero chest clipping).
+	var att_xf := _compute_attachment_transforms(b.actor)
 	ok = ok and _g(b, h, w, {
 		"op": "attachment", "id": "Broadsword", "bone": "RightArmPalm", "shape": "sword",
-		"offset": [0.05, 0.0, 0.0], "rotation": [90.0, 0.0, 0.0], "scale": 1.0,
+		"asset": "res://props/kendo_sword.scn",
+		"offset": att_xf.hand_offset, "rotation": att_xf.hand_rot, "scale": 1.0,
 		"enabled_var": "WeaponDrawn", "ragdoll_detach": true,
-		"inactive_bone": "SheathBack", "inactive_offset": [0.0, 0.0, 0.02], "inactive_rotation": [180.0, 0.0, 20.0], "inactive_scale": 1.0,
+		"inactive_bone": "SheathBack", "inactive_offset": att_xf.sheath_offset, "inactive_rotation": att_xf.sheath_rot, "inactive_scale": 1.0,
 	})
 	ok = ok and _g(b, h, w, {
 		"op": "attachment", "id": "Scabbard", "bone": "SheathBack", "shape": "scabbard",
-		"offset": [0.0, 0.0, 0.0], "rotation": [180.0, 0.0, 20.0], "scale": 1.0,
+		"asset": "res://props/kendo_scabbard.scn",
+		"offset": att_xf.sheath_offset, "rotation": att_xf.sheath_rot, "scale": 1.0,
 	})
 
 	# Archetype Style AnimationSets & Bundles (all real Hero clips)
@@ -494,7 +639,7 @@ func _build_grand_history_and_v6() -> bool:
 	ok = ok and _add_state(b, h, w, "LandRun", "Land Run", "LandRun", 1320, 280, "Parkour", false, "once", 4.5, 0.0)
 	ok = ok and _add_state(b, h, w, "LandHard", "Land Hard", "InAirToLandHard", 1520, 280, "Parkour", false, "once", 0.0, 0.0)
 	ok = ok and _add_state(b, h, w, "RunDiveRoll", "Dive Roll", "RunDiveRoll", 1120, 400, "Parkour", false, "roll", 4.8, 0.0)
-	ok = ok and _add_state(b, h, w, "VaultWall", "Vault Wall (ALS)", "ALS_Mantle_1m", 1320, 400, "Parkour", false, "climb", 0.0, 0.0, {"mirror": true})
+	ok = ok and _add_state(b, h, w, "VaultWall", "Vault Wall (ALS)", "ALS_Mantle_1m", 1320, 400, "Parkour", false, "climb", 0.0, 0.0)
 	ok = ok and _add_state(b, h, w, "ClimbJumpUp", "Climb Jump Up", "ClimbJumpUp", 1120, 520, "Parkour", false, "once", 0.0, 0.0)
 	ok = ok and _add_state(b, h, w, "ClimbHang", "Climb Hang", "ClimbHang", 1320, 520, "Parkour", true, "motion", 0.0, 0.0)
 	ok = ok and _add_state(b, h, w, "ClimbUp", "Climb Up (ALS)", "ALS_Mantle_2m", 1520, 520, "Parkour", false, "climb", 0.0, 0.0)
@@ -517,6 +662,8 @@ func _build_grand_history_and_v6() -> bool:
 	ok = ok and _add_state(b, h, w, "SwordExtend0", "Extend 0", "SwordExtend", 500, 1160, "MeleeCombat", false, "once", 1.0, 0.0)
 	ok = ok and _add_state(b, h, w, "SwordExtend01", "Extend 01", "SwordExtend01", 690, 1160, "MeleeCombat", false, "once", 1.0, 0.0)
 	ok = ok and _add_state(b, h, w, "SwordExtend02", "Extend 02", "SwordExtend02", 880, 1160, "MeleeCombat", false, "once", 1.0, 0.0)
+	ok = ok and _add_state(b, h, w, "SwordGuard", "Sword Guard (Kendo)", "IdleSword", 710, 720, "MeleeCombat", true, "motion", 1.0, 0.0)
+	ok = ok and _add_state(b, h, w, "GuardClash", "Guard Clash / Recoil", "WallPush", 920, 720, "MeleeCombat", false, "once", 0.0, 0.0, {"clip_speed": 1.65})
 	ok = ok and _add_state(b, h, w, "WallPush", "Shove / Wall Push", "WallPush", 1130, 820, "MeleeCombat", false, "once", 0.0, 0.0)
 	ok = ok and _add_state(b, h, w, "HitStaggerLight", "Hit Stagger Light", "LandStop", 1320, 820, "MeleeCombat", false, "once", 0.0, 0.0, {"clip_speed": 1.5})
 	ok = ok and _add_state(b, h, w, "HitStaggerHeavy", "Hit Stagger Heavy", "InAirToLandHard", 1320, 940, "MeleeCombat", false, "once", 0.0, 0.0, {"clip_speed": 1.25})
@@ -706,10 +853,26 @@ func _build_grand_history_and_v6() -> bool:
 		ok = ok and _link(b, h, w, mid + "_RecCover", mid, "IntoCover", "event", 75, 0.12, 0.0, {"event_name": "ToggleCover", "trigger_enter": u_chain_end, "trigger_normalized": true})
 		ok = ok and _link(b, h, w, mid + "_Done", mid, fin_to, "finished", 25, 0.14)
 
+	# Kendo-style SwordGuard / Parry & BladeClash Recoil / Counter transitions (I = GuardParry)
+	for gsrc in ["Idle", "IdleSword", "Walk", "Run", "RunSprint", "Strafe"]:
+		var g_opts := {"event_name": "GuardParry", "key": "I"} if gsrc == "Idle" else {"event_name": "GuardParry"}
+		ok = ok and _link(b, h, w, "Guard_" + gsrc, gsrc, "SwordGuard", "event", 70, 0.08, 0.0, g_opts)
+	for rsrc in ["MeleeKick", "SwordAttack", "SwordExtend"]:
+		ok = ok and _link(b, h, w, "GuardRec_" + rsrc, rsrc, "SwordGuard", "event", 76, 0.08, 0.0, {"event_name": "GuardParry", "trigger_enter": 0.65, "trigger_normalized": true})
+	ok = ok and _link(b, h, w, "GuardRel", "SwordGuard", "IdleSword", "event", 65, 0.10, 0.0, {"event_name": "GuardRelease"})
+	ok = ok and _link(b, h, w, "GuardMoveWalk", "SwordGuard", "Walk", "walking", 30, 0.12)
+	ok = ok and _link(b, h, w, "GuardMoveRun", "SwordGuard", "Run", "running", 30, 0.12)
+	ok = ok and _link(b, h, w, "GuardCounterH", "SwordGuard", "SwordAttack", "event", 75, 0.06, 0.0, {"event_name": "HeavyAttack"})
+	ok = ok and _link(b, h, w, "GuardCounterL", "SwordGuard", "MeleeKick", "event", 74, 0.06, 0.0, {"event_name": "LightAttack"})
+	for csrc in ["SwordGuard", "SwordAttack", "SwordExtend"]:
+		ok = ok and _link(b, h, w, "Clash_" + csrc, csrc, "GuardClash", "event", 89, 0.04, 0.0, {"event_name": "BladeClash"})
+	ok = ok and _link(b, h, w, "ClashDone", "GuardClash", "IdleSword", "finished", 25, 0.12)
+	ok = ok and _link(b, h, w, "ClashCounter", "GuardClash", "SwordAttack", "event", 78, 0.06, 0.0, {"event_name": "HeavyAttack", "trigger_enter": 0.35, "trigger_normalized": true})
+
 	# HAT-native Generators: Docking warp (Cover / Vault / Climb) & N-clip Pose Matching recovery
 	ok = ok and _g(b, h, w, {"op": "generator", "id": "IntoCover", "kind": "docking", "clips": ["IntoCover"], "params": {"u_start": 0.0, "u_end": 0.55, "warp_y": false, "warp_rotation": true}})
-	ok = ok and _g(b, h, w, {"op": "generator", "id": "VaultWall", "kind": "docking", "clips": ["ALS_Mantle_1m"], "params": {"u_start": 0.0, "u_end": 0.72, "warp_y": true, "warp_rotation": true}})
-	ok = ok and _g(b, h, w, {"op": "generator", "id": "ClimbUp", "kind": "docking", "clips": ["ALS_Mantle_2m"], "params": {"u_start": 0.0, "u_end": 0.80, "warp_y": true, "warp_rotation": true}})
+	ok = ok and _g(b, h, w, {"op": "generator", "id": "VaultWall", "kind": "docking", "clips": ["ALS_Mantle_1m"], "params": {"u_start": 0.0, "u_end": 0.78, "xz_start": 0.24, "xz_end": 0.78, "y_start": 0.18, "y_end": 0.76, "anim_span_fwd": 0.787, "anim_span_y": 1.212, "lock_xz_end": 0.22, "lock_y_start": 0.20, "lock_y_end": 0.42, "rot_end": 0.20, "warp_y": true, "warp_rotation": true, "no_collision": true}})
+	ok = ok and _g(b, h, w, {"op": "generator", "id": "ClimbUp", "kind": "docking", "clips": ["ALS_Mantle_2m"], "params": {"u_start": 0.0, "u_end": 0.86, "xz_start": 0.45, "xz_end": 0.86, "y_start": 0.10, "y_end": 0.86, "anim_span_fwd": 0.787, "anim_span_y": 2.424, "lock_xz_end": 0.20, "lock_y_start": 0.14, "lock_y_end": 0.28, "rot_end": 0.20, "warp_y": true, "warp_rotation": true, "no_collision": true}})
 	ok = ok and _g(b, h, w, {"op": "generator", "id": "RecoverFront", "kind": "pose_matching", "clips": ["ALS_GetUp_Front", "ALS_GetUp_Back"], "params": {"blend_sec": 0.25}})
 	ok = ok and _g(b, h, w, {"op": "generator", "id": "RecoverBack", "kind": "pose_matching", "clips": ["ALS_GetUp_Back", "ALS_GetUp_Front"], "params": {"blend_sec": 0.25}})
 
@@ -718,7 +881,7 @@ func _build_grand_history_and_v6() -> bool:
 	ok = ok and _link(b, h, w, "ImpactRagdollEv", "*", "Ragdoll", "event", 95, 0.08, 0.0, {"event_name": "ImpactRagdoll"})
 
 	# GTA Hit Reactions (excluded from Ragdoll & RunDiveRoll so dodges evade cleanly)
-	var hit_sources := loco_sources + ["IntoCover", "InCover", "CoverStanding", "MeleeKick", "SwordAttack", "SwordExtend", "WallPush", "CarryIdle", "CarryWalk", "PickupBody", "SwordDraw", "SwordSheath"]
+	var hit_sources := loco_sources + ["IntoCover", "InCover", "CoverStanding", "MeleeKick", "SwordAttack", "SwordExtend", "SwordGuard", "GuardClash", "WallPush", "CarryIdle", "CarryWalk", "PickupBody", "SwordDraw", "SwordSheath"]
 	for hsrc in hit_sources:
 		ok = ok and _link(b, h, w, "HitL_" + hsrc, hsrc, "HitStaggerLight", "event", 86, 0.06, 0.0, {"event_name": "HitLight"})
 		ok = ok and _link(b, h, w, "HitH_" + hsrc, hsrc, "HitStaggerHeavy", "event", 88, 0.06, 0.0, {"event_name": "HitHeavy"})
@@ -860,6 +1023,8 @@ func _build_grand_history_and_v6() -> bool:
 	partner_doc["st"] = "st_grand_partner"
 	partner_doc["activeAnimSet"] = "Bladesman"
 	partner_doc["activeAnimBundle"] = "CombatSword"
+	if partner_doc.has("attachments") and partner_doc["attachments"].has("Broadsword"):
+		partner_doc["attachments"]["Broadsword"]["asset"] = "res://props/kendo_sword_dark.scn"
 
 	_write_utf8("res://Content/StateMachines/Grand.st.json", Codec.stringify_canonical(st_doc))
 	_write_utf8("res://Content/Layouts/Grand.layout.json", Codec.stringify_canonical(layout_doc))
@@ -894,6 +1059,8 @@ func _build_grand_history_and_v6() -> bool:
 
 func run() -> void:
 	if not _build_hero_ragdoll():
+		quit(1); return
+	if not _build_kendo_props():
 		quit(1); return
 	if not _build_course_stage():
 		quit(1); return

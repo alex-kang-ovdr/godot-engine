@@ -56,29 +56,29 @@
   "attachments": {
     "Broadsword": {
       "anim_clip": "",
-      "asset": "",
+      "asset": "res://props/kendo_sword.scn",
       "bone": "RightArmPalm",
       "enabled_var": "WeaponDrawn",
       "inactive_bone": "SheathBack",
       "inactive_offset": [
-        0,
-        0,
-        0.02
+        -0.093,
+        0.132,
+        -0.037
       ],
       "inactive_rotation": [
-        180,
-        0,
-        20
+        -62.1,
+        -124.4,
+        125.1
       ],
       "inactive_scale": 1,
       "offset": [
-        0.05,
-        0,
-        0
+        0.088,
+        -0.008,
+        0.008
       ],
       "ragdoll_detach": true,
       "rotation": [
-        90,
+        -90,
         0,
         0
       ],
@@ -87,19 +87,19 @@
     },
     "Scabbard": {
       "anim_clip": "",
-      "asset": "",
+      "asset": "res://props/kendo_scabbard.scn",
       "bone": "SheathBack",
       "enabled_var": "",
       "offset": [
-        0,
-        0,
-        0
+        -0.093,
+        0.132,
+        -0.037
       ],
       "ragdoll_detach": false,
       "rotation": [
-        180,
-        0,
-        20
+        -62.1,
+        -124.4,
+        125.1
       ],
       "scale": 1,
       "shape": "scabbard"
@@ -116,6 +116,7 @@
     "CoverStandingWalk": "CoverStandingWalk",
     "DropDown": "DropDown",
     "Falling": "Falling",
+    "GuardClash": "WallPush",
     "HitStaggerHeavy": "InAirToLandHard",
     "HitStaggerLight": "LandStop",
     "Idle": "Idle",
@@ -161,6 +162,7 @@
     "SwordExtend0": "SwordExtend",
     "SwordExtend01": "SwordExtend01",
     "SwordExtend02": "SwordExtend02",
+    "SwordGuard": "IdleSword",
     "SwordSheath": "SwordSheath",
     "ThrowBody": "OverheadThrow",
     "Turn180": "Turn180",

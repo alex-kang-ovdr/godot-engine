@@ -265,13 +265,93 @@ func run() -> void:
 		return
 	print("PASS: Overhead lift (pelvis_y=%.2f) & vault-wall throw (peak_y=%.2f, min_z=%.2f) verified" % [pelvis_y, peak_y, min_z])
 
+	# 3c-2. Kendo Sword Guard / BladeClash Parry / Pushback / Guard Break verification
+	studio.action("stop")
+	await process_frame
+	h_actor.position = Vector3(0.75, 0.0, -2.0)
+	h_actor.rotation_degrees.y = 90.0
+	gta_npc.position = Vector3(-0.75, 0.0, -2.0)
+	gta_npc.rotation_degrees.y = -90.0
+	studio.action("play")
+	await step_physics(4)
+	h_actor.set_variable("WeaponDrawn", true)
+	gta_npc.set_variable("WeaponDrawn", true)
+	gta_npc.set_variable("Stamina", 100.0)
+	h_actor.set_variable("Stamina", 100.0)
+	await step_physics(3)
+	# Verify drawn sword grip axis on RightArmPalm (blade -Z along Pinky->Index!)
+	var p1_mount: Node3D = h_actor.attachment_nodes.get("Broadsword", {}).get("mount") as Node3D
+	var p1_skel: Skeleton3D = h_actor.find_children("*", "Skeleton3D", true, false)[0] as Skeleton3D
+	var grip_dot := -1.0
+	var kendo_parts_ok := false
+	if is_instance_valid(p1_mount):
+		var edge_n := p1_mount.find_child("edge", true, false)
+		var guard_n := p1_mount.find_child("guard", true, false)
+		var tip_n := p1_mount.find_child("tip", true, false)
+		kendo_parts_ok = edge_n != null and guard_n != null and tip_n != null
+		var pi := p1_skel.find_bone("RightArmPalm")
+		var ii := p1_skel.find_bone("RightArmDigit21")
+		var ki := p1_skel.find_bone("RightArmDigit51")
+		var pxf := p1_skel.get_bone_global_pose(pi)
+		var p2i := (pxf.basis.inverse() * (p1_skel.get_bone_global_pose(ii).origin - p1_skel.get_bone_global_pose(ki).origin)).normalized()
+		var blade_local := (-p1_mount.basis.z).normalized()
+		grip_dot = blade_local.dot(p2i)
+	if not check(kendo_parts_ok and grip_dot > 0.95,
+		"Kendo sword prop or RightArmPalm grip axis invalid (parts=%s grip_dot=%.3f)" % [str(kendo_parts_ok), grip_dot], studio):
+		return
+	# Verify parry clash (stamina=100 > 25) -> GuardClash + stamina drop + pushback + NO VFX/trails!
+	var p2_x_before := float(gta_npc.global_position.x)
+	gta_npc.raise_live_event("GuardParry")
+	await step_physics(4)
+	studio.raise_event_live("HeavyAttack")
+	var clash_seen := false
+	var any_fx_seen := false
+	for _ci in 45:
+		await physics_frame
+		if str(gta_npc.state) == "GuardClash" or str(h_actor.state) == "GuardClash":
+			clash_seen = true
+		if studio.world.get_node_or_null("GrandSwordFx") != null:
+			any_fx_seen = true
+		for wch in studio.world.get_children():
+			if str(wch.name).begins_with("BladeTrail_"):
+				any_fx_seen = true
+		if clash_seen and _ci >= 32:
+			break
+	var p2_stam_after := float(gta_npc.get_variable("Stamina", 100.0))
+	var p2_push := absf(float(gta_npc.global_position.x) - p2_x_before)
+	if not check(clash_seen and not any_fx_seen and p2_stam_after < 90.0 and p2_push > 0.15,
+		"Kendo parry clash failed (clash=%s fx=%s stam=%.1f push=%.3f h_st=%s p2_st=%s)" % [str(clash_seen), str(any_fx_seen), p2_stam_after, p2_push, h_actor.state, gta_npc.state], studio):
+		return
+	# Verify Guard Break (stamina=10 <= 25) -> HitStaggerHeavy!
+	var wait_idle := 0
+	while (h_actor.state != "IdleSword" and h_actor.state != "Idle") and wait_idle < 90:
+		await physics_frame
+		wait_idle += 1
+	h_actor.global_position = Vector3(0.75, 0.0, -2.0)
+	gta_npc.global_position = Vector3(-0.75, 0.0, -2.0)
+	gta_npc.set_variable("Stamina", 10.0)
+	gta_npc.raise_live_event("GuardParry")
+	await step_physics(4)
+	studio.raise_event_live("HeavyAttack")
+	var gb_seen := false
+	for _gi in 45:
+		await physics_frame
+		if str(gta_npc.state) == "HitStaggerHeavy":
+			gb_seen = true
+			break
+	if not check(gb_seen, "Kendo Guard Break failed (expected HitStaggerHeavy, got %s)" % gta_npc.state, studio):
+		return
+	studio.action("stop")
+	studio.clear_scene_characters()
+	print("PASS: Kendo sword grip (dot=%.3f), parry clash (stam=%.0f push=%.2fm fx=removed), and guard break verified" % [grip_dot, p2_stam_after, p2_push])
+
 	# Autonomous Player Bot (1) vs NPC AI (2) smoke run (180 physics frames)
 	studio.action("stop")
 	await process_frame
 	h_actor.position = Vector3(1.2, 0.0, -1.2)
 	h_actor.rotation_degrees.y = 90.0
-	gta_npc.position = Vector3(-1.2, 0.0, -1.2)
-	gta_npc.rotation_degrees.y = -90.0
+	var re_add: Dictionary = studio.add_scene_character("GrandPartner.character.json", Vector3(-1.2, 0.0, -1.2), -90.0)
+	gta_npc = re_add.actor
 	studio.action("play")
 	await process_frame
 	h_actor.set_variable("BotRole", 1)
@@ -306,31 +386,121 @@ func run() -> void:
 		return
 	print("PASS: Autonomous PlayerBot vs NPC AI & smooth camera verified (p1=%s, p2=%s, max_cam_step=%.3fm, shake=%.2f->%.2f)" % [str(seen_p1.keys()), str(seen_p2.keys()), max_cam_step, max_shake_seen, shake_after_end])
 
-	# 3d. Verify ALS_Mantle_1m docks cleanly onto LowVaultBarrier top surface (y >= 0.72)
+	# 3d. Verify ALS_Mantle_1m on LowVaultBarrier (y=0.85m): root, feet, and left-hand ledge contact
 	h_actor.position = Vector3(0.0, 0.0, -3.55)
 	h_actor.rotation_degrees.y = 0.0
+	h_actor.orbit = 0.0
 	h_actor.velocity = Vector3.ZERO
 	studio.action("play")
 	await step_physics(4)
+	var m_skel: Skeleton3D = h_actor.find_children("*", "Skeleton3D", true, false)[0] as Skeleton3D
+	var b_lh := m_skel.find_bone("LeftArmPalm")
+	var b_rh := m_skel.find_bone("RightArmPalm")
+	var b_lf := m_skel.find_bone("LeftLegFoot")
+	var b_rf := m_skel.find_bone("RightLegFoot")
+	var v_ap: AnimationPlayer = h_actor.get_node("AnimationPlayer") as AnimationPlayer
+	var v_len := maxf(0.1, v_ap.get_animation("VaultWall").length) if v_ap.has_animation("VaultWall") else 1.53
 	h_actor.set_key("W", true)
 	h_actor.set_key("Space", true)
 	var vault_entered := false
 	var vault_dock_y := 0.0
-	for _vi in 60:
+	var v_min_foot_start := INF
+	var v_min_lh_dist := INF
+	var v_rf_top_min := INF
+	var v_rf_top_max := -INF
+	var v_ledge_lh := Vector3(-0.18, 0.895, -4.26)
+	for _vi in 140:
 		await physics_frame
 		if h_actor.state == "VaultWall":
-			vault_entered = true
-			if bool(h_actor.has_dock_target):
-				vault_dock_y = maxf(vault_dock_y, float(h_actor.dock_target.origin.y))
+			if not vault_entered:
+				vault_entered = true
+				h_actor.set_key("Space", false)
+				h_actor.set_key("W", false)
+				if bool(h_actor.has_dock_target):
+					vault_dock_y = float(h_actor.dock_target.origin.y)
+			var u := clampf(float(h_actor.state_time) / v_len, 0.0, 1.0)
+			var lf_p := m_skel.to_global(m_skel.get_bone_global_pose(b_lf).origin)
+			var rf_p := m_skel.to_global(m_skel.get_bone_global_pose(b_rf).origin)
+			var lh_p := m_skel.to_global(m_skel.get_bone_global_pose(b_lh).origin)
+			if u <= 0.30:
+				v_min_foot_start = minf(v_min_foot_start, minf(lf_p.y, rf_p.y))
+			if u >= 0.22 and u <= 0.52:
+				v_min_lh_dist = minf(v_min_lh_dist, lh_p.distance_to(v_ledge_lh))
+			if u >= 0.55 and u <= 0.95:
+				v_rf_top_min = minf(v_rf_top_min, rf_p.y)
+				v_rf_top_max = maxf(v_rf_top_max, rf_p.y)
+		elif vault_entered:
 			break
 	h_actor.set_key("Space", false)
 	h_actor.set_key("W", false)
-	if vault_entered:
-		await step_physics(45)
+	await step_physics(8)
+	var v_end_pos: Vector3 = h_actor.global_position
+	var v_end_lf_y := m_skel.to_global(m_skel.get_bone_global_pose(b_lf).origin).y
+	var v_end_rf_y := m_skel.to_global(m_skel.get_bone_global_pose(b_rf).origin).y
 	studio.action("stop")
-	print("INFO: VaultWall check entered=%s dock_y=%.2f final_y=%.2f" % [str(vault_entered), vault_dock_y, h_actor.global_position.y])
-	if vault_entered and not check(vault_dock_y >= 0.72, "ALS_Mantle_1m dock_y must land on LowVaultBarrier top (>=0.72), got %.2f" % vault_dock_y, studio):
+	print("INFO: VaultWall entered=%s dock_y=%.2f end=%s end_feet=(%.2f,%.2f) lh_err=%.3f min_f0=%.2f rf_top=[%.2f,%.2f]" % [
+		str(vault_entered), vault_dock_y, str(v_end_pos), v_end_lf_y, v_end_rf_y, v_min_lh_dist, v_min_foot_start, v_rf_top_min, v_rf_top_max])
+	if not check(vault_entered and vault_dock_y >= 0.80, "VaultWall failed to enter/dock onto LowVaultBarrier (entered=%s dock_y=%.2f)" % [str(vault_entered), vault_dock_y], studio):
 		return
+	if not check(v_min_foot_start >= -0.05 and v_min_lh_dist <= 0.14 and v_rf_top_min >= 0.82 and v_rf_top_max <= 1.15,
+		"VaultWall mid-contact failed (min_f0=%.2f lh_err=%.3f rf_top=[%.2f,%.2f])" % [v_min_foot_start, v_min_lh_dist, v_rf_top_min, v_rf_top_max], studio):
+		return
+	if not check(absf(v_end_pos.y - 0.85) < 0.08 and v_end_pos.z <= -4.25 and v_end_pos.z >= -4.75 and v_end_lf_y >= 0.90 and v_end_lf_y <= 1.05 and v_end_rf_y >= 0.90 and v_end_rf_y <= 1.05,
+		"VaultWall end root/feet mismatch (end=%s feet=%.2f/%.2f)" % [str(v_end_pos), v_end_lf_y, v_end_rf_y], studio):
+		return
+	print("PASS: VaultWall (ALS_Mantle_1m) root/feet/hand alignment verified (end_y=%.2f lh_err=%.3f)" % [v_end_pos.y, v_min_lh_dist])
+
+	# 3e. Verify ALS_Mantle_2m on HighClimbPlatform (y=1.75m): root, feet, and two-hand ledge grab
+	h_actor.position = Vector3(0.0, 0.0, -7.65)
+	h_actor.rotation_degrees.y = 0.0
+	h_actor.orbit = 0.0
+	h_actor.velocity = Vector3.ZERO
+	studio.action("play")
+	await step_physics(4)
+	var c_len := maxf(0.1, v_ap.get_animation("ClimbUp").length) if v_ap.has_animation("ClimbUp") else 1.49
+	h_actor.set_key("W", true)
+	h_actor.set_key("Space", true)
+	var climb_entered := false
+	var climb_dock_y := 0.0
+	var c_min_lh_dist := INF
+	var c_min_rh_dist := INF
+	var c_ledge_lh := Vector3(-0.18, 1.795, -8.36)
+	var c_ledge_rh := Vector3(0.18, 1.795, -8.36)
+	for _ci2 in 160:
+		await physics_frame
+		if h_actor.state == "ClimbUp":
+			if not climb_entered:
+				climb_entered = true
+				h_actor.set_key("Space", false)
+				h_actor.set_key("W", false)
+				if bool(h_actor.has_dock_target):
+					climb_dock_y = float(h_actor.dock_target.origin.y)
+			var u2 := clampf(float(h_actor.state_time) / c_len, 0.0, 1.0)
+			if u2 >= 0.24 and u2 <= 0.46:
+				var lh2 := m_skel.to_global(m_skel.get_bone_global_pose(b_lh).origin)
+				var rh2 := m_skel.to_global(m_skel.get_bone_global_pose(b_rh).origin)
+				c_min_lh_dist = minf(c_min_lh_dist, lh2.distance_to(c_ledge_lh))
+				c_min_rh_dist = minf(c_min_rh_dist, rh2.distance_to(c_ledge_rh))
+		elif climb_entered:
+			break
+	h_actor.set_key("Space", false)
+	h_actor.set_key("W", false)
+	await step_physics(8)
+	var c_end_pos: Vector3 = h_actor.global_position
+	var c_end_lf_y := m_skel.to_global(m_skel.get_bone_global_pose(b_lf).origin).y
+	var c_end_rf_y := m_skel.to_global(m_skel.get_bone_global_pose(b_rf).origin).y
+	studio.action("stop")
+	print("INFO: ClimbUp entered=%s dock_y=%.2f end=%s end_feet=(%.2f,%.2f) lh_err=%.3f rh_err=%.3f" % [
+		str(climb_entered), climb_dock_y, str(c_end_pos), c_end_lf_y, c_end_rf_y, c_min_lh_dist, c_min_rh_dist])
+	if not check(climb_entered and climb_dock_y >= 1.70, "ClimbUp failed to enter/dock onto HighClimbPlatform (entered=%s dock_y=%.2f)" % [str(climb_entered), climb_dock_y], studio):
+		return
+	if not check(c_min_lh_dist <= 0.16 and c_min_rh_dist <= 0.16,
+		"ClimbUp hand ledge grab failed (lh_err=%.3f rh_err=%.3f)" % [c_min_lh_dist, c_min_rh_dist], studio):
+		return
+	if not check(absf(c_end_pos.y - 1.75) < 0.10 and c_end_pos.z < -8.32 and c_end_lf_y >= 1.80 and c_end_lf_y <= 1.96 and c_end_rf_y >= 1.80 and c_end_rf_y <= 1.96,
+		"ClimbUp end root/feet mismatch (end=%s feet=%.2f/%.2f)" % [str(c_end_pos), c_end_lf_y, c_end_rf_y], studio):
+		return
+	print("PASS: ClimbUp (ALS_Mantle_2m) root/feet/two-hand alignment verified (end_y=%.2f lh_err=%.3f rh_err=%.3f)" % [c_end_pos.y, c_min_lh_dist, c_min_rh_dist])
 
 	# 4. Open Grand.character.json (v6 SSOT + NM.PoweredDrive + NM.Protect) & run live runtime verification
 	if not check(studio.open_preset("Grand.character.json"), "Failed to open Grand.character.json: " + studio.failure, studio):
@@ -351,8 +521,16 @@ func run() -> void:
 	# 4a. WeaponToggle + Upper-Body layer mask excluding Neck1 + Broadsword mount swap
 	var sword_rec: Dictionary = actor.attachment_nodes.get("Broadsword", {})
 	var sword_ba: BoneAttachment3D = sword_rec.get("attach")
+	var sword_mount: Node3D = sword_rec.get("mount") as Node3D
 	if not check(is_instance_valid(sword_ba) and sword_ba.bone_name == "SheathBack",
 		"Broadsword must start holstered on SheathBack", studio):
+		return
+	# Verify holstered scabbard/sword point downward along back (NOT forward through chest!)
+	await step_physics(2)
+	var sheath_dir_w: Vector3 = (-sword_mount.global_basis.z).normalized() if is_instance_valid(sword_mount) else Vector3.ZERO
+	var hero_fwd_w: Vector3 = (-(actor as Node3D).global_basis.z).normalized()
+	if not check(sheath_dir_w.y < -0.60 and sheath_dir_w.dot(hero_fwd_w) < 0.30,
+		"Holstered sword/scabbard orientation wrong (dir=%s dot_fwd=%.3f)" % [str(sheath_dir_w), sheath_dir_w.dot(hero_fwd_w)], studio):
 		return
 	var idle_mask: Array = actor.layer_mixers.get("Idle", {}).get("masked_bones", [])
 	if not check("Ribcage" in idle_mask and not ("Neck1" in idle_mask) and not ("Head" in idle_mask),

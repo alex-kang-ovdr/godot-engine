@@ -2,7 +2,7 @@
   "bundles": {
     "base": {
       "clipCount": 50,
-      "compressedBytes": 572584,
+      "compressedBytes": 572617,
       "resource": "res://.cooked/Anims/Hero/base.anim.res"
     },
     "combat": {
@@ -775,7 +775,7 @@
       "tracks": 82
     }
   },
-  "cookedModelBytes": 5053321,
+  "cookedModelBytes": 5053319,
   "format": "MotionGraph",
   "kind": "Clips",
   "modelScene": "res://.cooked/Models/Hero/model.scn",
