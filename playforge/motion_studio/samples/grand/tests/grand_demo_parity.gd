@@ -82,6 +82,11 @@ func run() -> void:
 	if not check(bool(trans.get("MeleeKick_ChainHeavy", {}).get("triggerNormalized", false)) and bool(trans.get("SwordAttack_ChainExtend", {}).get("triggerNormalized", false)),
 		"Melee 4-phase cancel transitions must use triggerNormalized=true"):
 		return
+	var st_states: Dictionary = st_r.data.get("states", {})
+	var st_vars: Dictionary = st_r.data.get("variables", {})
+	if not check(not st_states.has("SwordGuard") and not st_states.has("GuardClash") and not st_vars.has("BotRole") and st_states.has("NMStagger"),
+		"Grand.st.json must exclude SwordGuard/GuardClash/BotRole and include NMStagger"):
+		return
 	print("PASS: project.godot, graph.behavior.json, v6 SSOT (Grand+GrandPartner), normalized transitions, ragdoll, modifiers valid")
 
 	# 2. MotionCooker & Hero 100-clip library + Cooked binary load
@@ -266,7 +271,7 @@ func run() -> void:
 		return
 	print("PASS: Overhead lift (pelvis_y=%.2f) & vault-wall throw (peak_y=%.2f, min_z=%.2f) verified" % [pelvis_y, peak_y, min_z])
 
-	# 3c-2. Kendo Sword Guard / BladeClash Parry / Pushback / Guard Break verification
+	# 3c-2. Sword Hit #1 (NM.ActiveBalance Pushback) -> Sword Hit #2 (ALS Ragdoll Collapse) -> Overhead Pickup & Vault-Wall Throw
 	studio.action("stop")
 	await process_frame
 	h_actor.position = Vector3(0.75, 0.0, -2.0)
@@ -275,8 +280,11 @@ func run() -> void:
 	gta_npc.rotation_degrees.y = -90.0
 	studio.action("play")
 	await step_physics(4)
+	h_actor.orbit = h_actor.rotation.y
+	gta_npc.orbit = gta_npc.rotation.y
 	h_actor.set_variable("WeaponDrawn", true)
 	gta_npc.set_variable("WeaponDrawn", true)
+	gta_npc.set_variable("HP", 100.0)
 	gta_npc.set_variable("Stamina", 100.0)
 	h_actor.set_variable("Stamina", 100.0)
 	await step_physics(3)
@@ -300,92 +308,175 @@ func run() -> void:
 	if not check(kendo_parts_ok and grip_dot > 0.95,
 		"Kendo sword prop or RightArmPalm grip axis invalid (parts=%s grip_dot=%.3f)" % [str(kendo_parts_ok), grip_dot], studio):
 		return
-	# Verify parry clash (stamina=100 > 25) -> GuardClash + stamina drop + pushback + NO VFX/trails!
-	var p2_x_before := float(gta_npc.global_position.x)
-	gta_npc.raise_live_event("GuardParry")
-	await step_physics(4)
-	studio.raise_event_live("HeavyAttack")
-	var clash_seen := false
+
+	var nm_j_axes := Basis(Vector3.FORWARD, PI * 0.5)
+	var nm_j_by_child := {}
+	for jspec_nm in gta_npc.physical.source.get("joints", []):
+		if jspec_nm is Dictionary and jspec_nm.has("child"):
+			nm_j_by_child[str(jspec_nm.child)] = jspec_nm
+	var nm_measure_x_deg := func(cname: String) -> float:
+		var js: Dictionary = nm_j_by_child.get(cname, {})
+		if js.is_empty(): return 0.0
+		var pname: String = str(js.parent)
+		if not gta_npc.physical.bodies.has(pname) or not gta_npc.physical.bodies.has(cname): return 0.0
+		var p_rb: RigidBody3D = gta_npc.physical.bodies[pname]
+		var c_rb: RigidBody3D = gta_npc.physical.bodies[cname]
+		var pf_b := Profile.pose(js.parent_frame).basis
+		var cf_b := Profile.pose(js.child_frame).basis
+		var r_live := (p_rb.global_basis.inverse() * c_rb.global_basis).orthonormalized()
+		var dj := ((pf_b * nm_j_axes).inverse() * r_live * (cf_b * nm_j_axes)).orthonormalized()
+		return rad_to_deg(atan2(-dj.y.z, dj.y.y))
+	var nm_bal_impl = null
+	for _me in gta_npc.nm_stack.entries:
+		if str(_me.id) == "nm_balance_grand":
+			nm_bal_impl = _me.impl
+
+	# Beat 1 & 2: 1st Sword Attack -> NM.ActiveBalance physical pushback (stays upright, sword kept)
+	var npc_x_before := float(gta_npc.global_position.x)
+	var nm_entered := false
 	var any_fx_seen := false
-	for _ci in 45:
+	var nm_min_py := INF
+	var nm_max_py := -INF
+	var nm_sp2_min := 0.0
+	var nm_w_seen := 0.0
+	var nm_bodies_seen := 0
+	studio.raise_event_live("HeavyAttack")
+	for _ni in 45:
 		await physics_frame
-		if str(gta_npc.state) == "GuardClash" or str(h_actor.state) == "GuardClash":
-			clash_seen = true
 		if studio.world.get_node_or_null("GrandSwordFx") != null:
 			any_fx_seen = true
 		for wch in studio.world.get_children():
 			if str(wch.name).begins_with("BladeTrail_"):
 				any_fx_seen = true
-		if clash_seen and _ci >= 32:
-			break
-	var p2_stam_after := float(gta_npc.get_variable("Stamina", 100.0))
-	var p2_push := absf(float(gta_npc.global_position.x) - p2_x_before)
-	if not check(clash_seen and not any_fx_seen and p2_stam_after < 90.0 and p2_push > 0.15,
-		"Kendo parry clash failed (clash=%s fx=%s stam=%.1f push=%.3f h_st=%s p2_st=%s)" % [str(clash_seen), str(any_fx_seen), p2_stam_after, p2_push, h_actor.state, gta_npc.state], studio):
+		if str(gta_npc.state) == "NMStagger":
+			nm_entered = true
+			nm_w_seen = maxf(nm_w_seen, float(gta_npc.nm_stack.weight_of("nm_balance_grand")))
+			nm_bodies_seen = maxi(nm_bodies_seen, gta_npc.physical.bodies.size())
+			if is_instance_valid(gta_npc.physical.anchor):
+				var py_now := float(gta_npc.physical.anchor.global_position.y)
+				nm_min_py = minf(nm_min_py, py_now)
+				nm_max_py = maxf(nm_max_py, py_now)
+				nm_sp2_min = minf(nm_sp2_min, float(nm_measure_x_deg.call("Spine2")))
+	var nm_push_dist := npc_x_before - float(gta_npc.global_position.x)
+	var nm_sword_detached := bool(gta_npc.attachment_nodes.get("Broadsword", {}).get("is_detached", false))
+	var nm_ticks := int(nm_bal_impl.tick_count) if nm_bal_impl != null else 0
+	if not check(nm_entered and not any_fx_seen and nm_bodies_seen == 14 and is_equal_approx(nm_w_seen, 1.0) and nm_ticks >= 10,
+		"Sword Hit #1 did not enter NMStagger with NM.ActiveBalance (entered=%s fx=%s bodies=%d w=%.2f ticks=%d st=%s)" % [str(nm_entered), str(any_fx_seen), nm_bodies_seen, nm_w_seen, nm_ticks, gta_npc.state], studio):
 		return
-	# Verify Guard Break (stamina=10 <= 25) -> HitStaggerHeavy!
-	var wait_idle := 0
-	while (h_actor.state != "IdleSword" and h_actor.state != "Idle") and wait_idle < 90:
-		await physics_frame
-		wait_idle += 1
-	h_actor.global_position = Vector3(0.75, 0.0, -2.0)
-	gta_npc.global_position = Vector3(-0.75, 0.0, -2.0)
-	gta_npc.set_variable("Stamina", 10.0)
-	gta_npc.raise_live_event("GuardParry")
-	await step_physics(4)
-	studio.raise_event_live("HeavyAttack")
-	var gb_seen := false
-	for _gi in 45:
-		await physics_frame
-		if str(gta_npc.state) == "HitStaggerHeavy":
-			gb_seen = true
-			break
-	if not check(gb_seen, "Kendo Guard Break failed (expected HitStaggerHeavy, got %s)" % gta_npc.state, studio):
+	if not check(nm_push_dist >= 0.45 and nm_min_py >= 0.70 and nm_max_py <= 1.35 and not nm_sword_detached and nm_sp2_min >= -12.0,
+		"NMStagger pushback physics invalid (push=%.3f py=[%.2f,%.2f] detached=%s sp2_min=%.1f deg)" % [nm_push_dist, nm_min_py, nm_max_py, str(nm_sword_detached), nm_sp2_min], studio):
 		return
-	studio.action("stop")
-	studio.clear_scene_characters()
-	print("PASS: Kendo sword grip (dot=%.3f), parry clash (stam=%.0f push=%.2fm fx=removed), and guard break verified" % [grip_dot, p2_stam_after, p2_push])
+	print("PASS: Kendo sword grip (dot=%.3f, fx=removed) & Sword Hit #1 NM.ActiveBalance pushback (push=%.2fm, py=[%.2f,%.2f], ticks=%d, sp2_min=%.1f deg)" % [grip_dot, nm_push_dist, nm_min_py, nm_max_py, nm_ticks, nm_sp2_min])
 
-	# Autonomous Player Bot (1) vs NPC AI (2) smoke run (180 physics frames)
+	# Beat 3: 2nd Sword Attack -> seamless ALS Ragdoll collapse (sword detaches, waist anti-hyperextension)
+	var w_atk1 := 0
+	while not (str(h_actor.state) in ["IdleSword", "Idle"]) and w_atk1 < 80:
+		await physics_frame
+		w_atk1 += 1
+	h_actor.global_position = Vector3(float(gta_npc.global_position.x) + 1.35, 0.0, float(gta_npc.global_position.z))
+	h_actor.rotation_degrees.y = 90.0
+	h_actor.orbit = h_actor.rotation.y
+	await step_physics(2)
+	studio.raise_event_live("HeavyAttack")
+	var kd_entered := false
+	var kd_bal_w := -1.0
+	var kd_drv_w := 0.0
+	var kd_prot_w := 0.0
+	var kd_sp2_min := 0.0
+	var kd_knee_ext_max := 0.0
+	for _ki in 95:
+		await physics_frame
+		if str(gta_npc.state) == "Ragdoll":
+			if not kd_entered:
+				kd_entered = true
+				kd_bal_w = float(gta_npc.nm_stack.weight_of("nm_balance_grand"))
+				kd_drv_w = float(gta_npc.nm_stack.weight_of("nm_drive_grand"))
+				kd_prot_w = float(gta_npc.nm_stack.weight_of("nm_protect_grand"))
+			kd_sp2_min = minf(kd_sp2_min, float(nm_measure_x_deg.call("Spine2")))
+			kd_knee_ext_max = maxf(kd_knee_ext_max, maxf(float(nm_measure_x_deg.call("LeftLegCalf")), float(nm_measure_x_deg.call("RightLegCalf"))))
+	var kd_sword_detached := bool(gta_npc.attachment_nodes.get("Broadsword", {}).get("is_detached", false))
+	var kd_settled_py := float(gta_npc.physical.anchor.global_position.y) if is_instance_valid(gta_npc.physical.anchor) else 9.0
+	if not check(kd_entered and is_zero_approx(kd_bal_w) and is_equal_approx(kd_drv_w, 1.0) and is_equal_approx(kd_prot_w, 1.0) and kd_sword_detached,
+		"Sword Hit #2 knockdown failed (entered=%s bal_w=%.2f drv_w=%.2f prot_w=%.2f detached=%s st=%s)" % [str(kd_entered), kd_bal_w, kd_drv_w, kd_prot_w, str(kd_sword_detached), gta_npc.state], studio):
+		return
+	if not check(kd_settled_py <= 0.62 and kd_sp2_min >= -12.0 and kd_knee_ext_max <= 8.0,
+		"Sword Hit #2 ALS ragdoll collapse/limits failed (settled_py=%.2f sp2_min=%.1f deg knee_ext_max=%.1f deg)" % [kd_settled_py, kd_sp2_min, kd_knee_ext_max], studio):
+		return
+	print("PASS: Sword Hit #2 seamless ALS Ragdoll collapse (settled_py=%.2f, detached=true, sp2_min=%.1f deg, knee_ext=%.1f deg)" % [kd_settled_py, kd_sp2_min, kd_knee_ext_max])
+
+	# Beat 4: Overhead Pickup & Parabolic Throw over LowVaultBarrier
+	var w_atk2 := 0
+	while not (str(h_actor.state) in ["IdleSword", "Idle"]) and w_atk2 < 80:
+		await physics_frame
+		w_atk2 += 1
+	h_actor.global_position = Vector3(float(gta_npc.global_position.x) + 1.0, 0.0, float(gta_npc.global_position.z))
+	h_actor.rotation_degrees.y = 90.0
+	h_actor.orbit = h_actor.rotation.y
+	studio.raise_event_live("PickupBody")
+	await step_physics(40)
+	var pelvis_y_2 := 0.0
+	if gta_npc.physical != null and gta_npc.physical.bodies.has("Pelvis"):
+		pelvis_y_2 = gta_npc.physical.bodies["Pelvis"].global_position.y
+	if not check(bool(h_actor.get_variable("CarryingBody", false)) and bool(h_actor.get_variable("HandIkOn", false)) and pelvis_y_2 > 1.75,
+		"Beat 4 overhead lift failed (state=%s carrying=%s hand_ik=%s pelvis_y=%.2f)" % [h_actor.state, str(h_actor.get_variable("CarryingBody")), str(h_actor.get_variable("HandIkOn")), pelvis_y_2], studio):
+		return
+	h_actor.global_position = Vector3(0.0, 0.0, -2.55)
+	h_actor.rotation_degrees.y = 0.0
+	h_actor.orbit = 0.0
+	var pk_wait2 := 0
+	while h_actor.state == "PickupBody" and pk_wait2 < 90:
+		await physics_frame
+		pk_wait2 += 1
+	await step_physics(6)
+	studio.raise_event_live("ThrowBody")
+	var peak_y_2 := 0.0
+	var min_z_2 := 0.0
+	for _ti2 in 115:
+		await physics_frame
+		if gta_npc.physical != null and is_instance_valid(gta_npc.physical.anchor):
+			var ap2: Vector3 = gta_npc.physical.anchor.global_position
+			peak_y_2 = maxf(peak_y_2, ap2.y)
+			min_z_2 = minf(min_z_2, ap2.z)
+	if not check(peak_y_2 > 1.25 and min_z_2 < -3.6,
+		"Beat 4 ThrowBody failed to launch victim into/over LowVaultBarrier (peak_y=%.2f min_z=%.2f)" % [peak_y_2, min_z_2], studio):
+		return
+	print("PASS: Beat 4 overhead lift (pelvis_y=%.2f) & vault-wall throw (peak_y=%.2f, min_z=%.2f) verified" % [pelvis_y_2, peak_y_2, min_z_2])
+
+	# Unfollowed NMStagger upright recovery check
 	studio.action("stop")
 	await process_frame
-	h_actor.position = Vector3(1.2, 0.0, -1.2)
+	h_actor.position = Vector3(2.5, 0.0, 0.0)
 	h_actor.rotation_degrees.y = 90.0
-	var re_add: Dictionary = studio.add_scene_character("GrandPartner.character.json", Vector3(-1.2, 0.0, -1.2), -90.0)
-	gta_npc = re_add.actor
+	gta_npc.position = Vector3(-0.5, 0.0, -2.0)
+	gta_npc.rotation_degrees.y = -90.0
 	studio.action("play")
-	await process_frame
-	h_actor.set_variable("BotRole", 1)
-	gta_npc.set_variable("BotRole", 2)
-	studio.hat_camera.mode = studio.hat_camera.CameraMode.TRACKING
-	studio.hat_camera.has_last_actor_pos = false
-	studio.hat_camera.update_frame(studio, 1.0 / 60.0)
-	var spar_cam: Camera3D = studio.world.get_node("FollowCamera")
-	var prev_cam_pos: Vector3 = spar_cam.global_position
-	var max_cam_step := 0.0
-	var max_shake_seen := 0.0
-	var seen_p1 := {}
-	var seen_p2 := {}
-	for _bi in 180:
+	await step_physics(4)
+	gta_npc.set_variable("WeaponDrawn", true)
+	await step_physics(2)
+	var pre_rec_fwd := Vector3(-gta_npc.global_basis.z.x, 0.0, -gta_npc.global_basis.z.z).normalized()
+	gta_npc.raise_live_event("HitNMPush")
+	var nm_rec_entered := false
+	var nm_rec_blend := false
+	var nm_rec_returned := false
+	for _ri in 140:
 		await physics_frame
-		studio.hat_camera.update_frame(studio, 1.0 / 60.0)
-		var cstep := spar_cam.global_position.distance_to(prev_cam_pos)
-		max_cam_step = maxf(max_cam_step, cstep)
-		prev_cam_pos = spar_cam.global_position
-		max_shake_seen = maxf(max_shake_seen, float(h_actor.active_camera_shake))
-		seen_p1[str(h_actor.state)] = true
-		seen_p2[str(gta_npc.state)] = true
-	var shake_after_end := float(h_actor.active_camera_shake)
-	var ext_override_ok := bool(h_actor.external_camera_override)
+		if str(gta_npc.state) == "NMStagger":
+			nm_rec_entered = true
+		elif nm_rec_entered and str(gta_npc.state) in ["IdleSword", "Idle"]:
+			nm_rec_returned = true
+			if is_instance_valid(gta_npc.modifier) and bool(gta_npc.modifier.recovery_blend_active):
+				nm_rec_blend = true
+			break
+	var post_rec_fwd := Vector3(-gta_npc.global_basis.z.x, 0.0, -gta_npc.global_basis.z.z).normalized()
+	var rec_dot := pre_rec_fwd.dot(post_rec_fwd)
+	var nm_rec_bodies: int = gta_npc.physical.bodies.size()
+	var nm_rec_state := str(gta_npc.state)
 	studio.action("stop")
 	studio.clear_scene_characters()
-	if not check(ext_override_ok and max_cam_step < 0.25 and (shake_after_end < max_shake_seen or shake_after_end < 0.05),
-		"Sparring camera jitter/override check failed (ext_override=%s max_step=%.3f shake_max=%.3f shake_end=%.3f)" % [str(ext_override_ok), max_cam_step, max_shake_seen, shake_after_end], studio):
+	if not check(nm_rec_entered and nm_rec_returned and nm_rec_blend and nm_rec_bodies == 0 and rec_dot > 0.75,
+		"Unfollowed NMStagger upright recovery failed (entered=%s returned=%s blend=%s bodies=%d dot=%.3f st=%s)" % [str(nm_rec_entered), str(nm_rec_returned), str(nm_rec_blend), nm_rec_bodies, rec_dot, nm_rec_state], studio):
 		return
-	if not check(seen_p1.size() >= 3 and seen_p2.size() >= 3,
-		"Bot vs NPC AI did not exercise combat transitions (p1=%s p2=%s)" % [str(seen_p1.keys()), str(seen_p2.keys())], studio):
-		return
-	print("PASS: Autonomous PlayerBot vs NPC AI & smooth camera verified (p1=%s, p2=%s, max_cam_step=%.3fm, shake=%.2f->%.2f)" % [str(seen_p1.keys()), str(seen_p2.keys()), max_cam_step, max_shake_seen, shake_after_end])
+	print("PASS: Unfollowed NMStagger upright recovery verified (state=%s, blend=%s, facing_dot=%.2f)" % [nm_rec_state, str(nm_rec_blend), rec_dot])
 
 	# 3d. Verify ALS_Mantle_1m on LowVaultBarrier (y=0.85m): root, feet, and left-hand ledge contact
 	h_actor.position = Vector3(0.0, 0.0, -3.55)
@@ -623,8 +714,8 @@ func run() -> void:
 	var actor = studio.builder.actor
 	if not check(is_instance_valid(actor), "Grand.character.json missing actor", studio):
 		return
-	if not check(actor.nm_stack.entries.size() == 2 and is_zero_approx(actor.nm_stack.weight_of("nm_protect_grand")) and is_zero_approx(actor.nm_stack.weight_of("nm_drive_grand")),
-		"NM.PoweredDrive + NM.Protect must load cleanly and stay weight=0 in Idle (entries=%d)" % actor.nm_stack.entries.size(), studio):
+	if not check(actor.nm_stack.entries.size() == 3 and is_zero_approx(actor.nm_stack.weight_of("nm_balance_grand")) and is_zero_approx(actor.nm_stack.weight_of("nm_protect_grand")) and is_zero_approx(actor.nm_stack.weight_of("nm_drive_grand")),
+		"NM.ActiveBalance + NM.PoweredDrive + NM.Protect must load cleanly and stay weight=0 in Idle (entries=%d)" % actor.nm_stack.entries.size(), studio):
 		return
 
 	studio.action("play")
@@ -795,13 +886,16 @@ func run() -> void:
 	await step_physics(14)
 	var nm_w := float(actor.nm_stack.weight_of("nm_protect_grand"))
 	var drv_w := float(actor.nm_stack.weight_of("nm_drive_grand"))
-	var drv_impl = actor.nm_stack.entries[0].impl
+	var drv_impl = null
+	for _de in actor.nm_stack.entries:
+		if str(_de.id) == "nm_drive_grand":
+			drv_impl = _de.impl
 	var sim_count: int = actor.physical.bodies.size()
 	var detached_ok: bool = bool(actor.attachment_nodes.get("Broadsword", {}).get("is_detached", false))
 	var arm_gain: float = float(actor.physical.bone_gains.get("RightArmUpperarm", 1.0))
 	var bal_err_val: float = float(actor.get_variable("BalanceError", -1.0))
-	if not check(actor.state == "Ragdoll" and is_equal_approx(nm_w, 1.0) and is_equal_approx(drv_w, 1.0) and int(drv_impl.tick_count) >= 10 and sim_count == 14 and detached_ok and is_equal_approx(arm_gain, 0.15) and is_finite(bal_err_val) and bal_err_val >= 0.0,
-		"Ragdoll check failed (state=%s nm_w=%.2f drv_w=%.2f ticks=%d bodies=%d detached=%s arm=%.2f bal=%.3f)" % [actor.state, nm_w, drv_w, int(drv_impl.tick_count), sim_count, str(detached_ok), arm_gain, bal_err_val], studio):
+	if not check(actor.state == "Ragdoll" and is_equal_approx(nm_w, 1.0) and is_equal_approx(drv_w, 1.0) and drv_impl != null and int(drv_impl.tick_count) >= 10 and sim_count == 14 and detached_ok and is_equal_approx(arm_gain, 0.15) and is_finite(bal_err_val) and bal_err_val >= 0.0,
+		"Ragdoll check failed (state=%s nm_w=%.2f drv_w=%.2f ticks=%d bodies=%d detached=%s arm=%.2f bal=%.3f)" % [actor.state, nm_w, drv_w, int(drv_impl.tick_count) if drv_impl != null else 0, sim_count, str(detached_ok), arm_gain, bal_err_val], studio):
 		return
 	# ALS anti-hyperextension check: push chest backward relative to Pelvis forward face_axis
 	var j_axes := Basis(Vector3.FORWARD, PI * 0.5)

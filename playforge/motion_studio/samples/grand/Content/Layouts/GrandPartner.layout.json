@@ -43,10 +43,6 @@
       "x": 1220,
       "y": 160
     },
-    "GuardClash": {
-      "x": 920,
-      "y": 720
-    },
     "HitStaggerHeavy": {
       "x": 1320,
       "y": 940
@@ -126,6 +122,10 @@
     "MeleeKick90": {
       "x": 690,
       "y": 940
+    },
+    "NMStagger": {
+      "x": 1520,
+      "y": 620
     },
     "OutOfCover": {
       "x": 710,
@@ -226,10 +226,6 @@
     "SwordExtend02": {
       "x": 880,
       "y": 1160
-    },
-    "SwordGuard": {
-      "x": 710,
-      "y": 720
     },
     "SwordSheath": {
       "x": 290,

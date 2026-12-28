@@ -558,7 +558,6 @@ func _build_grand_history_and_v6() -> bool:
 		{"id": "HitReactionDir", "name": "HitReactionDir (deg)", "type": "float", "value": 0.0, "min": -180.0, "max": 180.0},
 		{"id": "CarryingBody", "name": "CarryingBody", "type": "bool", "value": false},
 		{"id": "IsBeingCarried", "name": "IsBeingCarried", "type": "bool", "value": false},
-		{"id": "BotRole", "name": "BotRole (0:Man 1:PBot 2:NPC)", "type": "int", "value": 0, "min": 0, "max": 2},
 		{"id": "LeftHandTargetX", "name": "LeftHandTargetX", "type": "float", "value": -0.28, "min": -2.0, "max": 2.0},
 		{"id": "LeftHandTargetY", "name": "LeftHandTargetY", "type": "float", "value": 2.05, "min": -1.0, "max": 3.0},
 		{"id": "LeftHandTargetZ", "name": "LeftHandTargetZ", "type": "float", "value": -0.10, "min": -2.0, "max": 2.0},
@@ -670,8 +669,6 @@ func _build_grand_history_and_v6() -> bool:
 	ok = ok and _add_state(b, h, w, "SwordExtend0", "Extend 0", "SwordExtend", 500, 1160, "MeleeCombat", false, "once", 1.0, 0.0)
 	ok = ok and _add_state(b, h, w, "SwordExtend01", "Extend 01", "SwordExtend01", 690, 1160, "MeleeCombat", false, "once", 1.0, 0.0)
 	ok = ok and _add_state(b, h, w, "SwordExtend02", "Extend 02", "SwordExtend02", 880, 1160, "MeleeCombat", false, "once", 1.0, 0.0)
-	ok = ok and _add_state(b, h, w, "SwordGuard", "Sword Guard (Kendo)", "IdleSword", 710, 720, "MeleeCombat", true, "motion", 1.0, 0.0)
-	ok = ok and _add_state(b, h, w, "GuardClash", "Guard Clash / Recoil", "WallPush", 920, 720, "MeleeCombat", false, "once", 0.0, 0.0, {"clip_speed": 1.65})
 	ok = ok and _add_state(b, h, w, "WallPush", "Shove / Wall Push", "WallPush", 1130, 820, "MeleeCombat", false, "once", 0.0, 0.0)
 	ok = ok and _add_state(b, h, w, "HitStaggerLight", "Hit Stagger Light", "LandStop", 1320, 820, "MeleeCombat", false, "once", 0.0, 0.0, {"clip_speed": 1.5})
 	ok = ok and _add_state(b, h, w, "HitStaggerHeavy", "Hit Stagger Heavy", "InAirToLandHard", 1320, 940, "MeleeCombat", false, "once", 0.0, 0.0, {"clip_speed": 1.25})
@@ -683,7 +680,8 @@ func _build_grand_history_and_v6() -> bool:
 		{"time": 0.65, "event": "ThrowRelease", "relative_to_end": false, "acyclic": true},
 	]})
 
-	# 5. PhysicsRagdoll (name="Ragdoll" matches Grand.modifiers.json NM.Protect scope!)
+	# 5. PhysicsRagdoll (name="NMStagger" matches NM.ActiveBalance, name="Ragdoll" matches NM.PoweredDrive + NM.Protect!)
+	ok = ok and _add_state(b, h, w, "NMStagger", "NMStagger", "Idle", 1520, 620, "PhysicsRagdoll", true, "ragdoll", 0.0, 0.0, {}, {"friction": 0.25, "drive": 1.0, "damping": 3.2, "ccd": true, "keep_attachments": true})
 	ok = ok and _add_state(b, h, w, "Ragdoll", "Ragdoll", "Falling", 1520, 740, "PhysicsRagdoll", true, "ragdoll", 0.0, 0.0, {}, {"friction": 0.78, "drive": 1.0, "damping": 4.5, "ccd": true})
 	ok = ok and _add_state(b, h, w, "RecoverFront", "Recover Front (ALS)", "ALS_GetUp_Front", 1420, 900, "PhysicsRagdoll", false, "recover", 0.0, 0.0)
 	ok = ok and _add_state(b, h, w, "RecoverBack", "Recover Back (ALS)", "ALS_GetUp_Back", 1620, 900, "PhysicsRagdoll", false, "recover", 0.0, 0.0)
@@ -776,8 +774,6 @@ func _build_grand_history_and_v6() -> bool:
 	ok = ok and _link(b, h, w, "ToggleArmInjuryEv", "Idle", "Idle", "event", 5, 0.0, 0.0, {"event_name": "ToggleArmInjury", "key": "U", "allow_self": true, "self_mode": "continue"})
 	ok = ok and _link(b, h, w, "ToggleArmInjurySwEv", "IdleSword", "IdleSword", "event", 5, 0.0, 0.0, {"event_name": "ToggleArmInjury", "allow_self": true, "self_mode": "continue"})
 	ok = ok and _link(b, h, w, "ToggleArmInjuryRagEv", "Ragdoll", "Ragdoll", "event", 5, 0.0, 0.0, {"event_name": "ToggleArmInjury", "allow_self": true, "self_mode": "continue"})
-	ok = ok and _link(b, h, w, "ToggleBotDemoEv", "Idle", "Idle", "event", 5, 0.0, 0.0, {"event_name": "ToggleBotDemo", "key": "N", "allow_self": true, "self_mode": "continue"})
-	ok = ok and _link(b, h, w, "ToggleBotDemoSwEv", "IdleSword", "IdleSword", "event", 5, 0.0, 0.0, {"event_name": "ToggleBotDemo", "allow_self": true, "self_mode": "continue"})
 
 	# Weapon Draw / Sheath (E)
 	ok = ok and _link(b, h, w, "DrawSwordEv", "Idle", "SwordDraw", "event", 60, 0.12, 0.0, {"event_name": "WeaponToggle", "key": "E"})
@@ -863,22 +859,6 @@ func _build_grand_history_and_v6() -> bool:
 		ok = ok and _link(b, h, w, mid + "_RecCover", mid, "IntoCover", "event", 75, 0.12, 0.0, {"event_name": "ToggleCover", "trigger_enter": u_chain_end, "trigger_normalized": true})
 		ok = ok and _link(b, h, w, mid + "_Done", mid, fin_to, "finished", 25, 0.14)
 
-	# Kendo-style SwordGuard / Parry & BladeClash Recoil / Counter transitions (I = GuardParry)
-	for gsrc in ["Idle", "IdleSword", "Walk", "Run", "RunSprint", "Strafe"]:
-		var g_opts := {"event_name": "GuardParry", "key": "I"} if gsrc == "Idle" else {"event_name": "GuardParry"}
-		ok = ok and _link(b, h, w, "Guard_" + gsrc, gsrc, "SwordGuard", "event", 70, 0.08, 0.0, g_opts)
-	for rsrc in ["MeleeKick", "SwordAttack", "SwordExtend"]:
-		ok = ok and _link(b, h, w, "GuardRec_" + rsrc, rsrc, "SwordGuard", "event", 76, 0.08, 0.0, {"event_name": "GuardParry", "trigger_enter": 0.65, "trigger_normalized": true})
-	ok = ok and _link(b, h, w, "GuardRel", "SwordGuard", "IdleSword", "event", 65, 0.10, 0.0, {"event_name": "GuardRelease"})
-	ok = ok and _link(b, h, w, "GuardMoveWalk", "SwordGuard", "Walk", "walking", 30, 0.12)
-	ok = ok and _link(b, h, w, "GuardMoveRun", "SwordGuard", "Run", "running", 30, 0.12)
-	ok = ok and _link(b, h, w, "GuardCounterH", "SwordGuard", "SwordAttack", "event", 75, 0.06, 0.0, {"event_name": "HeavyAttack"})
-	ok = ok and _link(b, h, w, "GuardCounterL", "SwordGuard", "MeleeKick", "event", 74, 0.06, 0.0, {"event_name": "LightAttack"})
-	for csrc in ["SwordGuard", "SwordAttack", "SwordExtend"]:
-		ok = ok and _link(b, h, w, "Clash_" + csrc, csrc, "GuardClash", "event", 89, 0.04, 0.0, {"event_name": "BladeClash"})
-	ok = ok and _link(b, h, w, "ClashDone", "GuardClash", "IdleSword", "finished", 25, 0.12)
-	ok = ok and _link(b, h, w, "ClashCounter", "GuardClash", "SwordAttack", "event", 78, 0.06, 0.0, {"event_name": "HeavyAttack", "trigger_enter": 0.35, "trigger_normalized": true})
-
 	# HAT-native Generators: Docking warp (Cover / Vault / Climb) & N-clip Pose Matching recovery
 	ok = ok and _g(b, h, w, {"op": "generator", "id": "IntoCover", "kind": "docking", "clips": ["IntoCover"], "params": {"u_start": 0.0, "u_end": 0.55, "warp_y": false, "warp_rotation": true}})
 	ok = ok and _g(b, h, w, {"op": "generator", "id": "VaultWall", "kind": "docking", "clips": ["ALS_Mantle_1m"], "params": {"u_start": 0.0, "u_end": 0.78, "xz_start": 0.24, "xz_end": 0.78, "y_start": 0.18, "y_end": 0.76, "anim_span_fwd": 0.787, "anim_span_y": 1.212, "lock_xz_end": 0.22, "lock_y_start": 0.20, "lock_y_end": 0.42, "rot_end": 0.20, "warp_y": true, "warp_rotation": true, "no_collision": true}})
@@ -890,14 +870,17 @@ func _build_grand_history_and_v6() -> bool:
 	ok = ok and _link(b, h, w, "CollapseSensor", "*", "Ragdoll", "sensor:collapse", 95, 0.08)
 	ok = ok and _link(b, h, w, "ImpactRagdollEv", "*", "Ragdoll", "event", 95, 0.08, 0.0, {"event_name": "ImpactRagdoll"})
 
-	# GTA Hit Reactions (excluded from Ragdoll & RunDiveRoll so dodges evade cleanly)
-	var hit_sources := loco_sources + ["IntoCover", "InCover", "CoverStanding", "MeleeKick", "SwordAttack", "SwordExtend", "SwordGuard", "GuardClash", "WallPush", "CarryIdle", "CarryWalk", "PickupBody", "SwordDraw", "SwordSheath"]
+	# Hit Reactions & NM Active-Balance Pushback (excluded from Ragdoll & RunDiveRoll so dodges evade cleanly)
+	var hit_sources := loco_sources + ["IntoCover", "InCover", "CoverStanding", "MeleeKick", "SwordAttack", "SwordExtend", "WallPush", "CarryIdle", "CarryWalk", "PickupBody", "SwordDraw", "SwordSheath"]
 	for hsrc in hit_sources:
 		ok = ok and _link(b, h, w, "HitL_" + hsrc, hsrc, "HitStaggerLight", "event", 86, 0.06, 0.0, {"event_name": "HitLight"})
 		ok = ok and _link(b, h, w, "HitH_" + hsrc, hsrc, "HitStaggerHeavy", "event", 88, 0.06, 0.0, {"event_name": "HitHeavy"})
+		ok = ok and _link(b, h, w, "HitNM_" + hsrc, hsrc, "NMStagger", "event", 89, 0.06, 0.0, {"event_name": "HitNMPush"})
 	ok = ok and _link(b, h, w, "HitL_EscalateH", "HitStaggerLight", "HitStaggerHeavy", "event", 88, 0.06, 0.0, {"event_name": "HitHeavy"})
 	ok = ok and _link(b, h, w, "HitLDone", "HitStaggerLight", "Idle", "finished", 25, 0.14)
 	ok = ok and _link(b, h, w, "HitHDone", "HitStaggerHeavy", "Idle", "finished", 25, 0.14)
+	ok = ok and _link(b, h, w, "NMStaggerRecoverSword", "NMStagger", "IdleSword", "event", 40, 0.20, 0.0, {"event_name": "NMRecoverSword"})
+	ok = ok and _link(b, h, w, "NMStaggerRecoverIdle", "NMStagger", "Idle", "event", 38, 0.20, 0.0, {"event_name": "NMRecoverIdle"})
 
 	# Overhead Lift, Carry & Vault-Wall Throw (V=Pickup, B=Throw)
 	for pk_src in loco_sources:
@@ -988,8 +971,27 @@ func _build_grand_history_and_v6() -> bool:
 	var mod_doc := {
 		"version": 6,
 		"kind": "Modifiers",
-		"order": ["nm_drive_grand", "nm_protect_grand"],
+		"order": ["nm_balance_grand", "nm_drive_grand", "nm_protect_grand"],
 		"modifiers": {
+			"nm_balance_grand": {
+				"type": "NM.ActiveBalance",
+				"version": 1,
+				"name": "Grand Active Balance",
+				"enabled": true,
+				"alpha": 1.0,
+				"rootBone": "Pelvis",
+				"states": ["NMStagger"],
+				"parameters": {
+					"stiffness": 58.0,
+					"damping": 6.5,
+					"maxTorque": 70.0,
+					"uprightTorque": 110.0,
+					"supportStiffness": 760.0,
+					"supportDamping": 92.0,
+					"footDrag": 2.4,
+					"gravityComp": 0.78,
+				},
+			},
 			"nm_drive_grand": {
 				"type": "NM.PoweredDrive",
 				"version": 1,

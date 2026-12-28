@@ -1,6 +1,27 @@
 {
   "kind": "Modifiers",
   "modifiers": {
+    "nm_balance_grand": {
+      "alpha": 1,
+      "enabled": true,
+      "name": "Grand Active Balance",
+      "parameters": {
+        "damping": 6.5,
+        "footDrag": 2.4,
+        "gravityComp": 0.78,
+        "maxTorque": 70,
+        "stiffness": 58,
+        "supportDamping": 92,
+        "supportStiffness": 760,
+        "uprightTorque": 110
+      },
+      "rootBone": "Pelvis",
+      "states": [
+        "NMStagger"
+      ],
+      "type": "NM.ActiveBalance",
+      "version": 1
+    },
     "nm_drive_grand": {
       "alpha": 1,
       "enabled": true,
@@ -37,6 +58,7 @@
     }
   },
   "order": [
+    "nm_balance_grand",
     "nm_drive_grand",
     "nm_protect_grand"
   ],

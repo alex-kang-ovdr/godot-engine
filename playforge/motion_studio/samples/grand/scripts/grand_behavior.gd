@@ -4,10 +4,9 @@ extends "res://addons/motion_studio/runtime/behavior_script.gd"
 # Grand Demo Behavior Script — Pure MotionStudio + NM Extension (no demo-only addon edits).
 # Features:
 #   - Back-to-wall cover docking (probe_surface_fan + orbit lock so character stays outward-facing)
-#   - GTA-style melee hit detection, stagger reactions (HitLight/HitHeavy), Euphoria ragdoll knockdown
+#   - Sword hit #1 triggers NM.ActiveBalance physical pushback (NMStagger), hit #2 collapses into ALS Ragdoll
 #   - Overhead lift, carry (Hand IK + damped Pelvis/Ribcage tracking), and parabolic throw into LowVaultBarrier
-#   - Autonomous Player Bot (BotRole=1) vs NPC AI (BotRole=2) sharing per-actor Dictionary state safely
-#   - Auto-loads Grand.modifiers.json on History presets (Grand.json) so NM.PoweredDrive + NM.Protect always run
+#   - Auto-loads Grand.modifiers.json on History presets (Grand.json) so NM.ActiveBalance + NM.PoweredDrive + NM.Protect always run
 
 const Codec := preload("res://addons/motion_studio/runtime/motion_v6_codec.gd")
 
@@ -26,23 +25,16 @@ const PHASE_STARTUP_END := 0.22
 const PHASE_ACTIVE_END := 0.38
 const PHASE_CHAIN_END := 0.65
 
-# Per-actor runtime state keyed by actor.get_instance_id() so shared script instances never collide.
+# Per-actor runtime state keyed by actor.get_instance_id(); cross-actor dicts are static so separate instances communicate.
 var _mod_checked := {}
 var _cover_yaw := {}
 var _swing_hit_done := {}
-var _pending_impulses := {}
+static var _pending_impulses := {}
 var _carrying := {}           # carrier_id -> victim_actor
 var _carry_thrown := {}       # carrier_id -> bool
-var _carry_exceptions := {}   # victim_id -> {"carrier": Node3D, "timer": float}
-var _thrown_lock := {}        # victim_id -> float (remaining seconds before bot recovery allowed)
-var _bot_cooldown := {}       # actor_id -> float
-var _bot_cover_timer := {}    # actor_id -> float
-var _bot_strafe_dir := {}     # actor_id -> float (-1 or +1)
-var _bot_strafe_timer := {}   # actor_id -> float
-var _bot_keys := {}           # actor_id -> Dictionary
-var _guard_slide := {}        # actor_id -> {"dir": Vector3, "speed": float, "timer": float, "dur": float}
-var _guard_timer := {}        # actor_id -> float
-var _bot_counter_ready := {}  # actor_id -> bool
+static var _carry_exceptions := {}   # victim_id -> {"carrier": Node3D, "timer": float}
+static var _thrown_lock := {}        # victim_id -> float (remaining seconds before recovery allowed)
+static var _nm_stagger_window := {}  # victim_id -> float (remaining seconds where next sword hit collapses into Ragdoll)
 var _mantle_ledge := {}       # actor_id -> {"edge": Vector3, "inward": Vector3, "right": Vector3, "top_y": float}
 
 func _aid(actor) -> int:
@@ -327,17 +319,41 @@ func _find_closest_hit_bone(attacker, opp, state_id: String) -> String:
 				best_bone = cand
 	return best_bone
 
-func _apply_pending_ragdoll_impulse(actor) -> void:
+func _apply_pending_ragdoll_impulse(actor, state_id: String) -> void:
 	var id := _aid(actor)
 	if not _pending_impulses.has(id):
 		return
 	if not ("physical" in actor) or actor.physical == null or actor.physical.bodies.is_empty():
 		return
 	var info: Dictionary = _pending_impulses[id]
+	if str(info.get("target_state", state_id)) != state_id:
+		return
 	_pending_impulses.erase(id)
-	var imp: Vector3 = info.get("vel", Vector3.ZERO)
 	var hit_bone: String = str(info.get("hit_bone", "Ribcage"))
 	var target_bone: String = hit_bone if actor.physical.bodies.has(hit_bone) else "Ribcage"
+	if str(info.get("kind", "knockdown")) == "nm_push":
+		var pdir: Vector3 = info.get("dir", Vector3.LEFT)
+		var pside: Vector3 = info.get("side", Vector3.FORWARD)
+		var push_map := {
+			"Pelvis": pdir * 50.0 + Vector3.UP * 2.0,
+			"Spine2": pdir * 34.0,
+			"Ribcage": pdir * 56.0 + pside * 12.0 + Vector3.UP * 5.0,
+			"Head": pdir * 12.0,
+			"LeftArmUpperarm": pdir * 10.0 + Vector3.UP * 4.0,
+			"RightArmUpperarm": pdir * 10.0 + Vector3.UP * 4.0,
+			"LeftLegThigh1": pdir * 22.0,
+			"RightLegThigh1": pdir * 22.0,
+			"LeftLegCalf": pdir * 11.0,
+			"RightLegCalf": pdir * 11.0,
+		}
+		for bk in push_map:
+			if actor.physical.bodies.has(bk):
+				var rb: RigidBody3D = actor.physical.bodies[bk]
+				if is_instance_valid(rb):
+					rb.apply_central_impulse(push_map[bk])
+		log_script(actor, "Grand: NM active-balance pushback on %s dir=%s" % [target_bone, str(pdir)])
+		return
+	var imp: Vector3 = info.get("vel", Vector3.ZERO)
 	for bk in ["Ribcage", "Spine2", "Pelvis", "Head", "LeftArmUpperarm", "RightArmUpperarm"]:
 		if actor.physical.bodies.has(bk):
 			var rb: RigidBody3D = actor.physical.bodies[bk]
@@ -349,17 +365,6 @@ func _apply_pending_ragdoll_impulse(actor) -> void:
 		set_var(actor, "RightArmInjured", injure_bone == "RightArmUpperarm")
 		actor.physical.set_chain_gain(injure_bone, 0.15)
 	log_script(actor, "Grand: Euphoria hit impulse on %s %s" % [target_bone, str(imp)])
-
-func _get_blade_segment(actor) -> Array:
-	if not is_instance_valid(actor) or not ("attachment_nodes" in actor):
-		return []
-	if not bool(get_var(actor, "WeaponDrawn", false)):
-		return []
-	var rec: Dictionary = actor.attachment_nodes.get("Broadsword", {})
-	var mount: Node3D = rec.get("mount") as Node3D
-	if not is_instance_valid(mount):
-		return []
-	return [mount.to_global(Vector3(0.0, 0.0, -0.08)), mount.to_global(Vector3(0.0, 0.0, -1.10))]
 
 func _tick_mantle_hand_ik(actor, state_id: String) -> void:
 	if bool(get_var(actor, "CarryingBody", false)):
@@ -407,35 +412,6 @@ func _tick_mantle_hand_ik(actor, state_id: String) -> void:
 	set_var(actor, "RightHandTargetY", clampf(r_tgt.y, -1.0, 3.0))
 	set_var(actor, "RightHandTargetZ", clampf(r_tgt.z, -2.0, 2.0))
 
-func _start_slide(actor, dir_vec: Vector3, speed: float, dur: float) -> void:
-	var d := Vector3(dir_vec.x, 0.0, dir_vec.z)
-	if d.length_squared() < 0.0001:
-		return
-	_guard_slide[_aid(actor)] = {"dir": d.normalized(), "speed": speed, "timer": dur, "dur": maxf(0.05, dur)}
-
-func _tick_sword_guard(actor, state_id: String, dt: float) -> void:
-	if state_id != "SwordGuard" or bool(get_var(actor, "CarryingBody", false)):
-		return
-	var rig := _find_skeleton(actor)
-	if not is_instance_valid(rig):
-		return
-	var actor3 := actor as Node3D
-	var fwd := -actor3.global_basis.z
-	var side := actor3.global_basis.x
-	var r_world := actor3.global_position + Vector3.UP * 1.40 + fwd * 0.42 + side * 0.06
-	var l_world := actor3.global_position + Vector3.UP * 1.24 + fwd * 0.34 - side * 0.06
-	var r_loc := rig.to_local(r_world)
-	var l_loc := rig.to_local(l_world)
-	set_var(actor, "HandIkOn", true)
-	set_var(actor, "HandIkWeight", 0.85)
-	set_var(actor, "RightHandTargetX", clampf(r_loc.x, -2.0, 2.0))
-	set_var(actor, "RightHandTargetY", clampf(r_loc.y, -1.0, 3.0))
-	set_var(actor, "RightHandTargetZ", clampf(r_loc.z, -2.0, 2.0))
-	set_var(actor, "LeftHandTargetX", clampf(l_loc.x, -2.0, 2.0))
-	set_var(actor, "LeftHandTargetY", clampf(l_loc.y, -1.0, 3.0))
-	set_var(actor, "LeftHandTargetZ", clampf(l_loc.z, -2.0, 2.0))
-	var _unused_dt := dt
-
 func _check_melee_hit(actor, state_id: String) -> void:
 	if not (state_id in MELEE_STATES):
 		return
@@ -462,7 +438,7 @@ func _check_melee_hit(actor, state_id: String) -> void:
 	var to_opp := opp.global_position - actor3.global_position
 	to_opp.y = 0.0
 	var dist := to_opp.length()
-	var reach := 2.25 if state_id in SWORD_ATTACK_STATES else 1.60
+	var reach := 2.35 if state_id in SWORD_ATTACK_STATES else 1.60
 	if dist < 0.05 or dist > reach:
 		return
 	var hit_dir := to_opp / dist
@@ -474,61 +450,18 @@ func _check_melee_hit(actor, state_id: String) -> void:
 		return
 	_swing_hit_done[id] = true
 	var opp_st := str(opp.state)
-	var opp_guarding := (opp_st == "SwordGuard")
-	var opp_swinging := (opp_st in SWORD_ATTACK_STATES) and bool(get_var(opp, "WeaponDrawn", false))
-
-	# Kendo blade-to-blade clash / guard / guard-break resolution
-	if state_id in SWORD_ATTACK_STATES and (opp_guarding or opp_swinging):
-		var clash_pt := (actor3.global_position + opp.global_position) * 0.5 + Vector3.UP * 1.32
-		var seg_a := _get_blade_segment(actor)
-		var seg_b := _get_blade_segment(opp)
-		if seg_a.size() == 2 and seg_b.size() == 2:
-			var cp := Geometry3D.get_closest_points_between_segments(seg_a[0], seg_a[1], seg_b[0], seg_b[1])
-			clash_pt = (cp[0] + cp[1]) * 0.5
-		var def_stam := float(get_var(opp, "Stamina", 100.0))
-		opp.rotation.y = atan2(hit_dir.x, hit_dir.z)
-		if "orbit" in opp:
-			opp.orbit = opp.rotation.y
-		if opp_guarding and def_stam <= 25.0:
-			# Guard Break (Kendo mode == 2): long pushback slide + HitStaggerHeavy
-			_adjust_stamina(opp, -25.0)
-			_start_slide(opp, hit_dir, 7.6, 0.45)
-			opp.velocity += hit_dir * 5.2
-			apply_hit_reaction(opp, "Ribcage", hit_dir * 9.5 + Vector3.UP * 2.2, 1.35)
-			if "active_camera_shake" in actor and not bool(actor.suppress_camera):
-				actor.active_camera_shake = 0.42
-			fire_event(opp, "HitHeavy")
-			log_script(actor, "Grand: GUARD BREAK (%s -> %s)" % [state_id, opp.name])
-			return
-		# Steel-on-steel Parry / Mutual Clash (Kendo mode == 1): mutual recoil + pushback + counter window
-		_adjust_stamina(opp, -22.0)
-		_start_slide(actor, -hit_dir, 3.2, 0.20)
-		_start_slide(opp, hit_dir, 4.8, 0.22)
-		actor3.velocity += -hit_dir * 2.5
-		opp.velocity += hit_dir * 3.8
-		_apply_torso_impulse(actor, -4.5)
-		apply_hit_reaction(opp, "RightArmUpperarm", hit_dir * 5.2 + Vector3.UP * 1.2, 0.80)
-		_bot_counter_ready[_aid(opp)] = true
-		if "active_camera_shake" in actor and not bool(actor.suppress_camera):
-			actor.active_camera_shake = 0.28
-		_swing_hit_done[_aid(opp)] = true
-		fire_event(opp, "BladeClash")
-		fire_event(actor, "BladeClash")
-		log_script(actor, "Grand: BLADE CLASH (%s <-> %s @ %s)" % [state_id, opp_st, str(clash_pt)])
-		return
-
-	var dmg := 34.0 if state_id == "SwordExtend" else (28.0 if state_id == "SwordAttack" else 16.0)
+	var dmg := 40.0 if state_id in SWORD_ATTACK_STATES else 16.0
 	var hp_after := clampf(float(get_var(opp, "HP", 100.0)) - dmg, 0.0, 100.0)
 	set_var(opp, "HP", hp_after)
 	var local_hit := opp.global_basis.inverse() * (-hit_dir)
 	set_var(opp, "HitReactionDir", clampf(rad_to_deg(atan2(local_hit.x, -local_hit.z)), -180.0, 180.0))
 	if "active_camera_shake" in actor and not bool(actor.suppress_camera):
 		actor.active_camera_shake = 0.40
-	var opp_staggered := opp_st in ["HitStaggerLight", "HitStaggerHeavy"]
-	# Orient victim roughly toward impact for crisp GTA knockback stagger
-	opp.rotation.y = atan2(hit_dir.x, hit_dir.z)
-	if "orbit" in opp:
-		opp.orbit = opp.rotation.y
+	var opp_staggered := (opp_st in ["HitStaggerLight", "HitStaggerHeavy", "NMStagger"]) or _nm_stagger_window.has(_aid(opp))
+	if opp_st != "NMStagger":
+		opp.rotation.y = atan2(hit_dir.x, hit_dir.z)
+		if "orbit" in opp:
+			opp.orbit = opp.rotation.y
 	var hit_bone := _find_closest_hit_bone(actor, opp, state_id)
 	var injure_bone := "LeftArmUpperarm" if "Left" in hit_bone else "RightArmUpperarm"
 	if state_id in ["MeleeKick", "WallPush"] and hp_after > 45.0 and not opp_staggered:
@@ -538,18 +471,24 @@ func _check_melee_hit(actor, state_id: String) -> void:
 		apply_hit_reaction(opp, hit_bone, hit_dir * 7.5 + Vector3.UP * 1.5, 1.0)
 		fire_event(opp, "HitLight")
 		log_script(actor, "Grand: HIT Light (%s -> %s bone=%s hp=%.0f)" % [state_id, opp.name, hit_bone, hp_after])
-	elif state_id == "SwordAttack" and hp_after > 40.0 and not opp_staggered:
-		var slash_imp: Vector3 = hit_dir * 9.5 + actor3.global_basis.x * 5.0 + Vector3.UP * 2.0
-		opp.velocity += hit_dir * 5.8
-		if "modifier" in opp and is_instance_valid(opp.modifier):
-			opp.modifier.impulse(-6.5)
-		apply_hit_reaction(opp, hit_bone, slash_imp, 1.25)
-		fire_event(opp, "HitHeavy")
-		log_script(actor, "Grand: HIT Heavy (%s -> %s bone=%s hp=%.0f)" % [state_id, opp.name, hit_bone, hp_after])
+	elif state_id in SWORD_ATTACK_STATES and hp_after > 45.0 and not opp_staggered:
+		_nm_stagger_window[_aid(opp)] = 3.5
+		_pending_impulses[_aid(opp)] = {
+			"target_state": "NMStagger",
+			"kind": "nm_push",
+			"dir": hit_dir,
+			"side": actor3.global_basis.x,
+			"hit_bone": hit_bone,
+		}
+		fire_event(opp, "HitNMPush")
+		log_script(actor, "Grand: HIT NM Pushback (%s -> %s bone=%s hp=%.0f)" % [state_id, opp.name, hit_bone, hp_after])
 	else:
+		_nm_stagger_window.erase(_aid(opp))
 		apply_hit_reaction(opp, hit_bone, hit_dir * 11.0 + Vector3.UP * 2.0, 1.3)
 		_pending_impulses[_aid(opp)] = {
-			"vel": hit_dir * 42.0 + Vector3.UP * 14.0,
+			"target_state": "Ragdoll",
+			"kind": "knockdown",
+			"vel": hit_dir * 46.0 + Vector3.UP * 14.0,
 			"hit_bone": hit_bone,
 			"injure_bone": injure_bone,
 			"arm_injury": true,
@@ -693,17 +632,12 @@ func _step_overhead_carry(actor, state_id: String) -> void:
 
 func _tick_housekeeping(actor, dt: float) -> void:
 	var id := _aid(actor)
-	if _guard_slide.has(id):
-		var sl: Dictionary = _guard_slide[id]
-		var srem := float(sl.get("timer", 0.0)) - dt
-		if srem <= 0.0:
-			_guard_slide.erase(id)
+	if _nm_stagger_window.has(id):
+		var sw := float(_nm_stagger_window[id]) - dt
+		if sw <= 0.0:
+			_nm_stagger_window.erase(id)
 		else:
-			sl["timer"] = srem
-			var u := srem / maxf(0.05, float(sl.get("dur", 0.2)))
-			var svec: Vector3 = sl["dir"] * float(sl["speed"]) * u
-			actor.velocity.x = svec.x
-			actor.velocity.z = svec.z
+			_nm_stagger_window[id] = sw
 	if _thrown_lock.has(id):
 		var rem := float(_thrown_lock[id]) - dt
 		if rem <= 0.0:
@@ -723,196 +657,6 @@ func _tick_housekeeping(actor, dt: float) -> void:
 			_carry_exceptions.erase(id)
 		else:
 			entry["timer"] = rem
-
-func _bot_set_keys(actor, want: Dictionary) -> void:
-	var id := _aid(actor)
-	var prev: Dictionary = _bot_keys.get(id, {})
-	for k in ["W", "A", "S", "D", "Shift", "Ctrl", "X"]:
-		var down := bool(want.get(k, false))
-		if down != bool(prev.get(k, false)):
-			actor.set_key(k, down)
-	_bot_keys[id] = want
-
-func _step_bot_ai(actor, state_id: String, dt: float) -> void:
-	var role := int(get_var(actor, "BotRole", 0))
-	if role != 1 and role != 2:
-		return
-	var opp := _find_opponent(actor)
-	if not is_instance_valid(opp):
-		_bot_set_keys(actor, {})
-		return
-	var id := _aid(actor)
-	var cd := maxf(0.0, float(_bot_cooldown.get(id, 0.0)) - dt)
-	_bot_cooldown[id] = cd
-	var st_t := maxf(0.0, float(_bot_strafe_timer.get(id, 0.0)) - dt)
-	if st_t <= 0.0:
-		_bot_strafe_dir[id] = -1.0 if float(_bot_strafe_dir.get(id, 1.0)) > 0.0 else 1.0
-		st_t = 1.2
-	_bot_strafe_timer[id] = st_t
-	var want := {}
-
-	var actor3 := actor as Node3D
-	# 1. Ragdoll state: dangle if carried; otherwise recover cleanly once settled
-	if state_id == "Ragdoll":
-		if not bool(get_var(actor, "IsBeingCarried", false)) and not _thrown_lock.has(id):
-			if float(actor.state_time) > 1.35 and actor.physical != null and is_instance_valid(actor.physical.anchor):
-				var anc: RigidBody3D = actor.physical.anchor
-				var py: float = anc.global_position.y
-				var spd: float = anc.linear_velocity.length()
-				if py <= 0.92 and spd < 0.95:
-					want["X"] = true
-		_bot_set_keys(actor, want)
-		return
-
-	# 2. Carrying downed opponent: march to LowVaultBarrier and hurl them into/over it
-	if bool(get_var(actor, "CarryingBody", false)):
-		var wall := _find_stage_node(actor, "LowVaultBarrier")
-		if is_instance_valid(wall):
-			var to_w: Vector3 = wall.global_position - actor3.global_position
-			to_w.y = 0.0
-			var wdist: float = to_w.length()
-			if wdist > 0.05:
-				var wdir: Vector3 = to_w / wdist
-				var target_yaw := atan2(-wdir.x, -wdir.z)
-				actor.orbit = lerp_angle(float(actor.orbit), target_yaw, 1.0 - exp(-dt * 8.0))
-				var fwd: Vector3 = -actor3.global_basis.z
-				fwd.y = 0.0
-				if wdist > 1.95:
-					want["W"] = true
-				elif state_id in ["CarryIdle", "CarryWalk"] and fwd.normalized().dot(wdir) > 0.80 and cd <= 0.0:
-					fire_event(actor, "ThrowBody")
-					_bot_cooldown[id] = 0.65
-		elif state_id in ["CarryIdle", "CarryWalk"] and cd <= 0.0:
-			fire_event(actor, "ThrowBody")
-			_bot_cooldown[id] = 0.65
-		_bot_set_keys(actor, want)
-		return
-
-	# 3. Tactical cover breather
-	if state_id in COVER_STATES:
-		var cov_t := maxf(0.0, float(_bot_cover_timer.get(id, 0.0)) - dt)
-		_bot_cover_timer[id] = cov_t
-		if cov_t <= 0.0 and state_id in ["InCover", "InCoverIdle", "CoverStanding", "CoverStandingIdle"] and cd <= 0.0:
-			fire_event(actor, "ToggleCover")
-			_bot_cooldown[id] = 0.8
-		_bot_set_keys(actor, want)
-		return
-
-	var to_opp: Vector3 = opp.global_position - actor3.global_position
-	to_opp.y = 0.0
-	var dist: float = to_opp.length()
-	var dir_to: Vector3 = to_opp / dist if dist > 0.05 else Vector3.FORWARD
-	var target_yaw := atan2(-dir_to.x, -dir_to.z)
-	if not (state_id in ["IntoCover", "InCover", "InCoverIdle", "InCoverWalk"]):
-		actor.orbit = lerp_angle(float(actor.orbit), target_yaw, 1.0 - exp(-dt * 9.0))
-		if "face_view" in actor:
-			actor.face_view = true
-
-	# 4. Player Bot signature move: pick up downed NPC overhead & carry to vault wall!
-	if str(opp.state) == "Ragdoll":
-		if role == 1 and not bool(get_var(opp, "IsBeingCarried", false)) and not _thrown_lock.has(_aid(opp)) and float(opp.state_time) >= 0.55:
-			if dist > 1.35:
-				want["W"] = true
-				if dist > 2.2:
-					want["Shift"] = true
-			elif state_id in ["Idle", "IdleSword", "Walk", "Run", "Strafe"] and cd <= 0.0:
-				fire_event(actor, "PickupBody")
-				_bot_cooldown[id] = 0.75
-		else:
-			# Circle-strafe menacingly while opponent recovers or is mid-air
-			want["A" if float(_bot_strafe_dir.get(id, 1.0)) < 0.0 else "D"] = (dist > 2.0)
-		_bot_set_keys(actor, want)
-		return
-
-	# 5. Kendo duel: both combatants draw swords early so sparring showcases blade clashes & parries
-	if not bool(get_var(actor, "WeaponDrawn", false)) and state_id == "Idle" and cd <= 0.0 and dist > 1.25:
-		fire_event(actor, "WeaponToggle")
-		_bot_cooldown[id] = 0.50
-		_bot_set_keys(actor, want)
-		return
-
-	# 5b. Active SwordGuard hold & immediate counter-slash after BladeClash
-	if state_id == "SwordGuard":
-		var gt := maxf(0.0, float(_guard_timer.get(id, 0.0)) - dt)
-		_guard_timer[id] = gt
-		var opp_atk := str(opp.state) in SWORD_ATTACK_STATES
-		if gt <= 0.0 and not opp_atk and cd <= 0.0:
-			if dist <= 2.45:
-				fire_event(actor, "HeavyAttack")
-				_bot_cooldown[id] = 0.45
-			else:
-				fire_event(actor, "GuardRelease")
-				_bot_cooldown[id] = 0.25
-		_bot_set_keys(actor, want)
-		return
-
-	if state_id == "GuardClash":
-		if bool(_bot_counter_ready.get(id, false)) and float(actor.state_time) >= 0.14 and cd <= 0.0 and dist <= 2.45:
-			_bot_counter_ready[id] = false
-			fire_event(actor, "HeavyAttack")
-			_bot_cooldown[id] = 0.42
-		_bot_set_keys(actor, want)
-		return
-
-	# 6. Chain cancels inside active melee combos (Phase 2 = HitConfirm/Chain)
-	if state_id in ["MeleeKick", "SwordAttack", "SwordExtend"]:
-		var phase := int(get_var(actor, "CancelPhase", 0))
-		if phase == 2 and cd <= 0.0 and dist <= 2.35:
-			if state_id == "MeleeKick":
-				fire_event(actor, "HeavyAttack")
-			elif state_id == "SwordAttack":
-				fire_event(actor, "ChainExtend")
-			_bot_cooldown[id] = 0.25
-		_bot_set_keys(actor, want)
-		return
-
-	# 7. Low stamina tactical retreat to CoverWall
-	var stam := float(get_var(actor, "Stamina", 100.0))
-	if stam < 30.0 and state_id in ["Idle", "IdleSword", "Walk", "Run"]:
-		var wall := _find_stage_node(actor, "CoverWall")
-		if is_instance_valid(wall):
-			var wvec: Vector3 = wall.global_position - actor3.global_position
-			wvec.y = 0.0
-			if wvec.length() < 4.5:
-				var wyaw := atan2(-wvec.x, -wvec.z)
-				actor.orbit = lerp_angle(float(actor.orbit), wyaw, 1.0 - exp(-dt * 9.0))
-				if wvec.length() > 1.7:
-					want["W"] = true
-					want["Shift"] = true
-				elif cd <= 0.0:
-					fire_event(actor, "ToggleCover")
-					_bot_cover_timer[id] = 1.4
-					_bot_cooldown[id] = 0.6
-				_bot_set_keys(actor, want)
-				return
-
-	# 8. Standing vs Standing Kendo spacing, parry guard, and sword combo exchanges
-	if dist > 2.35:
-		want["W"] = true
-		if dist > 4.2:
-			want["Shift"] = true
-	elif dist > 1.70:
-		want["W"] = true
-		want["A" if float(_bot_strafe_dir.get(id, 1.0)) < 0.0 else "D"] = true
-	else:
-		var opp_sword_startup := (str(opp.state) in SWORD_ATTACK_STATES) and int(get_var(opp, "CancelPhase", 0)) == 0
-		if opp_sword_startup and bool(get_var(actor, "WeaponDrawn", false)) and cd <= 0.0 and state_id in ["Idle", "IdleSword", "Walk", "Run", "Strafe"]:
-			fire_event(actor, "GuardParry")
-			_guard_timer[id] = 0.45
-			_bot_cooldown[id] = 0.30
-		elif cd <= 0.0 and state_id in ["Idle", "IdleSword", "Walk", "Run", "RunSprint", "Strafe"]:
-			if bool(get_var(actor, "WeaponDrawn", false)):
-				var roll := int(actor.tick + role * 3) % 10
-				if roll < 7:
-					fire_event(actor, "HeavyAttack")
-				elif roll < 9:
-					fire_event(actor, "LightAttack")
-				else:
-					fire_event(actor, "Shove")
-			else:
-				fire_event(actor, "LightAttack")
-			_bot_cooldown[id] = 0.46 if role == 1 else 0.56
-	_bot_set_keys(actor, want)
 
 func on_activate(actor, state_id: String) -> void:
 	if not is_instance_valid(actor):
@@ -939,14 +683,6 @@ func on_activate(actor, state_id: String) -> void:
 		_adjust_stamina(actor, -18.0)
 		_apply_torso_impulse(actor, 3.4)
 		set_var(actor, "CancelPhase", 0)
-	elif state_id == "SwordGuard":
-		set_var(actor, "WeaponDrawn", true)
-		set_var(actor, "WeaponType", 1)
-		_guard_timer[id] = 0.55
-	elif state_id == "GuardClash":
-		set_var(actor, "WeaponDrawn", true)
-		set_var(actor, "WeaponType", 1)
-		_apply_torso_impulse(actor, -4.0)
 	elif state_id == "RunDiveRoll":
 		_adjust_stamina(actor, -12.0)
 		set_var(actor, "CoverCrouched", false)
@@ -989,12 +725,20 @@ func on_activate(actor, state_id: String) -> void:
 		set_var(actor, "FallTime", 0.0)
 		set_var(actor, "HardLandReady", false)
 		_update_right_foot_forward(actor)
+	elif state_id == "NMStagger":
+		set_var(actor, "CancelPhase", 0)
+		set_var(actor, "Airborne", false)
+		set_var(actor, "DockingActive", false)
+		if _carrying.has(id):
+			_release_carried_body(actor, false)
 	elif state_id == "Ragdoll":
 		set_var(actor, "CancelPhase", 0)
 		set_var(actor, "Airborne", false)
 		set_var(actor, "DockingActive", false)
 		if _carrying.has(id):
 			_release_carried_body(actor, false)
+		if ("physical" in actor) and actor.physical != null and not actor.physical.bodies.is_empty():
+			_apply_pending_ragdoll_impulse(actor, "Ragdoll")
 	log_script(actor, "on_activate(%s)" % state_id)
 
 func on_pre_update(actor, state_id: String, dt: float) -> void:
@@ -1017,21 +761,26 @@ func on_pre_update(actor, state_id: String, dt: float) -> void:
 		var ft := float(get_var(actor, "FallTime", 0.0)) + dt
 		set_var(actor, "FallTime", ft)
 		set_var(actor, "HardLandReady", ft > 0.55)
+	elif state_id == "NMStagger":
+		_apply_pending_ragdoll_impulse(actor, "NMStagger")
+		var h_spd := 0.0
+		if ("physical" in actor) and actor.physical != null and is_instance_valid(actor.physical.anchor):
+			var av: Vector3 = actor.physical.anchor.linear_velocity
+			h_spd = Vector2(av.x, av.z).length()
+		if (float(actor.state_time) >= 1.05 and h_spd < 0.55) or float(actor.state_time) >= 1.65:
+			fire_event(actor, "NMRecoverSword" if bool(get_var(actor, "WeaponDrawn", false)) else "NMRecoverIdle")
 	elif state_id == "Ragdoll":
 		_sync_arm_injury_gain(actor)
-		_apply_pending_ragdoll_impulse(actor)
+		_apply_pending_ragdoll_impulse(actor, "Ragdoll")
 		# ALS-inspired velocity-mapped active drive (0..10 m/s): brace while moving fast, settle softly on floor
 		if ("physical" in actor) and actor.physical != null and is_instance_valid(actor.physical.anchor) and not bool(get_var(actor, "IsBeingCarried", false)):
 			var rspd: float = actor.physical.anchor.linear_velocity.length()
 			actor.physical.drive_strength = clampf(remap(rspd, 0.15, 10.0, 0.15, 1.25), 0.15, 1.25)
 	elif state_id in CARRY_STATES:
 		_step_overhead_carry(actor, state_id)
-	elif state_id == "SwordGuard":
-		_tick_sword_guard(actor, state_id, dt)
 	elif state_id in ["VaultWall", "ClimbUp"]:
 		_tick_mantle_hand_ik(actor, state_id)
 	_check_melee_hit(actor, state_id)
-	_step_bot_ai(actor, state_id, dt)
 
 func on_generate(actor, state_id: String, _dt: float) -> void:
 	if not is_instance_valid(actor):
@@ -1060,19 +809,6 @@ func on_handle_event(actor, state_id: String, event_name: String) -> bool:
 			elif ("physical" in actor) and actor.physical != null and actor.physical.bone_gains.has("RightArmUpperarm"):
 				actor.physical.clear_bone_gains()
 			log_script(actor, "Grand: ToggleArmInjury -> injured=%s (%s)" % [str(injured), state_id])
-			return true
-		"ToggleBotDemo":
-			var cur_role := int(get_var(actor, "BotRole", 0))
-			var next_role := 0 if cur_role > 0 else 1
-			set_var(actor, "BotRole", next_role)
-			var opp := _find_opponent(actor)
-			if is_instance_valid(opp):
-				set_var(opp, "BotRole", 0 if next_role == 0 else 2)
-			if next_role == 0:
-				_bot_set_keys(actor, {})
-				if is_instance_valid(opp):
-					_bot_set_keys(opp, {})
-			log_script(actor, "Grand: ToggleBotDemo -> role=%d" % next_role)
 			return true
 		"ToggleCover":
 			var crouched := not bool(get_var(actor, "CoverCrouched", true))
@@ -1111,6 +847,3 @@ func on_deactivate(actor, state_id: String) -> void:
 			set_var(actor, "HandIkWeight", 0.0)
 	if state_id == "ThrowBody" and _carrying.has(_aid(actor)):
 		_release_carried_body(actor, true)
-	if state_id == "SwordGuard" and not bool(get_var(actor, "CarryingBody", false)):
-		set_var(actor, "HandIkOn", false)
-		set_var(actor, "HandIkWeight", 0.0)

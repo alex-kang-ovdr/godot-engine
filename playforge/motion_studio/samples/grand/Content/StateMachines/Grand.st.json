@@ -45,7 +45,6 @@
     "ArchetypeStyle": "int",
     "AttackDirection": "int",
     "BalanceError": "float",
-    "BotRole": "int",
     "CancelPhase": "int",
     "CarryingBody": "bool",
     "ComboStep": "int",
@@ -277,23 +276,6 @@
       "playback": {
         "launch": 0,
         "loop": true,
-        "speed": -1
-      }
-    },
-    "GuardClash": {
-      "group": "MeleeCombat",
-      "mode": "once",
-      "name": "Guard Clash / Recoil",
-      "physics": {
-        "gravity": 9.8,
-        "launch": 0,
-        "mode": "once",
-        "speed": 0
-      },
-      "playback": {
-        "clip_speed": 1.65,
-        "launch": 0,
-        "loop": false,
         "speed": -1
       }
     },
@@ -686,6 +668,27 @@
       "playback": {
         "launch": 0,
         "loop": false,
+        "speed": -1
+      }
+    },
+    "NMStagger": {
+      "group": "PhysicsRagdoll",
+      "mode": "ragdoll",
+      "name": "NMStagger",
+      "physics": {
+        "ccd": true,
+        "damping": 3.2,
+        "drive": 1,
+        "friction": 0.25,
+        "gravity": 9.8,
+        "keep_attachments": true,
+        "launch": 0,
+        "mode": "ragdoll",
+        "speed": 0
+      },
+      "playback": {
+        "launch": 0,
+        "loop": true,
         "speed": -1
       }
     },
@@ -1248,22 +1251,6 @@
         "speed": -1
       }
     },
-    "SwordGuard": {
-      "group": "MeleeCombat",
-      "mode": "motion",
-      "name": "Sword Guard (Kendo)",
-      "physics": {
-        "gravity": 9.8,
-        "launch": 0,
-        "mode": "motion",
-        "speed": 1
-      },
-      "playback": {
-        "launch": 0,
-        "loop": true,
-        "speed": -1
-      }
-    },
     "SwordSheath": {
       "enterEvent": "WeaponSheath",
       "exitEvent": "SwordSheathed",
@@ -1474,8 +1461,6 @@
     "ToggleArmInjuryEv",
     "ToggleArmInjurySwEv",
     "ToggleArmInjuryRagEv",
-    "ToggleBotDemoEv",
-    "ToggleBotDemoSwEv",
     "DrawSwordEv",
     "DrawDone",
     "SheathSwordEv",
@@ -1584,74 +1569,73 @@
     "SwordExtend_RecWalk",
     "SwordExtend_RecCover",
     "SwordExtend_Done",
-    "Guard_Idle",
-    "Guard_IdleSword",
-    "Guard_Walk",
-    "Guard_Run",
-    "Guard_RunSprint",
-    "Guard_Strafe",
-    "GuardRec_MeleeKick",
-    "GuardRec_SwordAttack",
-    "GuardRec_SwordExtend",
-    "GuardRel",
-    "GuardMoveWalk",
-    "GuardMoveRun",
-    "GuardCounterH",
-    "GuardCounterL",
-    "Clash_SwordGuard",
-    "Clash_SwordAttack",
-    "Clash_SwordExtend",
-    "ClashDone",
-    "ClashCounter",
     "CollapseSensor",
     "ImpactRagdollEv",
     "HitL_Idle",
     "HitH_Idle",
+    "HitNM_Idle",
     "HitL_IdleSword",
     "HitH_IdleSword",
+    "HitNM_IdleSword",
     "HitL_LookAround",
     "HitH_LookAround",
+    "HitNM_LookAround",
     "HitL_Walk",
     "HitH_Walk",
+    "HitNM_Walk",
     "HitL_Run",
     "HitH_Run",
+    "HitNM_Run",
     "HitL_RunSprint",
     "HitH_RunSprint",
+    "HitNM_RunSprint",
     "HitL_Strafe",
     "HitH_Strafe",
+    "HitNM_Strafe",
     "HitL_RunToIdle",
     "HitH_RunToIdle",
+    "HitNM_RunToIdle",
     "HitL_IntoCover",
     "HitH_IntoCover",
+    "HitNM_IntoCover",
     "HitL_InCover",
     "HitH_InCover",
+    "HitNM_InCover",
     "HitL_CoverStanding",
     "HitH_CoverStanding",
+    "HitNM_CoverStanding",
     "HitL_MeleeKick",
     "HitH_MeleeKick",
+    "HitNM_MeleeKick",
     "HitL_SwordAttack",
     "HitH_SwordAttack",
+    "HitNM_SwordAttack",
     "HitL_SwordExtend",
     "HitH_SwordExtend",
-    "HitL_SwordGuard",
-    "HitH_SwordGuard",
-    "HitL_GuardClash",
-    "HitH_GuardClash",
+    "HitNM_SwordExtend",
     "HitL_WallPush",
     "HitH_WallPush",
+    "HitNM_WallPush",
     "HitL_CarryIdle",
     "HitH_CarryIdle",
+    "HitNM_CarryIdle",
     "HitL_CarryWalk",
     "HitH_CarryWalk",
+    "HitNM_CarryWalk",
     "HitL_PickupBody",
     "HitH_PickupBody",
+    "HitNM_PickupBody",
     "HitL_SwordDraw",
     "HitH_SwordDraw",
+    "HitNM_SwordDraw",
     "HitL_SwordSheath",
     "HitH_SwordSheath",
+    "HitNM_SwordSheath",
     "HitL_EscalateH",
     "HitLDone",
     "HitHDone",
+    "NMStaggerRecoverSword",
+    "NMStaggerRecoverIdle",
     "Pick_Idle",
     "Pick_IdleSword",
     "Pick_LookAround",
@@ -1783,47 +1767,6 @@
       "from": "CarryWalk",
       "priority": 85,
       "to": "ThrowBody",
-      "when": "event"
-    },
-    "ClashCounter": {
-      "blendMs": 60,
-      "eventName": "HeavyAttack",
-      "from": "GuardClash",
-      "priority": 78,
-      "to": "SwordAttack",
-      "triggerEnter": 0.35,
-      "triggerNormalized": true,
-      "when": "event"
-    },
-    "ClashDone": {
-      "blendMs": 120,
-      "from": "GuardClash",
-      "priority": 25,
-      "to": "IdleSword",
-      "when": "finished"
-    },
-    "Clash_SwordAttack": {
-      "blendMs": 40,
-      "eventName": "BladeClash",
-      "from": "SwordAttack",
-      "priority": 89,
-      "to": "GuardClash",
-      "when": "event"
-    },
-    "Clash_SwordExtend": {
-      "blendMs": 40,
-      "eventName": "BladeClash",
-      "from": "SwordExtend",
-      "priority": 89,
-      "to": "GuardClash",
-      "when": "event"
-    },
-    "Clash_SwordGuard": {
-      "blendMs": 40,
-      "eventName": "BladeClash",
-      "from": "SwordGuard",
-      "priority": 89,
-      "to": "GuardClash",
       "when": "event"
     },
     "ClimbEv": {
@@ -2049,123 +1992,6 @@
       "to": "LandStop",
       "when": "landed"
     },
-    "GuardCounterH": {
-      "blendMs": 60,
-      "eventName": "HeavyAttack",
-      "from": "SwordGuard",
-      "priority": 75,
-      "to": "SwordAttack",
-      "when": "event"
-    },
-    "GuardCounterL": {
-      "blendMs": 60,
-      "eventName": "LightAttack",
-      "from": "SwordGuard",
-      "priority": 74,
-      "to": "MeleeKick",
-      "when": "event"
-    },
-    "GuardMoveRun": {
-      "blendMs": 120,
-      "from": "SwordGuard",
-      "priority": 30,
-      "to": "Run",
-      "when": "running"
-    },
-    "GuardMoveWalk": {
-      "blendMs": 120,
-      "from": "SwordGuard",
-      "priority": 30,
-      "to": "Walk",
-      "when": "walking"
-    },
-    "GuardRec_MeleeKick": {
-      "blendMs": 80,
-      "eventName": "GuardParry",
-      "from": "MeleeKick",
-      "priority": 76,
-      "to": "SwordGuard",
-      "triggerEnter": 0.65,
-      "triggerNormalized": true,
-      "when": "event"
-    },
-    "GuardRec_SwordAttack": {
-      "blendMs": 80,
-      "eventName": "GuardParry",
-      "from": "SwordAttack",
-      "priority": 76,
-      "to": "SwordGuard",
-      "triggerEnter": 0.65,
-      "triggerNormalized": true,
-      "when": "event"
-    },
-    "GuardRec_SwordExtend": {
-      "blendMs": 80,
-      "eventName": "GuardParry",
-      "from": "SwordExtend",
-      "priority": 76,
-      "to": "SwordGuard",
-      "triggerEnter": 0.65,
-      "triggerNormalized": true,
-      "when": "event"
-    },
-    "GuardRel": {
-      "blendMs": 100,
-      "eventName": "GuardRelease",
-      "from": "SwordGuard",
-      "priority": 65,
-      "to": "IdleSword",
-      "when": "event"
-    },
-    "Guard_Idle": {
-      "blendMs": 80,
-      "eventName": "GuardParry",
-      "from": "Idle",
-      "key": "I",
-      "priority": 70,
-      "to": "SwordGuard",
-      "when": "event"
-    },
-    "Guard_IdleSword": {
-      "blendMs": 80,
-      "eventName": "GuardParry",
-      "from": "IdleSword",
-      "priority": 70,
-      "to": "SwordGuard",
-      "when": "event"
-    },
-    "Guard_Run": {
-      "blendMs": 80,
-      "eventName": "GuardParry",
-      "from": "Run",
-      "priority": 70,
-      "to": "SwordGuard",
-      "when": "event"
-    },
-    "Guard_RunSprint": {
-      "blendMs": 80,
-      "eventName": "GuardParry",
-      "from": "RunSprint",
-      "priority": 70,
-      "to": "SwordGuard",
-      "when": "event"
-    },
-    "Guard_Strafe": {
-      "blendMs": 80,
-      "eventName": "GuardParry",
-      "from": "Strafe",
-      "priority": 70,
-      "to": "SwordGuard",
-      "when": "event"
-    },
-    "Guard_Walk": {
-      "blendMs": 80,
-      "eventName": "GuardParry",
-      "from": "Walk",
-      "priority": 70,
-      "to": "SwordGuard",
-      "when": "event"
-    },
     "HighLedge_Idle": {
       "blendMs": 100,
       "from": "Idle",
@@ -2235,14 +2061,6 @@
       "blendMs": 60,
       "eventName": "HitHeavy",
       "from": "CoverStanding",
-      "priority": 88,
-      "to": "HitStaggerHeavy",
-      "when": "event"
-    },
-    "HitH_GuardClash": {
-      "blendMs": 60,
-      "eventName": "HitHeavy",
-      "from": "GuardClash",
       "priority": 88,
       "to": "HitStaggerHeavy",
       "when": "event"
@@ -2359,14 +2177,6 @@
       "to": "HitStaggerHeavy",
       "when": "event"
     },
-    "HitH_SwordGuard": {
-      "blendMs": 60,
-      "eventName": "HitHeavy",
-      "from": "SwordGuard",
-      "priority": 88,
-      "to": "HitStaggerHeavy",
-      "when": "event"
-    },
     "HitH_SwordSheath": {
       "blendMs": 60,
       "eventName": "HitHeavy",
@@ -2428,14 +2238,6 @@
       "from": "HitStaggerLight",
       "priority": 88,
       "to": "HitStaggerHeavy",
-      "when": "event"
-    },
-    "HitL_GuardClash": {
-      "blendMs": 60,
-      "eventName": "HitLight",
-      "from": "GuardClash",
-      "priority": 86,
-      "to": "HitStaggerLight",
       "when": "event"
     },
     "HitL_Idle": {
@@ -2550,14 +2352,6 @@
       "to": "HitStaggerLight",
       "when": "event"
     },
-    "HitL_SwordGuard": {
-      "blendMs": 60,
-      "eventName": "HitLight",
-      "from": "SwordGuard",
-      "priority": 86,
-      "to": "HitStaggerLight",
-      "when": "event"
-    },
     "HitL_SwordSheath": {
       "blendMs": 60,
       "eventName": "HitLight",
@@ -2580,6 +2374,166 @@
       "from": "WallPush",
       "priority": 86,
       "to": "HitStaggerLight",
+      "when": "event"
+    },
+    "HitNM_CarryIdle": {
+      "blendMs": 60,
+      "eventName": "HitNMPush",
+      "from": "CarryIdle",
+      "priority": 89,
+      "to": "NMStagger",
+      "when": "event"
+    },
+    "HitNM_CarryWalk": {
+      "blendMs": 60,
+      "eventName": "HitNMPush",
+      "from": "CarryWalk",
+      "priority": 89,
+      "to": "NMStagger",
+      "when": "event"
+    },
+    "HitNM_CoverStanding": {
+      "blendMs": 60,
+      "eventName": "HitNMPush",
+      "from": "CoverStanding",
+      "priority": 89,
+      "to": "NMStagger",
+      "when": "event"
+    },
+    "HitNM_Idle": {
+      "blendMs": 60,
+      "eventName": "HitNMPush",
+      "from": "Idle",
+      "priority": 89,
+      "to": "NMStagger",
+      "when": "event"
+    },
+    "HitNM_IdleSword": {
+      "blendMs": 60,
+      "eventName": "HitNMPush",
+      "from": "IdleSword",
+      "priority": 89,
+      "to": "NMStagger",
+      "when": "event"
+    },
+    "HitNM_InCover": {
+      "blendMs": 60,
+      "eventName": "HitNMPush",
+      "from": "InCover",
+      "priority": 89,
+      "to": "NMStagger",
+      "when": "event"
+    },
+    "HitNM_IntoCover": {
+      "blendMs": 60,
+      "eventName": "HitNMPush",
+      "from": "IntoCover",
+      "priority": 89,
+      "to": "NMStagger",
+      "when": "event"
+    },
+    "HitNM_LookAround": {
+      "blendMs": 60,
+      "eventName": "HitNMPush",
+      "from": "LookAround",
+      "priority": 89,
+      "to": "NMStagger",
+      "when": "event"
+    },
+    "HitNM_MeleeKick": {
+      "blendMs": 60,
+      "eventName": "HitNMPush",
+      "from": "MeleeKick",
+      "priority": 89,
+      "to": "NMStagger",
+      "when": "event"
+    },
+    "HitNM_PickupBody": {
+      "blendMs": 60,
+      "eventName": "HitNMPush",
+      "from": "PickupBody",
+      "priority": 89,
+      "to": "NMStagger",
+      "when": "event"
+    },
+    "HitNM_Run": {
+      "blendMs": 60,
+      "eventName": "HitNMPush",
+      "from": "Run",
+      "priority": 89,
+      "to": "NMStagger",
+      "when": "event"
+    },
+    "HitNM_RunSprint": {
+      "blendMs": 60,
+      "eventName": "HitNMPush",
+      "from": "RunSprint",
+      "priority": 89,
+      "to": "NMStagger",
+      "when": "event"
+    },
+    "HitNM_RunToIdle": {
+      "blendMs": 60,
+      "eventName": "HitNMPush",
+      "from": "RunToIdle",
+      "priority": 89,
+      "to": "NMStagger",
+      "when": "event"
+    },
+    "HitNM_Strafe": {
+      "blendMs": 60,
+      "eventName": "HitNMPush",
+      "from": "Strafe",
+      "priority": 89,
+      "to": "NMStagger",
+      "when": "event"
+    },
+    "HitNM_SwordAttack": {
+      "blendMs": 60,
+      "eventName": "HitNMPush",
+      "from": "SwordAttack",
+      "priority": 89,
+      "to": "NMStagger",
+      "when": "event"
+    },
+    "HitNM_SwordDraw": {
+      "blendMs": 60,
+      "eventName": "HitNMPush",
+      "from": "SwordDraw",
+      "priority": 89,
+      "to": "NMStagger",
+      "when": "event"
+    },
+    "HitNM_SwordExtend": {
+      "blendMs": 60,
+      "eventName": "HitNMPush",
+      "from": "SwordExtend",
+      "priority": 89,
+      "to": "NMStagger",
+      "when": "event"
+    },
+    "HitNM_SwordSheath": {
+      "blendMs": 60,
+      "eventName": "HitNMPush",
+      "from": "SwordSheath",
+      "priority": 89,
+      "to": "NMStagger",
+      "when": "event"
+    },
+    "HitNM_Walk": {
+      "blendMs": 60,
+      "eventName": "HitNMPush",
+      "from": "Walk",
+      "priority": 89,
+      "to": "NMStagger",
+      "when": "event"
+    },
+    "HitNM_WallPush": {
+      "blendMs": 60,
+      "eventName": "HitNMPush",
+      "from": "WallPush",
+      "priority": 89,
+      "to": "NMStagger",
       "when": "event"
     },
     "IdleCrouch": {
@@ -3036,6 +2990,22 @@
       "to": "RunDiveRoll",
       "triggerExit": 0.22,
       "triggerNormalized": true,
+      "when": "event"
+    },
+    "NMStaggerRecoverIdle": {
+      "blendMs": 200,
+      "eventName": "NMRecoverIdle",
+      "from": "NMStagger",
+      "priority": 38,
+      "to": "Idle",
+      "when": "event"
+    },
+    "NMStaggerRecoverSword": {
+      "blendMs": 200,
+      "eventName": "NMRecoverSword",
+      "from": "NMStagger",
+      "priority": 40,
+      "to": "IdleSword",
       "when": "event"
     },
     "OutCoverDone": {
@@ -3558,25 +3528,6 @@
       "to": "IdleSword",
       "when": "event"
     },
-    "ToggleBotDemoEv": {
-      "allowSelf": true,
-      "blendMs": 0,
-      "eventName": "ToggleBotDemo",
-      "from": "Idle",
-      "key": "N",
-      "priority": 5,
-      "to": "Idle",
-      "when": "event"
-    },
-    "ToggleBotDemoSwEv": {
-      "allowSelf": true,
-      "blendMs": 0,
-      "eventName": "ToggleBotDemo",
-      "from": "IdleSword",
-      "priority": 5,
-      "to": "IdleSword",
-      "when": "event"
-    },
     "Turn180Done": {
       "blendMs": 150,
       "from": "Turn180",
@@ -3703,13 +3654,6 @@
       "min": 0,
       "name": "BalanceError (m)",
       "type": "float",
-      "value": 0
-    },
-    "BotRole": {
-      "max": 2,
-      "min": 0,
-      "name": "BotRole (0:Man 1:PBot 2:NPC)",
-      "type": "int",
       "value": 0
     },
     "CancelPhase": {
