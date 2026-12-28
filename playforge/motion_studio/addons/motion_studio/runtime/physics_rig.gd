@@ -8,6 +8,7 @@ var intermediate_bones: Array[int] = []
 var face_axis: Vector3
 var origin_height: float
 var gravity_resume := {}
+var _base_gravity_scales := {}
 var slots := []
 var source: Dictionary
 var skeleton: Skeleton3D
@@ -122,6 +123,7 @@ func start(speed: Vector3, settings: Dictionary):
 		body.disable_mode = CollisionObject3D.DISABLE_MODE_KEEP_ACTIVE
 		body.mass = spec.mass
 		body.gravity_scale = settings.gravity/float(ProjectSettings.get_setting("physics/3d/default_gravity")) if spec.gravity else 0.0
+		_base_gravity_scales[key] = body.gravity_scale
 		if spec.gravity and speed.y<=source.gravity_cutoff:
 			gravity_resume[key] = body.gravity_scale
 			body.gravity_scale = 0.0
@@ -178,13 +180,16 @@ func connect_joint(spec: Dictionary, tensors: Dictionary, rate: float):
 			var direction := (a*axes.basis)[axis]
 			correction -= direction*correction.dot(direction)
 		var distance: float = spec.distance if spec.linear[axis]=="limited" else 0.0
-		var limit := deg_to_rad(angular.degrees) if angular.motion=="limited" else 0.0
+		var lo_deg: float = float(angular.get("lower_degrees", -float(angular.degrees)))
+		var hi_deg: float = float(angular.get("upper_degrees", float(angular.degrees)))
+		var lo_lim := deg_to_rad(lo_deg) if angular.motion=="limited" else 0.0
+		var hi_lim := deg_to_rad(hi_deg) if angular.motion=="limited" else 0.0
 		PhysicsServer3D.generic_6dof_joint_set_flag(joint,axis,PhysicsServer3D.G6DOF_JOINT_FLAG_ENABLE_LINEAR_LIMIT,spec.linear[axis]!="free")
 		PhysicsServer3D.generic_6dof_joint_set_param(joint,axis,PhysicsServer3D.G6DOF_JOINT_LINEAR_LOWER_LIMIT,-distance)
 		PhysicsServer3D.generic_6dof_joint_set_param(joint,axis,PhysicsServer3D.G6DOF_JOINT_LINEAR_UPPER_LIMIT,distance)
 		PhysicsServer3D.generic_6dof_joint_set_flag(joint,axis,PhysicsServer3D.G6DOF_JOINT_FLAG_ENABLE_ANGULAR_LIMIT,angular.motion!="free")
-		PhysicsServer3D.generic_6dof_joint_set_param(joint,axis,PhysicsServer3D.G6DOF_JOINT_ANGULAR_LOWER_LIMIT,-limit)
-		PhysicsServer3D.generic_6dof_joint_set_param(joint,axis,PhysicsServer3D.G6DOF_JOINT_ANGULAR_UPPER_LIMIT,limit)
+		PhysicsServer3D.generic_6dof_joint_set_param(joint,axis,PhysicsServer3D.G6DOF_JOINT_ANGULAR_LOWER_LIMIT,lo_lim)
+		PhysicsServer3D.generic_6dof_joint_set_param(joint,axis,PhysicsServer3D.G6DOF_JOINT_ANGULAR_UPPER_LIMIT,hi_lim)
 	var left: Basis = tensors[spec.child]
 	var right: Basis = tensors[spec.parent]
 	var impulse := Basis(left.x+right.x,left.y+right.y,left.z+right.z).inverse()*correction
@@ -195,6 +200,14 @@ func sync():
 	# 진입 후 비시뮬레이션 기준 본의 속도는 0이므로 다음 틱에 중력을 복원한다.
 	for key in gravity_resume: bodies[key].gravity_scale = gravity_resume[key]
 	gravity_resume.clear()
+	# ALS terminal-velocity gravity cutoff prevents high-speed floor tunneling.
+	if is_instance_valid(anchor) and gravity_resume.is_empty():
+		var falling_too_fast: bool = anchor.linear_velocity.y < -40.0
+		for bk in bodies:
+			var rb: RigidBody3D = bodies[bk]
+			if not is_instance_valid(rb): continue
+			if bool(source.bodies[bk].get("gravity", false)):
+				rb.gravity_scale = 0.0 if falling_too_fast else float(_base_gravity_scales.get(bk, 1.0))
 	var inv := skeleton.global_transform.affine_inverse()
 	# 시뮬레이션 본 사이의 중간 보조/트위스트 본을 레스트 포즈로 초기화해 누적 왜곡과 본 분리를 막는다.
 	for inter_idx in intermediate_bones:
@@ -223,6 +236,7 @@ func release():
 	for rid in constraints: PhysicsServer3D.free_rid(rid)
 	constraints.clear()
 	gravity_resume.clear()
+	_base_gravity_scales.clear()
 	owner.collision_layer = old_layer
 	owner.collision_mask = old_mask
 	anchor = null
@@ -356,8 +370,8 @@ func apply_powered_drive(dt: float, target_poses: Dictionary, global_gain: float
 		var body = bodies[bk]
 		if not (body is RigidBody3D) or not is_instance_valid(body) or not target_poses.has(bk):
 			continue
-		if body.angular_velocity.length() > 14.0:
-			body.angular_velocity = body.angular_velocity.limit_length(14.0)
+		if body.angular_velocity.length() > 12.0:
+			body.angular_velocity = body.angular_velocity.limit_length(12.0)
 		var tgt: Transform3D = target_poses[bk]
 		if keyframe_bones.has(bk):
 			var p_err: Vector3 = tgt.origin - body.global_position

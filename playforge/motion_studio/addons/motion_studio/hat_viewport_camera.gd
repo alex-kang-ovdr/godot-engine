@@ -831,9 +831,13 @@ func _rebuild_debug_geometry(cam: Camera3D, actor: Node3D, rig: Skeleton3D) -> b
 			var err_col := Color("ef4444") if berr.length() > 0.12 else Color("4ade80")
 			_add_line(sup_c, sup_c + berr, err_col)
 		if has_foot_ik:
+			var sum_pt := Vector3.ZERO
+			var cnt_pt := 0
 			for fkey in actor.modifier.contacts:
 				var sample: Dictionary = actor.modifier.contacts[fkey]
 				var pt: Vector3 = sample.get("after", sample.get("before", Vector3.ZERO))
+				sum_pt += pt
+				cnt_pt += 1
 				var n: Vector3 = (sample.get("normal", Vector3.UP) as Vector3).normalized()
 				var ref_v := Vector3.RIGHT if absf(n.dot(Vector3.RIGHT)) < 0.9 else Vector3.FORWARD
 				var t1 := ref_v.cross(n).normalized()
@@ -841,6 +845,11 @@ func _rebuild_debug_geometry(cam: Camera3D, actor: Node3D, rig: Skeleton3D) -> b
 				var fcol := Color("22c55e") if bool(sample.get("touch", false)) else Color("f59e0b")
 				_add_circle(pt, t1, t2, 0.09, fcol, 16)
 				_add_line(pt, pt + n * 0.28, fcol)
+			if ("lean_bank_rad" in actor.modifier) and absf(float(actor.modifier.lean_bank_rad)) > 0.04:
+				var bal_origin: Vector3 = (sum_pt / float(cnt_pt)) if cnt_pt > 0 else actor.global_position
+				var bal_dir: Vector3 = (actor.modifier.lean_balance_dir as Vector3).normalized()
+				_add_line(bal_origin, bal_origin + bal_dir * 1.95, Color("fde047"))
+				_add_line(bal_origin, bal_origin + Vector3.UP * 0.35, Color(0.99, 0.88, 0.28, 0.45))
 		_immediate.surface_end()
 		_last_had_3d_overlay = true
 		geom_changed = true

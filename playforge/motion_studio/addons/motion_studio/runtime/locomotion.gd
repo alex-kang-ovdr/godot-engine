@@ -19,6 +19,8 @@ var climb_to := Vector3.ZERO
 var action_dir := Vector3.ZERO
 var hud: CanvasLayer
 var hud_hints := ""
+var _base_model_y := 0.0
+var _stair_step_visual_offset := 0.0
 
 func uses_physics(doc: Dictionary = graph) -> bool:
 	return physics_asset!="" or doc.nodes.values().any(func(n): return n.has("physics"))
@@ -101,6 +103,8 @@ func start():
 	if physics_asset:
 		physical.prepare(self,rig)
 		$Model.position.y = physical.origin_height
+	_base_model_y = $Model.position.y
+	_stair_step_visual_offset = 0.0
 	tree.active = true
 	playback.start(graph.start,true)
 	hud = CanvasLayer.new()
@@ -130,6 +134,7 @@ func stop():
 	$Model.visible = true
 	$Model.position.y = 0
 	$Model.rotation.y = 0
+	_stair_step_visual_offset = 0.0
 	super.stop()
 
 func _unhandled_input(event):
@@ -184,6 +189,7 @@ func _try_stair_step(prev_xf: Transform3D, desired_horiz: Vector3) -> bool:
 		return false
 	var adv_horiz := desired_horiz.normalized() * maxf(dlen, 0.04)
 	global_position = Vector3(prev_xf.origin.x + adv_horiz.x, land_y + 0.005, prev_xf.origin.z + adv_horiz.z)
+	_stair_step_visual_offset = clampf(_stair_step_visual_offset - rise, -0.32, 0.0)
 	return true
 
 func _physics_process(dt):
@@ -354,6 +360,13 @@ func _physics_process(dt):
 					velocity.z = pre_vel.z
 					velocity.y = 0.0
 		if not is_on_floor() and not is_on_ceiling(): velocity.y = final_y
+	if mode in ["ragdoll", "climb", "recover"] or _dock_active or not advanced:
+		_stair_step_visual_offset = 0.0
+	else:
+		_stair_step_visual_offset = lerpf(_stair_step_visual_offset, 0.0, 1.0 - exp(-dt * 16.0))
+		if absf(_stair_step_visual_offset) < 0.001:
+			_stair_step_visual_offset = 0.0
+	$Model.position.y = _base_model_y + _stair_step_visual_offset
 	if trace_enabled:
 		last_result = [tick,graph,before,facts,state,choice.get("id",""),inputs.keys(),origin,position,state_time,weights,modifier.contacts if modifier else NO_CONTACTS,get_position_delta().length(),fallback]
 		if trace.size()<600: trace.append(last_result)

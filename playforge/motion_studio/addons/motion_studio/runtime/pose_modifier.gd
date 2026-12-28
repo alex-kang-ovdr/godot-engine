@@ -54,6 +54,13 @@ var _blend_elapsed := 0.0
 var recovery_blend_active := false
 var hit_springs: Dictionary = {}
 var hit_reaction_active := false
+var lean_bank_rad := 0.0
+var lean_pitch_rad := 0.0
+var lean_balance_dir := Vector3.UP
+var _prev_yaw := 0.0
+var _has_prev_yaw := false
+var _prev_horiz_vel := Vector3.ZERO
+var bank_weight := 1.0
 
 func configure(body: CharacterBody3D,settings: Dictionary):
 	actor = body
@@ -144,6 +151,13 @@ func configure(body: CharacterBody3D,settings: Dictionary):
 	twist_bone = rig.find_bone(str(settings.get("twist_bone", ""))) if str(settings.get("twist_bone", "")) != "" else -1
 	twist_active = twist_bone >= 0
 	_last_actor_vel = Vector3.ZERO
+	lean_bank_rad = 0.0
+	lean_pitch_rad = 0.0
+	lean_balance_dir = Vector3.UP
+	_prev_yaw = 0.0
+	_has_prev_yaw = false
+	_prev_horiz_vel = Vector3.ZERO
+	bank_weight = float(settings.get("bank_weight", 1.0))
 	clear_pose_blend()
 	active = not feet.is_empty() or torso>=0 or look_bone>=0 or hand_left>=0 or hand_right>=0 or not jiggler_bones.is_empty() or twist_bone>=0 or not mirror_pairs.is_empty()
 
@@ -320,6 +334,57 @@ func _process_modification_with_delta(delta: float):
 		if _blend_elapsed >= _blend_duration:
 			clear_pose_blend()
 	var actor_mode := str(actor.get("mode")) if ("mode" in actor) else ""
+	var horiz_vel := Vector3(actor.velocity.x, 0.0, actor.velocity.z)
+	var horiz_spd := horiz_vel.length()
+	var cur_yaw := actor.global_basis.get_euler().y
+	var yaw_rate := 0.0
+	if _has_prev_yaw:
+		var dyaw := angle_difference(_prev_yaw, cur_yaw)
+		if absf(dyaw) <= 1.2:
+			yaw_rate = dyaw / maxf(0.004, delta)
+	_prev_yaw = cur_yaw
+	_has_prev_yaw = true
+	var dvel := horiz_vel - _prev_horiz_vel
+	var horiz_acc := (dvel / maxf(0.004, delta)) if dvel.length() <= 8.0 else Vector3.ZERO
+	_prev_horiz_vel = horiz_vel
+	var dock_active := bool(actor.get("_dock_active")) if ("_dock_active" in actor) else false
+	var turn_lean_on: bool = (bool(actor.variables.get("TurnLeanOn", true)) if ("variables" in actor and actor.variables.has("TurnLeanOn")) else true)
+	var target_bank := 0.0
+	var target_lean_pitch := 0.0
+	var target_balance_dir := Vector3.UP
+	if not quadruped_active and pelvis >= 0 and bank_weight > 0.01 and actor.is_on_floor() and not (actor_mode in ["climb", "recover", "roll", "ragdoll"]) and not dock_active and horiz_spd > 0.55 and turn_lean_on:
+		var v_loc: Vector3 = actor.global_basis.inverse() * horiz_vel
+		var v_fwd := -v_loc.z
+		var a_loc: Vector3 = actor.global_basis.inverse() * horiz_acc
+		var a_lat := clampf((-v_fwd * yaw_rate) * 0.85 + a_loc.x * 0.35, -9.5, 9.5)
+		var world_centrip: Vector3 = actor.global_basis.x * a_lat
+		target_balance_dir = (Vector3.UP + world_centrip / 9.81).normalized()
+		target_bank = clampf(atan2(-a_lat, 9.81), -deg_to_rad(24.0), deg_to_rad(24.0)) * bank_weight
+		var a_fwd := clampf(-a_loc.z, -6.0, 6.0)
+		target_lean_pitch = clampf(atan2(a_fwd, 9.81) * 0.45, -deg_to_rad(10.0), deg_to_rad(10.0)) * bank_weight
+	var bank_alpha := 1.0 - exp(-delta * 9.0)
+	lean_bank_rad = lerpf(lean_bank_rad, target_bank, bank_alpha)
+	lean_pitch_rad = lerpf(lean_pitch_rad, target_lean_pitch, bank_alpha)
+	lean_balance_dir = lean_balance_dir.lerp(target_balance_dir, bank_alpha).normalized()
+	if (absf(lean_bank_rad) > 0.002 or absf(lean_pitch_rad) > 0.002) and pelvis >= 0 and not quadruped_active:
+		var q_pelvis_w := (Quaternion(actor.global_basis.z, lean_bank_rad * 0.55) * Quaternion(actor.global_basis.x, -lean_pitch_rad * 0.35)).normalized()
+		var pg := rig.get_bone_global_pose(pelvis)
+		var p_rot := (rig.global_basis.inverse() * Basis(q_pelvis_w) * rig.global_basis).orthonormalized()
+		pg.basis = (p_rot * pg.basis).orthonormalized()
+		pg.origin += rig.global_basis.inverse() * (-actor.global_basis.x * sin(lean_bank_rad) * 0.065)
+		rig.set_bone_global_pose(pelvis, pg)
+		if torso >= 0:
+			var q_torso_w := (Quaternion(actor.global_basis.z, lean_bank_rad * 0.45) * Quaternion(actor.global_basis.x, -lean_pitch_rad * 0.65)).normalized()
+			var tg := rig.get_bone_global_pose(torso)
+			var t_rot := (rig.global_basis.inverse() * Basis(q_torso_w) * rig.global_basis).orthonormalized()
+			tg.basis = (t_rot * tg.basis).orthonormalized()
+			rig.set_bone_global_pose(torso, tg)
+		if look_bone >= 0 and absf(lean_bank_rad) > 0.002:
+			var q_head_w := Quaternion(actor.global_basis.z, -lean_bank_rad * 0.40).normalized()
+			var hg := rig.get_bone_global_pose(look_bone)
+			var h_rot := (rig.global_basis.inverse() * Basis(q_head_w) * rig.global_basis).orthonormalized()
+			hg.basis = (h_rot * hg.basis).orthonormalized()
+			rig.set_bone_global_pose(look_bone, hg)
 	var foot_ik_enabled: bool = (bool(actor.variables.get("FootIkOn", true)) if ("variables" in actor and actor.variables.has("FootIkOn")) else true) and not (actor_mode in ["climb", "recover"])
 	var alpha_ik := 1.0 - exp(-delta * 18.0)
 	if not foot_ik_enabled:
@@ -339,6 +404,7 @@ func _process_modification_with_delta(delta: float):
 	actor_fwd.y = 0.0
 	actor_fwd = actor_fwd.normalized() if actor_fwd.length_squared() > 0.0001 else Vector3.FORWARD
 	var max_tilt_rad := deg_to_rad(40.0)
+	var ledge_drop_limit := 0.26
 	for index in (feet if foot_ik_enabled else []):
 		var eff_clear := maxf(clearance, float(foot_rest_heights.get(index, clearance)))
 		eff_clears[index] = eff_clear
@@ -346,33 +412,37 @@ func _process_modification_with_delta(delta: float):
 		var anim_lift := maxf(0.0, anim_ankle.y - (actor.global_position.y + eff_clear))
 		var hit_a := space_ik.intersect_ray(
 			PhysicsRayQueryParameters3D.create(anim_ankle + Vector3.UP * 0.55, anim_ankle - Vector3.UP * 0.75, 1, excl_ik))
-		if not hit_a or hit_a.normal.y < 0.55:
+		var void_ledge: bool = (not hit_a or hit_a.normal.y < 0.55) and actor.is_on_floor()
+		if (not hit_a or hit_a.normal.y < 0.55) and not void_ledge:
 			anchors.erase(index)
 			foot_pos_offset[index] = lerpf(float(foot_pos_offset.get(index, 0.0)), 0.0, alpha_ik)
 			foot_rot_offset[index] = (foot_rot_offset.get(index, Quaternion.IDENTITY) as Quaternion).slerp(Quaternion.IDENTITY, alpha_ik).normalized()
 			continue
+		var is_ledge_drop: bool = void_ledge or (actor.is_on_floor() and (float(hit_a.position.y) < actor.global_position.y - ledge_drop_limit))
 		var toe_idx: int = int(foot_toes.get(index, -1))
 		var toe_pos: Vector3 = rig.to_global(rig.get_bone_global_pose(toe_idx).origin) if toe_idx >= 0 else (anim_ankle + actor_fwd * 0.14)
-		var hit_t := space_ik.intersect_ray(
-			PhysicsRayQueryParameters3D.create(toe_pos + Vector3.UP * 0.55, toe_pos - Vector3.UP * 0.75, 1, excl_ik))
-		var surf_y: float = float(hit_a.position.y)
-		var surf_n: Vector3 = (hit_a.normal as Vector3).normalized()
-		if hit_t and hit_t.normal.y >= 0.55:
-			var ht_y: float = float(hit_t.position.y)
-			var ht_n: Vector3 = (hit_t.normal as Vector3).normalized()
-			if absf(ht_y - surf_y) < 0.14 and ht_n.dot(surf_n) > 0.90:
-				# Continuous slope: blend ankle+toe normals and prevent uphill toe dip
-				surf_n = (surf_n + ht_n).normalized()
-				surf_y = maxf(surf_y, ht_y - 0.015)
-			elif ht_y > surf_y + 0.02 and ht_y <= surf_y + 0.24 and anim_lift > 0.02:
-				# Stepping up onto a higher stair tread: clear riser lip cleanly without twisting ankle
-				surf_y = lerpf(surf_y, ht_y, 0.5)
+		var surf_y: float = (actor.global_position.y - 0.08) if void_ledge else (maxf(float(hit_a.position.y), actor.global_position.y - 0.10) if is_ledge_drop else float(hit_a.position.y))
+		var surf_n: Vector3 = Vector3.UP if is_ledge_drop else (hit_a.normal as Vector3).normalized()
+		if not is_ledge_drop:
+			var hit_t := space_ik.intersect_ray(
+				PhysicsRayQueryParameters3D.create(toe_pos + Vector3.UP * 0.55, toe_pos - Vector3.UP * 0.75, 1, excl_ik))
+			if hit_t and hit_t.normal.y >= 0.55:
+				var ht_y: float = float(hit_t.position.y)
+				var ht_n: Vector3 = (hit_t.normal as Vector3).normalized()
+				if absf(ht_y - surf_y) < 0.14 and ht_n.dot(surf_n) > 0.90:
+					# Continuous slope: blend ankle+toe normals and prevent uphill toe dip
+					surf_n = (surf_n + ht_n).normalized()
+					surf_y = maxf(surf_y, ht_y - 0.015)
+				elif ht_y > surf_y + 0.04 and ht_y <= surf_y + 0.36 and anim_lift > 0.015:
+					# Stair running swing-foot nosing clearance (supports 1-step and 2-step climbs)
+					surf_y = maxf(surf_y, ht_y + 0.025) if horiz_spd > 0.55 else lerpf(surf_y, ht_y, 0.5)
 		var desired_y := surf_y + eff_clear + anim_lift
 		var raw_off := clampf(desired_y - anim_ankle.y, -0.36, 0.36)
 		var sm_off := lerpf(float(foot_pos_offset.get(index, 0.0)), raw_off, alpha_ik)
 		foot_pos_offset[index] = sm_off
-		min_off = minf(min_off, sm_off)
-		max_off = maxf(max_off, sm_off)
+		if not is_ledge_drop:
+			min_off = minf(min_off, sm_off)
+			max_off = maxf(max_off, sm_off)
 		var raw_tilt := Quaternion(Vector3.UP, surf_n).normalized()
 		var tilt_ang := 2.0 * acos(clampf(absf(raw_tilt.w), 0.0, 1.0))
 		var clamped_tilt := raw_tilt if tilt_ang <= max_tilt_rad else Quaternion.IDENTITY.slerp(raw_tilt, max_tilt_rad / maxf(0.0001, tilt_ang)).normalized()
@@ -383,10 +453,11 @@ func _process_modification_with_delta(delta: float):
 		if strength > 0.0:
 			targets[index] = Vector3(anim_ankle.x, anim_ankle.y + sm_off * strength, anim_ankle.z)
 		var depth: float = surf_y + eff_clear - anim_ankle.y
-		var planted: bool = actor.is_on_floor() and anim_lift < 0.07
+		var planted: bool = actor.is_on_floor() and anim_lift < 0.07 and not is_ledge_drop
 		var tilt_deg := rad_to_deg(2.0 * acos(clampf(absf(sm_rot.w), 0.0, 1.0)))
 		contacts[rig.get_bone_name(index)] = {
 			"touch": planted,
+			"ledge_clamped": is_ledge_drop,
 			"before": anim_ankle,
 			"after": anim_ankle,
 			"normal": surf_n,
@@ -397,9 +468,10 @@ func _process_modification_with_delta(delta: float):
 			"raw_depth": maxf(0.0, depth),
 			"clearance": -depth,
 		}
-	# UE5/ALS biomechanics: drop pelvis to follow the lowest foot; lift only if a foot exceeds reach cap
+	# UE5/ALS biomechanics: drop pelvis to follow the lowest non-overhanging foot; keep upright while running
 	if foot_ik_enabled and pelvis >= 0 and strength > 0.0 and is_finite(min_off):
-		var lower_by := clampf(-min_off, 0.0, 0.34) if min_off < 0.0 else 0.0
+		var max_drop := 0.14 if (horiz_spd > 2.2) else 0.34
+		var lower_by := clampf(-min_off, 0.0, max_drop) if min_off < 0.0 else 0.0
 		var lift_by := clampf(max_off - 0.34, 0.0, 0.18) if max_off > 0.34 else 0.0
 		drop = lerpf(drop, (lower_by - lift_by) * strength, 1.0 - exp(-delta * 16.0))
 		var eff_drop := drop * clampf(world_gain, 0.1, 1.5)
@@ -425,7 +497,11 @@ func _process_modification_with_delta(delta: float):
 		var check := space_ik.intersect_ray(
 			PhysicsRayQueryParameters3D.create(result + Vector3.UP * 0.55, result - Vector3.UP * 0.75, 1, excl_ik))
 		if not check:
-			contacts.erase(key)
+			if bool(contacts[key].get("ledge_clamped", false)):
+				contacts[key].penetration = 0.0
+				contacts[key].after = result
+			else:
+				contacts.erase(key)
 			continue
 		contacts[key].penetration = maxf(0.0, float(check.position.y) + eff_c - result.y)
 		contacts[key].after = result

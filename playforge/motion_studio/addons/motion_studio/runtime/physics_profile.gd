@@ -57,6 +57,9 @@ static func validate(doc) -> String:
 				return "잘못된 관절 제한 · "+j.child
 			if a.degrees<0 or a.degrees>180 or j.distance<0 or not a.get("velocity_drive") is bool:
 				return "관절의 각도 및 거리를 확인하세요 · "+j.child
+			if a.has("lower_degrees") or a.has("upper_degrees"):
+				if not numbers([a.get("lower_degrees"),a.get("upper_degrees")],2) or float(a.lower_degrees)<-180.0 or float(a.upper_degrees)>180.0 or float(a.lower_degrees)>float(a.upper_degrees):
+					return "비대칭 관절 각도 범위를 확인하세요 · "+j.child
 	return ""
 
 static func collider(s: Dictionary) -> CollisionShape3D:
