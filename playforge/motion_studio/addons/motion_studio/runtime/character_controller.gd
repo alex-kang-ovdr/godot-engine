@@ -31,6 +31,7 @@ var playback: AnimationNodeStateMachinePlayback
 var tree: AnimationTree
 var pairs := {}
 var mixers := {}
+var _dir_blend_pos := {}
 var selector_mixers := {}
 var layer_mixers := {}
 var time_scales := {}
@@ -361,7 +362,8 @@ func build_motion(id: String) -> AnimationRootNode:
 			base = b2d
 		else:
 			var direction := AnimationNodeBlendSpace2D.new()
-			direction.add_blend_point(clip_node(id), Vector2.ZERO, -1, "Center")
+			var center_id := str(bdata.get("center_clip", id))
+			direction.add_blend_point(clip_node(center_id), Vector2.ZERO, -1, "Center")
 			var points := [Vector2.UP, Vector2.RIGHT, Vector2.DOWN, Vector2.LEFT]
 			for i in 4:
 				direction.add_blend_point(clip_node(sources[i]), points[i], -1, "Axis" + str(i))
@@ -604,6 +606,7 @@ func rebuild():
 			$AnimationPlayer.get_animation_library("").remove_animation(key)
 	var machine := AnimationNodeStateMachine.new()
 	mixers.clear()
+	_dir_blend_pos.clear()
 	selector_mixers.clear()
 	layer_mixers.clear()
 	_extra_layer_mixers.clear()
@@ -723,6 +726,7 @@ func stop():
 	actions.clear()
 	signals_now = {}
 	_clear_trigger()
+	_dir_blend_pos.clear()
 	_active_transition.clear()
 	_delayed_choice.clear()
 	_transition_remaining = 0.0
@@ -896,6 +900,7 @@ func start():
 	trace.clear()
 	trace_head = 0
 	_clear_trigger()
+	_dir_blend_pos.clear()
 	last_result = []
 	paused = false
 	last_grounded = false
@@ -1181,7 +1186,10 @@ func _update_graph_parameters(delta: float, move_input: Vector2):
 					cur_weights[str(bclips[2])] = maxf(0.0, -vy)
 					cur_weights[str(bclips[3])] = maxf(0.0, -vx)
 			else:
-				var axis := move_input / maxf(1, absf(move_input.x) + absf(move_input.y))
+				var target_axis := move_input / maxf(1, absf(move_input.x) + absf(move_input.y))
+				var prev_axis: Vector2 = _dir_blend_pos.get(id, target_axis)
+				var axis := prev_axis.lerp(target_axis, 1.0 - exp(-delta * 10.0))
+				_dir_blend_pos[id] = axis
 				tree.set(mixers[id], axis)
 				if id == state:
 					cur_weights = {"center": 1 - absf(axis.x) - absf(axis.y), "forward": maxf(0, -axis.y), "right": maxf(0, axis.x), "back": maxf(0, axis.y), "left": maxf(0, -axis.x)}

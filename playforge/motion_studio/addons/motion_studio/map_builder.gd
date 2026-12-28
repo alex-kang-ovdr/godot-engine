@@ -363,10 +363,63 @@ func bind_motion(slot: String,title: String) -> bool:
 	set_animation(slot,title,animation)
 	return true
 
+static func _shift_animation_phase(anim: Animation, phase_offset: float) -> Animation:
+	var length := anim.length
+	if length <= 0.001:
+		return anim
+	var shift := fposmod(phase_offset, 1.0) * length
+	var out := Animation.new()
+	out.length = length
+	out.loop_mode = anim.loop_mode
+	out.step = anim.step
+	for ti in anim.get_track_count():
+		var tt := anim.track_get_type(ti)
+		var nt := out.add_track(tt)
+		out.track_set_path(nt, anim.track_get_path(ti))
+		out.track_set_interpolation_type(nt, anim.track_get_interpolation_type(ti))
+		out.track_set_enabled(nt, anim.track_is_enabled(ti))
+		var kc := anim.track_get_key_count(ti)
+		if kc == 0:
+			continue
+		if tt == Animation.TYPE_POSITION_3D or tt == Animation.TYPE_ROTATION_3D or tt == Animation.TYPE_SCALE_3D:
+			var n_samples := maxi(2, kc)
+			var first_val = null
+			for k in n_samples:
+				var t_new := length * float(k) / float(n_samples - 1)
+				var t_src := fposmod(t_new + shift, length)
+				if k == n_samples - 1 and first_val != null:
+					if tt == Animation.TYPE_POSITION_3D:
+						out.position_track_insert_key(nt, t_new, first_val)
+					elif tt == Animation.TYPE_ROTATION_3D:
+						out.rotation_track_insert_key(nt, t_new, first_val)
+					else:
+						out.scale_track_insert_key(nt, t_new, first_val)
+					continue
+				if tt == Animation.TYPE_POSITION_3D:
+					var vp := anim.position_track_interpolate(ti, t_src)
+					if k == 0: first_val = vp
+					out.position_track_insert_key(nt, t_new, vp)
+				elif tt == Animation.TYPE_ROTATION_3D:
+					var vq := anim.rotation_track_interpolate(ti, t_src).normalized()
+					if k == 0: first_val = vq
+					out.rotation_track_insert_key(nt, t_new, vq)
+				else:
+					var vs := anim.scale_track_interpolate(ti, t_src)
+					if k == 0: first_val = vs
+					out.scale_track_insert_key(nt, t_new, vs)
+		else:
+			for k in kc:
+				out.track_insert_key(nt, anim.track_get_key_time(ti, k), anim.track_get_key_value(ti, k), anim.track_get_key_transition(ti, k))
+	return out
+
 func set_animation(slot: String,title: String,animation: Animation):
 	var cloned: Animation = animation.duplicate(true)
-	var loop: bool = actor.graph.nodes[slot].get("playback",{}).get("loop",slot!="Jump")
+	var pb: Dictionary = actor.graph.nodes[slot].get("playback",{})
+	var loop: bool = pb.get("loop",slot!="Jump")
 	cloned.loop_mode = Animation.LOOP_LINEAR if loop else Animation.LOOP_NONE
+	var phase_off := float(pb.get("phase_offset", 0.0))
+	if phase_off > 0.0001 and phase_off < 0.9999 and cloned.length > 0.001:
+		cloned = _shift_animation_phase(cloned, phase_off)
 	var player: AnimationPlayer = actor.get_node("AnimationPlayer")
 	var library := player.get_animation_library("")
 	player.stop()

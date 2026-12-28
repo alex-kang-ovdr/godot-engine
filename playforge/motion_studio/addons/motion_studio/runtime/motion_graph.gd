@@ -42,7 +42,7 @@ const SETTINGS = {
 	"shoulder":["어깨 오프셋 (m)",0.42,0.0,1.5],"zoom":["조준 거리 (m)",1.7,0.3,8.0],
 	"distance":["카메라 거리 (m)",4.5,1.7,9.0],"accel":["가속도 (m/s²)",30.0,0.1,100.0],
 }
-const PHYSICS_MODES = ["motion","launch","fall","ragdoll","recover","climb","roll","once","hang"]
+const PHYSICS_MODES = ["motion","launch","fall","ragdoll","recover","climb","roll","once","hang","custom"]
 const SCRIPT_HOOKS = ["on_activate", "on_pre_update", "on_generate", "on_handle_event", "on_deactivate"]
 
 static func valid_script_path(path) -> bool:
@@ -186,7 +186,8 @@ static func valid_edit(a: Dictionary) -> bool:
 			if a.has("clip_speed") and not number(a.clip_speed, 0.05, 5.0): return false
 			if a.has("speed_var") and a.speed_var != "" and not valid_id(a.speed_var): return false
 			if a.has("mirror") and not a.mirror is bool: return false
-			return a.keys().all(func(k): return k in ["op", "id", "loop", "speed", "launch", "clip_speed", "speed_var", "mirror"])
+			if a.has("phase_offset") and not number(a.phase_offset, 0.0, 1.0): return false
+			return a.keys().all(func(k): return k in ["op", "id", "loop", "speed", "launch", "clip_speed", "speed_var", "mirror", "phase_offset"])
 		"physics":
 			return a.size() == 6 + int(a.has("ccd")) + int(a.has("friction")) + int(a.has("drive")) + int(a.has("damping")) + int(a.has("keep_attachments")) and a.get("ccd", false) is bool and a.get("keep_attachments", false) is bool and a.get("mode") in PHYSICS_MODES and number(a.get("gravity"), 0.1, 100) and number(a.get("speed"), 0, 100) and number(a.get("launch"), 0, 50) and number(a.get("friction", 1.0), 0, 1) and number(a.get("drive", 0.0), 0, 3) and number(a.get("damping", 0.1), 0, 60)
 		"variable":
@@ -204,8 +205,11 @@ static func valid_edit(a: Dictionary) -> bool:
 		"blend":
 			var bmode = a.get("mode")
 			if bmode not in BLEND_MODES or not a.get("clips") is Array: return false
-			if bmode in ["off", "speed", "direction"]:
-				if a.size() != 4 or a.clips.size() != {"off": 0, "speed": 2, "direction": 4}[bmode]: return false
+			if bmode in ["off", "speed"]:
+				if a.size() != 4 or a.clips.size() != {"off": 0, "speed": 2}[bmode]: return false
+			elif bmode == "direction":
+				if a.has("center_clip") and not valid_id(a.center_clip): return false
+				if a.size() != 4 + int(a.has("center_clip")) or a.clips.size() != 4: return false
 			elif bmode == "var_1d":
 				if not valid_id(a.get("param_x")) or not number(a.get("min_x", 0.0), -100000, 100000) or not number(a.get("max_x", 1.0), -100000, 100000): return false
 				if float(a.get("max_x", 1.0)) <= float(a.get("min_x", 0.0)) or a.clips.size() < 2 or a.clips.size() > 8: return false
@@ -308,6 +312,7 @@ static func edit(doc: Dictionary, a: Dictionary) -> String:
 			if a.has("clip_speed"): pb.clip_speed = float(a.clip_speed)
 			if a.has("speed_var") and str(a.speed_var) != "": pb.speed_var = str(a.speed_var)
 			if a.get("mirror", false): pb.mirror = true
+			if a.has("phase_offset") and float(a.phase_offset) > 0.0: pb.phase_offset = float(a.phase_offset)
 			nodes[id].playback = pb
 		"physics":
 			if not nodes.has(id): return "물리 설정을 적용할 상태를 선택하세요."
@@ -344,6 +349,8 @@ static func edit(doc: Dictionary, a: Dictionary) -> String:
 			if a.mode == "off": nodes[id].erase("blend")
 			else:
 				var brec := {"mode": a.mode, "clips": a.clips.duplicate()}
+				if a.mode == "direction" and a.has("center_clip") and str(a.center_clip) != "":
+					brec.center_clip = str(a.center_clip)
 				if a.mode == "var_1d":
 					brec.param_x = a.param_x
 					brec.min_x = float(a.get("min_x", 0.0))
@@ -581,6 +588,8 @@ static func unreachable(doc: Dictionary) -> Array:
 			var n: Dictionary = doc.nodes[id]
 			for c in n.get("blend", {}).get("clips", []):
 				mark_ref.call(str(c))
+			if n.get("blend") is Dictionary and str(n.blend.get("center_clip", "")) != "":
+				mark_ref.call(str(n.blend.get("center_clip", "")))
 			for c in n.get("selector", {}).get("clips", []):
 				mark_ref.call(str(c))
 			if n.has("layer"):
