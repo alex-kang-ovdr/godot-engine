@@ -1552,7 +1552,8 @@ func _update_attachments(_delta: float):
 				elif not ap.get_animation_list().is_empty():
 					ap.play(ap.get_animation_list()[0])
 		if bool(spec.get("ragdoll_detach", false)) and not bool(rec.is_detached):
-			if "detach" in ev_low or str(get("mode")) == "ragdoll" or state in ["Knockdown", "RigidRagdoll"]:
+			var keep_att := bool(graph.nodes.get(state, {}).get("physics", {}).get("keep_attachments", false))
+			if "detach" in ev_low or ((str(get("mode")) == "ragdoll" or state in ["Knockdown", "RigidRagdoll"]) and not keep_att):
 				rec.is_detached = true
 				var gx := ba.global_transform
 				ba.visible = false

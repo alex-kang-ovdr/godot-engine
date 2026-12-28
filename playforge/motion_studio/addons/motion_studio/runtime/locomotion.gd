@@ -297,6 +297,13 @@ func _physics_process(dt):
 		if recover_hit:
 			global_position = recover_hit.position+Vector3.UP*0.001
 			velocity = Vector3.ZERO
+		elif mode != "fall" and is_instance_valid(physical.anchor):
+			var down_len := float(physical.source.get("offset", 0.95)) + 0.35
+			var ghit := get_world_3d().direct_space_state.intersect_ray(PhysicsRayQueryParameters3D.create(physical.anchor.global_position, physical.anchor.global_position - Vector3.UP * down_len, 1))
+			if not ghit.is_empty():
+				global_position = Vector3(global_position.x, float(ghit.position.y) + 0.001, global_position.z)
+			if mode in ["motion", "once"]:
+				velocity = Vector3.ZERO
 		if is_instance_valid(modifier) and modifier.has_method("begin_pose_blend") and is_instance_valid(physical.skeleton):
 			var blend_sec := float(graph.nodes[state].get("generator", {}).get("params", {}).get("blend_sec", 0.30))
 			modifier.begin_pose_blend(physical.skeleton, blend_sec)
@@ -313,6 +320,8 @@ func _physics_process(dt):
 			physical.start(velocity,props)
 			# NM spec 7.2: full-ragdoll entry adds the state's EntrySpeed (UE cm/s, actor +Y) to every body.
 			NmStack.apply_entry_speed(physical.bodies,float(graph.nodes[state].get("entry_speed",0.0)),global_basis)
+		elif mode=="ragdoll" and rag:
+			physical.apply_state_settings(props)
 	_update_graph_parameters(dt, axis)
 	if mode=="ragdoll":
 		velocity = physical.anchor.linear_velocity

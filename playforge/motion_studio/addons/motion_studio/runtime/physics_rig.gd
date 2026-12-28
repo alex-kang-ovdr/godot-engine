@@ -280,6 +280,19 @@ func set_keyframe_mask(bone_keys: Array) -> void:
 		if s != "":
 			keyframe_bones[s] = true
 
+func apply_state_settings(settings: Dictionary) -> void:
+	if bodies.is_empty():
+		return
+	for key in bodies:
+		var body: RigidBody3D = bodies[key]
+		if not is_instance_valid(body) or not source.get("bodies", {}).has(key):
+			continue
+		var spec: Dictionary = source.bodies[key]
+		body.angular_damp = float(settings.get("damping", spec.angular_damping))
+		if body.physics_material_override != null:
+			body.physics_material_override.friction = float(settings.get("friction", spec.friction))
+		body.continuous_cd = bool(settings.get("ccd", spec.ccd))
+
 func compute_recovery_yaw() -> float:
 	if not is_instance_valid(anchor) or bodies.is_empty():
 		return NAN
@@ -291,7 +304,14 @@ func compute_recovery_yaw() -> float:
 	if torso == null:
 		return NAN
 	var chord: Vector3 = torso.global_position - anchor.global_position
+	var dy: float = chord.y
 	chord.y = 0.0
+	if dy > 0.25 and chord.length() < 0.30:
+		var fwd: Vector3 = anchor.global_basis * face_axis
+		fwd.y = 0.0
+		if fwd.length_squared() > 0.001:
+			fwd = fwd.normalized()
+			return atan2(-fwd.x, -fwd.z)
 	if chord.length_squared() < 0.01:
 		return NAN
 	chord = chord.normalized()

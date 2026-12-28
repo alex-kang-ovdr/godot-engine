@@ -188,7 +188,7 @@ static func valid_edit(a: Dictionary) -> bool:
 			if a.has("mirror") and not a.mirror is bool: return false
 			return a.keys().all(func(k): return k in ["op", "id", "loop", "speed", "launch", "clip_speed", "speed_var", "mirror"])
 		"physics":
-			return a.size() == 6 + int(a.has("ccd")) + int(a.has("friction")) + int(a.has("drive")) + int(a.has("damping")) and a.get("ccd", false) is bool and a.get("mode") in PHYSICS_MODES and number(a.get("gravity"), 0.1, 100) and number(a.get("speed"), 0, 100) and number(a.get("launch"), 0, 50) and number(a.get("friction", 1.0), 0, 1) and number(a.get("drive", 0.0), 0, 3) and number(a.get("damping", 0.1), 0, 60)
+			return a.size() == 6 + int(a.has("ccd")) + int(a.has("friction")) + int(a.has("drive")) + int(a.has("damping")) + int(a.has("keep_attachments")) and a.get("ccd", false) is bool and a.get("keep_attachments", false) is bool and a.get("mode") in PHYSICS_MODES and number(a.get("gravity"), 0.1, 100) and number(a.get("speed"), 0, 100) and number(a.get("launch"), 0, 50) and number(a.get("friction", 1.0), 0, 1) and number(a.get("drive", 0.0), 0, 3) and number(a.get("damping", 0.1), 0, 60)
 		"variable":
 			if not a.get("name") is String or a.name.strip_edges().is_empty() or a.name.length() > 60: return false
 			var vtype: String = str(a.get("type", infer_var_type(a.get("value", false))))
@@ -313,7 +313,7 @@ static func edit(doc: Dictionary, a: Dictionary) -> String:
 			if not nodes.has(id): return "물리 설정을 적용할 상태를 선택하세요."
 			nodes[id].physics = {"mode": a.mode, "speed": float(a.speed), "launch": float(a.launch), "gravity": float(a.gravity)}
 			if a.mode == "ragdoll":
-				for field in ["friction", "drive", "damping", "ccd"]:
+				for field in ["friction", "drive", "damping", "ccd", "keep_attachments"]:
 					if a.has(field): nodes[id].physics[field] = a[field]
 		"variable":
 			if not doc.has("variables"): doc.variables = {}

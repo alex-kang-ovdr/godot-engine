@@ -46,6 +46,20 @@ const NM_SCHEMAS := {
 			"gravityComp": {"default": 1.0, "min": 0.0, "max": 1.0},
 		},
 	},
+	"NM.ActiveBalance": {
+		"version": 1,
+		"rootBone": "Pelvis",
+		"parameters": {
+			"stiffness": {"default": 58.0, "min": 0.0, "max": 250.0},
+			"damping": {"default": 6.5, "min": 0.0, "max": 30.0},
+			"maxTorque": {"default": 70.0, "min": 0.0, "max": 180.0},
+			"uprightTorque": {"default": 110.0, "min": 0.0, "max": 260.0},
+			"supportStiffness": {"default": 760.0, "min": 0.0, "max": 2500.0},
+			"supportDamping": {"default": 92.0, "min": 0.0, "max": 400.0},
+			"footDrag": {"default": 2.4, "min": 0.0, "max": 20.0},
+			"gravityComp": {"default": 0.78, "min": 0.0, "max": 1.0},
+		},
+	},
 }
 
 static func is_kawaii_type(t: Variant) -> bool:
