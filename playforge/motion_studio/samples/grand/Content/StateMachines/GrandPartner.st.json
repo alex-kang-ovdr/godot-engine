@@ -1439,21 +1439,27 @@
     "StrafeToIdle",
     "StrafeToSprint",
     "Idle_walkback",
+    "IdleSword_walkback",
     "Walk_walkback",
     "Run_walkback",
     "Idle_walkleft",
+    "IdleSword_walkleft",
     "Walk_walkleft",
     "Run_walkleft",
     "Idle_walkright",
+    "IdleSword_walkright",
     "Walk_walkright",
     "Run_walkright",
     "Idle_runback",
+    "IdleSword_runback",
     "Walk_runback",
     "Run_runback",
     "Idle_runleft",
+    "IdleSword_runleft",
     "Walk_runleft",
     "Run_runleft",
     "Idle_runright",
+    "IdleSword_runright",
     "Walk_runright",
     "Run_runright",
     "LookAroundEv",
@@ -2616,6 +2622,48 @@
       "priority": 12,
       "to": "Walk",
       "when": "walking"
+    },
+    "IdleSword_runback": {
+      "blendMs": 150,
+      "from": "IdleSword",
+      "priority": 16,
+      "to": "Strafe",
+      "when": "sensor:runback"
+    },
+    "IdleSword_runleft": {
+      "blendMs": 150,
+      "from": "IdleSword",
+      "priority": 16,
+      "to": "Strafe",
+      "when": "sensor:runleft"
+    },
+    "IdleSword_runright": {
+      "blendMs": 150,
+      "from": "IdleSword",
+      "priority": 16,
+      "to": "Strafe",
+      "when": "sensor:runright"
+    },
+    "IdleSword_walkback": {
+      "blendMs": 150,
+      "from": "IdleSword",
+      "priority": 16,
+      "to": "Strafe",
+      "when": "sensor:walkback"
+    },
+    "IdleSword_walkleft": {
+      "blendMs": 150,
+      "from": "IdleSword",
+      "priority": 16,
+      "to": "Strafe",
+      "when": "sensor:walkleft"
+    },
+    "IdleSword_walkright": {
+      "blendMs": 150,
+      "from": "IdleSword",
+      "priority": 16,
+      "to": "Strafe",
+      "when": "sensor:walkright"
     },
     "IdleToRunDone": {
       "blendMs": 140,

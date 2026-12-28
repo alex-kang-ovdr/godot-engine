@@ -403,12 +403,14 @@ func _build_course_stage() -> bool:
 	_add_block(stage, "HighClimbPlatform", Vector3(4.4, 1.75, 2.4), Vector3(0.0, 0.875, -9.5), "3e5874")
 	# Cover wall (1.15m height for standing/crouched cover)
 	_add_block(stage, "CoverWall", Vector3(0.45, 1.15, 4.2), Vector3(4.5, 0.575, -3.0), "6c7a89")
-	# FootIK sloped ramp
-	_add_block(stage, "SlopeRamp", Vector3(2.4, 0.2, 4.0), Vector3(-4.5, 0.48, -3.5), "4e675e", Vector3(16.0, 0.0, 0.0))
-	# FootIK 3-step stairs
-	_add_block(stage, "Step1", Vector3(2.2, 0.18, 0.45), Vector3(-4.5, 0.09, -0.4), "5c7080")
-	_add_block(stage, "Step2", Vector3(2.2, 0.36, 0.45), Vector3(-4.5, 0.18, -0.85), "5c7080")
-	_add_block(stage, "Step3", Vector3(2.2, 0.54, 0.45), Vector3(-4.5, 0.27, -1.3), "5c7080")
+	# Seamless FootIK Showcase: 4-step stairs -> flush landing -> 22-deg SlopeRamp -> SlopeTopDeck
+	_add_block(stage, "Step1", Vector3(2.4, 0.16, 0.42), Vector3(-4.5, 0.08, -0.41), "5c7080")
+	_add_block(stage, "Step2", Vector3(2.4, 0.32, 0.42), Vector3(-4.5, 0.16, -0.83), "5c7080")
+	_add_block(stage, "Step3", Vector3(2.4, 0.48, 0.42), Vector3(-4.5, 0.24, -1.25), "5c7080")
+	_add_block(stage, "Step4", Vector3(2.4, 0.64, 0.42), Vector3(-4.5, 0.32, -1.67), "5c7080")
+	_add_block(stage, "StairLanding", Vector3(2.4, 0.64, 1.10), Vector3(-4.5, 0.32, -2.43), "4f6474")
+	_add_block(stage, "SlopeRamp", Vector3(2.4, 0.20, 2.60), Vector3(-4.5, 1.0343, -4.2228), "4e675e", Vector3(22.0, 0.0, 0.0))
+	_add_block(stage, "SlopeTopDeck", Vector3(2.4, 1.614, 1.60), Vector3(-4.5, 0.807, -6.19), "3e5864")
 
 	for node in stage.find_children("*", "", true, false):
 		node.owner = stage
@@ -502,8 +504,8 @@ func _build_grand_history_and_v6() -> bool:
 		"left": "LeftLegFoot",
 		"right": "RightLegFoot",
 		"torso": "Ribcage",
-		"height": 0.05,
-		"weight": 0.85,
+		"height": 0.118,
+		"weight": 0.92,
 		"look_bone": "Head",
 		"aim_x_var": "LookYaw",
 		"aim_y_var": "LookPitch",
@@ -751,6 +753,7 @@ func _build_grand_history_and_v6() -> bool:
 	for s_dir in ["sensor:walkback", "sensor:walkleft", "sensor:walkright", "sensor:runback", "sensor:runleft", "sensor:runright"]:
 		var tag: String = str(s_dir).replace("sensor:", "")
 		ok = ok and _link(b, h, w, "Idle_" + tag, "Idle", "Strafe", s_dir, 16, 0.15)
+		ok = ok and _link(b, h, w, "IdleSword_" + tag, "IdleSword", "Strafe", s_dir, 16, 0.15)
 		ok = ok and _link(b, h, w, "Walk_" + tag, "Walk", "Strafe", s_dir, 16, 0.15)
 		ok = ok and _link(b, h, w, "Run_" + tag, "Run", "Strafe", s_dir, 16, 0.15)
 

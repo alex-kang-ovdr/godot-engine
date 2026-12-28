@@ -502,6 +502,68 @@ func run() -> void:
 		return
 	print("PASS: ClimbUp (ALS_Mantle_2m) root/feet/two-hand alignment verified (end_y=%.2f lh_err=%.3f rh_err=%.3f)" % [c_end_pos.y, c_min_lh_dist, c_min_rh_dist])
 
+	# 3f. Verify Stairs Footstep IK & 22-deg Slope Foot Sole Alignment on GrandCourse
+	h_actor.position = Vector3(-4.5, 0.0, 0.45)
+	h_actor.rotation_degrees.y = 0.0
+	h_actor.orbit = 0.0
+	h_actor.velocity = Vector3.ZERO
+	studio.action("play")
+	await step_physics(4)
+	var b_ltoe := m_skel.find_bone("LeftLegDigit11")
+	var b_rtoe := m_skel.find_bone("RightLegDigit11")
+	var flat_pitch_l := 0.0
+	var flat_pitch_r := 0.0
+	if b_ltoe >= 0 and b_rtoe >= 0:
+		flat_pitch_l = m_skel.to_global(m_skel.get_bone_global_pose(b_ltoe).origin).y - m_skel.to_global(m_skel.get_bone_global_pose(b_lf).origin).y
+		flat_pitch_r = m_skel.to_global(m_skel.get_bone_global_pose(b_rtoe).origin).y - m_skel.to_global(m_skel.get_bone_global_pose(b_rf).origin).y
+	h_actor.set_key("W", true)
+	var max_climb_y := 0.0
+	for _si in 110:
+		await physics_frame
+		max_climb_y = maxf(max_climb_y, h_actor.global_position.y)
+		if h_actor.global_position.z < -5.85 and max_climb_y >= 1.50:
+			break
+	h_actor.set_key("W", false)
+	if not check(max_climb_y >= 1.50, "Failed to walk seamlessly up Step1..4 + 22deg SlopeRamp (max_y=%.2f z=%.2f)" % [max_climb_y, h_actor.global_position.z], studio):
+		return
+	# Stand astride Step2/Step3 boundary (z=-1.04) and confirm FootIK separation + low penetration
+	h_actor.global_position = Vector3(-4.5, 0.48, -1.04)
+	h_actor.rotation_degrees.y = 0.0
+	h_actor.orbit = 0.0
+	h_actor.velocity = Vector3.ZERO
+	await step_physics(28)
+	var st_lf_y := m_skel.to_global(m_skel.get_bone_global_pose(b_lf).origin).y
+	var st_rf_y := m_skel.to_global(m_skel.get_bone_global_pose(b_rf).origin).y
+	var st_drop := float(h_actor.modifier.drop)
+	var st_pen_l := float(h_actor.modifier.contacts.get("LeftLegFoot", {}).get("penetration", 9.0))
+	var st_pen_r := float(h_actor.modifier.contacts.get("RightLegFoot", {}).get("penetration", 9.0))
+	if not check((absf(st_lf_y - st_rf_y) >= 0.08 or st_drop > 0.04) and st_pen_l < 0.035 and st_pen_r < 0.035,
+		"Stair FootIK check failed (lf_y=%.3f rf_y=%.3f drop=%.3f pen=%.3f/%.3f)" % [st_lf_y, st_rf_y, st_drop, st_pen_l, st_pen_r], studio):
+		return
+	# Stand on 22-deg SlopeRamp (z=-4.22, y=1.16) and confirm BOTH soles align to slope normal!
+	h_actor.global_position = Vector3(-4.5, 1.16, -4.22)
+	h_actor.rotation_degrees.y = 0.0
+	h_actor.orbit = 0.0
+	h_actor.velocity = Vector3.ZERO
+	await step_physics(32)
+	var sl_l: Dictionary = h_actor.modifier.contacts.get("LeftLegFoot", {})
+	var sl_r: Dictionary = h_actor.modifier.contacts.get("RightLegFoot", {})
+	var tilt_l := float(sl_l.get("sole_tilt_deg", 0.0))
+	var tilt_r := float(sl_r.get("sole_tilt_deg", 0.0))
+	var sl_pen_l := float(sl_l.get("penetration", 9.0))
+	var sl_pen_r := float(sl_r.get("penetration", 9.0))
+	var slope_pitch_l := float(sl_l.get("toe_dy_after", flat_pitch_l))
+	var slope_pitch_r := float(sl_r.get("toe_dy_after", flat_pitch_r))
+	var base_pitch_l := float(sl_l.get("toe_dy_before", flat_pitch_l))
+	var base_pitch_r := float(sl_r.get("toe_dy_before", flat_pitch_r))
+	var l_pitch_ok := slope_pitch_l > base_pitch_l + 0.025
+	var r_pitch_ok := slope_pitch_r > base_pitch_r + 0.025
+	studio.action("stop")
+	if not check(tilt_l >= 14.0 and tilt_r >= 14.0 and sl_pen_l < 0.035 and sl_pen_r < 0.035 and l_pitch_ok and r_pitch_ok,
+		"22deg Slope Foot Sole alignment failed (tilt=%.1f/%.1f deg pen=%.3f/%.3f pitch=%.3f->%.3f/%.3f->%.3f)" % [tilt_l, tilt_r, sl_pen_l, sl_pen_r, base_pitch_l, slope_pitch_l, base_pitch_r, slope_pitch_r], studio):
+		return
+	print("PASS: Stairs Footstep IK & 22deg Slope sole alignment verified (max_y=%.2fm drop=%.3f tilt=%.1f/%.1f deg pen=%.3f/%.3f pitch=%.3f->%.3f/%.3f->%.3f)" % [max_climb_y, st_drop, tilt_l, tilt_r, sl_pen_l, sl_pen_r, base_pitch_l, slope_pitch_l, base_pitch_r, slope_pitch_r])
+
 	# 4. Open Grand.character.json (v6 SSOT + NM.PoweredDrive + NM.Protect) & run live runtime verification
 	if not check(studio.open_preset("Grand.character.json"), "Failed to open Grand.character.json: " + studio.failure, studio):
 		return

@@ -70,8 +70,8 @@
         "left": "LeftLegFoot",
         "right": "RightLegFoot",
         "torso": "Ribcage",
-        "height": 0.05,
-        "weight": 0.85,
+        "height": 0.118,
+        "weight": 0.92,
         "look_bone": "Head",
         "aim_x_var": "LookYaw",
         "aim_y_var": "LookPitch",
@@ -5040,6 +5040,21 @@
       "tool": "map_graph",
       "arguments": {
         "op": "link",
+        "id": "IdleSword_walkback",
+        "from": "IdleSword",
+        "to": "Strafe",
+        "when": "sensor:walkback",
+        "priority": 16,
+        "blend": 0.15,
+        "value": 0.0
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "link",
         "id": "Walk_walkback",
         "from": "Walk",
         "to": "Strafe",
@@ -5072,6 +5087,21 @@
         "op": "link",
         "id": "Idle_walkleft",
         "from": "Idle",
+        "to": "Strafe",
+        "when": "sensor:walkleft",
+        "priority": 16,
+        "blend": 0.15,
+        "value": 0.0
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "link",
+        "id": "IdleSword_walkleft",
+        "from": "IdleSword",
         "to": "Strafe",
         "when": "sensor:walkleft",
         "priority": 16,
@@ -5130,6 +5160,21 @@
       "tool": "map_graph",
       "arguments": {
         "op": "link",
+        "id": "IdleSword_walkright",
+        "from": "IdleSword",
+        "to": "Strafe",
+        "when": "sensor:walkright",
+        "priority": 16,
+        "blend": 0.15,
+        "value": 0.0
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "link",
         "id": "Walk_walkright",
         "from": "Walk",
         "to": "Strafe",
@@ -5162,6 +5207,21 @@
         "op": "link",
         "id": "Idle_runback",
         "from": "Idle",
+        "to": "Strafe",
+        "when": "sensor:runback",
+        "priority": 16,
+        "blend": 0.15,
+        "value": 0.0
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "link",
+        "id": "IdleSword_runback",
+        "from": "IdleSword",
         "to": "Strafe",
         "when": "sensor:runback",
         "priority": 16,
@@ -5220,6 +5280,21 @@
       "tool": "map_graph",
       "arguments": {
         "op": "link",
+        "id": "IdleSword_runleft",
+        "from": "IdleSword",
+        "to": "Strafe",
+        "when": "sensor:runleft",
+        "priority": 16,
+        "blend": 0.15,
+        "value": 0.0
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "link",
         "id": "Walk_runleft",
         "from": "Walk",
         "to": "Strafe",
@@ -5252,6 +5327,21 @@
         "op": "link",
         "id": "Idle_runright",
         "from": "Idle",
+        "to": "Strafe",
+        "when": "sensor:runright",
+        "priority": 16,
+        "blend": 0.15,
+        "value": 0.0
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "link",
+        "id": "IdleSword_runright",
+        "from": "IdleSword",
         "to": "Strafe",
         "when": "sensor:runright",
         "priority": 16,
@@ -8777,7 +8867,7 @@
       "delay": 0.0
     }
   ],
-  "cursor": 645,
+  "cursor": 651,
   "theme": {
     "label": "Grand · Hero MotionStudio",
     "color": "65ffcf",

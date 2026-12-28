@@ -243,13 +243,13 @@
     "hand_left": "LeftArmPalm",
     "hand_right": "RightArmPalm",
     "hand_weight": 0,
-    "height": 0.05,
+    "height": 0.118,
     "left": "LeftLegFoot",
     "look_bone": "Head",
     "op": "rig",
     "right": "RightLegFoot",
     "torso": "Ribcage",
-    "weight": 0.85
+    "weight": 0.92
   },
   "runSpeed": 5.5,
   "script": "res://scripts/grand_behavior.gd",
