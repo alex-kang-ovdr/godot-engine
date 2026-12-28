@@ -26,16 +26,16 @@ const SIM_SPECS := [
 	{"bone": "Pelvis", "parent": "", "child_dir": "Spine2", "mass": 14.0, "inertia": [0.16, 0.16, 0.16], "r": 0.12, "h": 0.28, "lim": [0.0, 0.0, 0.0]},
 	{"bone": "Spine2", "parent": "Pelvis", "child_dir": "Ribcage", "mass": 10.0, "inertia": [0.10, 0.10, 0.10], "r": 0.115, "h": 0.28, "lim": [28.0, 22.0, 25.0]},
 	{"bone": "Ribcage", "parent": "Spine2", "child_dir": "Head", "mass": 14.0, "inertia": [0.15, 0.15, 0.15], "r": 0.135, "h": 0.34, "lim": [30.0, 25.0, 25.0]},
-	{"bone": "Head", "parent": "Ribcage", "child_dir": "", "mass": 4.8, "inertia": [0.04, 0.04, 0.04], "r": 0.105, "h": 0.23, "lim": [35.0, 35.0, 25.0]},
-	{"bone": "LeftArmUpperarm", "parent": "Ribcage", "child_dir": "LeftArmForearm", "mass": 2.4, "inertia": [0.025, 0.025, 0.025], "r": 0.055, "h": 0.28, "lim": [75.0, 55.0, 45.0]},
-	{"bone": "LeftArmForearm", "parent": "LeftArmUpperarm", "child_dir": "LeftArmPalm", "mass": 1.6, "inertia": [0.015, 0.015, 0.015], "r": 0.045, "h": 0.24, "lim": [65.0, 15.0, 15.0]},
-	{"bone": "RightArmUpperarm", "parent": "Ribcage", "child_dir": "RightArmForearm", "mass": 2.4, "inertia": [0.025, 0.025, 0.025], "r": 0.055, "h": 0.28, "lim": [75.0, 55.0, 45.0]},
-	{"bone": "RightArmForearm", "parent": "RightArmUpperarm", "child_dir": "RightArmPalm", "mass": 1.6, "inertia": [0.015, 0.015, 0.015], "r": 0.045, "h": 0.24, "lim": [65.0, 15.0, 15.0]},
-	{"bone": "LeftLegThigh1", "parent": "Pelvis", "child_dir": "LeftLegCalf", "mass": 7.5, "inertia": [0.08, 0.08, 0.08], "r": 0.08, "h": 0.44, "lim": [55.0, 28.0, 25.0]},
-	{"bone": "LeftLegCalf", "parent": "LeftLegThigh1", "child_dir": "LeftLegFoot", "mass": 4.2, "inertia": [0.045, 0.045, 0.045], "r": 0.065, "h": 0.46, "lim": [65.0, 10.0, 10.0]},
+	{"bone": "Head", "parent": "Ribcage", "child_dir": "", "mass": 4.8, "inertia": [0.04, 0.04, 0.04], "r": 0.105, "h": 0.23, "lim": [30.0, 32.0, 22.0]},
+	{"bone": "LeftArmUpperarm", "parent": "Ribcage", "child_dir": "LeftArmForearm", "mass": 2.4, "inertia": [0.025, 0.025, 0.025], "r": 0.055, "h": 0.28, "lim": [68.0, 48.0, 38.0]},
+	{"bone": "LeftArmForearm", "parent": "LeftArmUpperarm", "child_dir": "LeftArmPalm", "mass": 1.6, "inertia": [0.015, 0.015, 0.015], "r": 0.045, "h": 0.24, "lim": [48.0, 8.0, 8.0]},
+	{"bone": "RightArmUpperarm", "parent": "Ribcage", "child_dir": "RightArmForearm", "mass": 2.4, "inertia": [0.025, 0.025, 0.025], "r": 0.055, "h": 0.28, "lim": [68.0, 48.0, 38.0]},
+	{"bone": "RightArmForearm", "parent": "RightArmUpperarm", "child_dir": "RightArmPalm", "mass": 1.6, "inertia": [0.015, 0.015, 0.015], "r": 0.045, "h": 0.24, "lim": [48.0, 8.0, 8.0]},
+	{"bone": "LeftLegThigh1", "parent": "Pelvis", "child_dir": "LeftLegCalf", "mass": 7.5, "inertia": [0.08, 0.08, 0.08], "r": 0.08, "h": 0.44, "lim": [50.0, 24.0, 20.0]},
+	{"bone": "LeftLegCalf", "parent": "LeftLegThigh1", "child_dir": "LeftLegFoot", "mass": 4.2, "inertia": [0.045, 0.045, 0.045], "r": 0.065, "h": 0.46, "lim": [52.0, 8.0, 8.0]},
 	{"bone": "LeftLegFoot", "parent": "LeftLegCalf", "child_dir": "LeftLegDigit11", "mass": 1.5, "inertia": [0.015, 0.015, 0.015], "r": 0.05, "h": 0.16, "lim": [30.0, 20.0, 15.0]},
-	{"bone": "RightLegThigh1", "parent": "Pelvis", "child_dir": "RightLegCalf", "mass": 7.5, "inertia": [0.08, 0.08, 0.08], "r": 0.08, "h": 0.44, "lim": [55.0, 28.0, 25.0]},
-	{"bone": "RightLegCalf", "parent": "RightLegThigh1", "child_dir": "RightLegFoot", "mass": 4.2, "inertia": [0.045, 0.045, 0.045], "r": 0.065, "h": 0.46, "lim": [65.0, 10.0, 10.0]},
+	{"bone": "RightLegThigh1", "parent": "Pelvis", "child_dir": "RightLegCalf", "mass": 7.5, "inertia": [0.08, 0.08, 0.08], "r": 0.08, "h": 0.44, "lim": [50.0, 24.0, 20.0]},
+	{"bone": "RightLegCalf", "parent": "RightLegThigh1", "child_dir": "RightLegFoot", "mass": 4.2, "inertia": [0.045, 0.045, 0.045], "r": 0.065, "h": 0.46, "lim": [52.0, 8.0, 8.0]},
 	{"bone": "RightLegFoot", "parent": "RightLegCalf", "child_dir": "RightLegDigit11", "mass": 1.5, "inertia": [0.015, 0.015, 0.015], "r": 0.05, "h": 0.16, "lim": [30.0, 20.0, 15.0]},
 ]
 
@@ -146,16 +146,16 @@ func _build_hero_ragdoll() -> bool:
 			cap_xf = Transform3D(Basis.IDENTITY, Vector3(0.0, 0.08, 0.0))
 			height = maxf(radius * 2.0, height)
 		bodies[bname] = {
-			"angular_damping": 2.0,
+			"angular_damping": 3.2,
 			"ccd": true,
-			"friction": 0.7,
+			"friction": 0.72,
 			"gravity": true,
 			"inertia": spec.inertia,
-			"linear_damping": 0.1,
+			"linear_damping": 0.22,
 			"mass": float(spec.mass),
 			"principal": [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0],
 			"rest": _xf_to_arr(bxf),
-			"restitution": 0.05,
+			"restitution": 0.03,
 			"shapes": [{"height": snappedf(height, 0.001), "radius": snappedf(radius, 0.001), "transform": _xf_to_arr(cap_xf), "type": "cap"}],
 			"simulated": true,
 		}
@@ -166,7 +166,7 @@ func _build_hero_ragdoll() -> bool:
 			var angular := []
 			for ai in 3:
 				angular.append({
-					"damping": 2.5,
+					"damping": 3.5,
 					"degrees": float(spec.lim[ai]),
 					"motion": "limited",
 					"position_drive": true,
@@ -187,9 +187,12 @@ func _build_hero_ragdoll() -> bool:
 			exclusions.append([pname, bname])
 
 	exclusions.append(["LeftLegThigh1", "RightLegThigh1"])
+	exclusions.append(["LeftLegCalf", "RightLegCalf"])
 	exclusions.append(["Pelvis", "Ribcage"])
 	exclusions.append(["Pelvis", "LeftArmForearm"])
 	exclusions.append(["Pelvis", "RightArmForearm"])
+	exclusions.append(["LeftArmForearm", "Ribcage"])
+	exclusions.append(["RightArmForearm", "Ribcage"])
 	exclusions.append(["Spine2", "Head"])
 
 	var v1 := {
@@ -402,6 +405,17 @@ func _build_grand_history_and_v6() -> bool:
 		{"id": "BalanceError", "name": "BalanceError (m)", "type": "float", "value": 0.0, "min": 0.0, "max": 5.0},
 		{"id": "RightArmInjured", "name": "RightArmInjured", "type": "bool", "value": false},
 		{"id": "DockingActive", "name": "DockingActive", "type": "bool", "value": false},
+		{"id": "HP", "name": "HP (0..100)", "type": "float", "value": 100.0, "min": 0.0, "max": 100.0},
+		{"id": "HitReactionDir", "name": "HitReactionDir (deg)", "type": "float", "value": 0.0, "min": -180.0, "max": 180.0},
+		{"id": "CarryingBody", "name": "CarryingBody", "type": "bool", "value": false},
+		{"id": "IsBeingCarried", "name": "IsBeingCarried", "type": "bool", "value": false},
+		{"id": "BotRole", "name": "BotRole (0:Man 1:PBot 2:NPC)", "type": "int", "value": 0, "min": 0, "max": 2},
+		{"id": "LeftHandTargetX", "name": "LeftHandTargetX", "type": "float", "value": -0.28, "min": -2.0, "max": 2.0},
+		{"id": "LeftHandTargetY", "name": "LeftHandTargetY", "type": "float", "value": 2.05, "min": -1.0, "max": 3.0},
+		{"id": "LeftHandTargetZ", "name": "LeftHandTargetZ", "type": "float", "value": -0.10, "min": -2.0, "max": 2.0},
+		{"id": "RightHandTargetX", "name": "RightHandTargetX", "type": "float", "value": 0.28, "min": -2.0, "max": 2.0},
+		{"id": "RightHandTargetY", "name": "RightHandTargetY", "type": "float", "value": 2.05, "min": -1.0, "max": 3.0},
+		{"id": "RightHandTargetZ", "name": "RightHandTargetZ", "type": "float", "value": -0.10, "min": -2.0, "max": 2.0},
 	]
 	for v in vars:
 		var va := {"op": "variable", "id": v.id, "name": v.name, "type": v.type, "value": v.value}
@@ -409,10 +423,10 @@ func _build_grand_history_and_v6() -> bool:
 		if v.has("max"): va.max = v.max
 		ok = ok and _g(b, h, w, va)
 
-	# Attachments (Broadsword holsters on SheathBack and detaches in ragdoll!)
+	# Attachments (Broadsword grip aligned with RightArmPalm +Y so blade extends cleanly forward from fist)
 	ok = ok and _g(b, h, w, {
 		"op": "attachment", "id": "Broadsword", "bone": "RightArmPalm", "shape": "sword",
-		"offset": [0.02, 0.0, -0.22], "rotation": [15.0, 0.0, 0.0], "scale": 1.0,
+		"offset": [0.05, 0.0, 0.0], "rotation": [90.0, 0.0, 0.0], "scale": 1.0,
 		"enabled_var": "WeaponDrawn", "ragdoll_detach": true,
 		"inactive_bone": "SheathBack", "inactive_offset": [0.0, 0.0, 0.02], "inactive_rotation": [180.0, 0.0, 20.0], "inactive_scale": 1.0,
 	})
@@ -504,6 +518,15 @@ func _build_grand_history_and_v6() -> bool:
 	ok = ok and _add_state(b, h, w, "SwordExtend01", "Extend 01", "SwordExtend01", 690, 1160, "MeleeCombat", false, "once", 1.0, 0.0)
 	ok = ok and _add_state(b, h, w, "SwordExtend02", "Extend 02", "SwordExtend02", 880, 1160, "MeleeCombat", false, "once", 1.0, 0.0)
 	ok = ok and _add_state(b, h, w, "WallPush", "Shove / Wall Push", "WallPush", 1130, 820, "MeleeCombat", false, "once", 0.0, 0.0)
+	ok = ok and _add_state(b, h, w, "HitStaggerLight", "Hit Stagger Light", "LandStop", 1320, 820, "MeleeCombat", false, "once", 0.0, 0.0, {"clip_speed": 1.5})
+	ok = ok and _add_state(b, h, w, "HitStaggerHeavy", "Hit Stagger Heavy", "InAirToLandHard", 1320, 940, "MeleeCombat", false, "once", 0.0, 0.0, {"clip_speed": 1.25})
+	ok = ok and _add_state(b, h, w, "PickupBody", "Pickup Body", "OutOfCover", 1130, 940, "MeleeCombat", false, "once", 0.0, 0.0, {"clip_speed": 0.85})
+	ok = ok and _add_state(b, h, w, "CarryIdle", "Carry Idle", "Idle", 1130, 1060, "MeleeCombat", true, "motion", 0.0, 0.0)
+	ok = ok and _add_state(b, h, w, "CarryWalk", "Carry Walk", "Walk", 1320, 1060, "MeleeCombat", true, "motion", 2.4, 0.0)
+	ok = ok and _add_state(b, h, w, "ThrowBody", "Throw Body", "WallPush", 1520, 1060, "MeleeCombat", false, "once", 0.0, 0.0, {"clip_speed": 1.15})
+	ok = ok and _g(b, h, w, {"op": "triggers", "id": "ThrowBody", "items": [
+		{"time": 0.32, "event": "ThrowRelease", "relative_to_end": false, "acyclic": true},
+	]})
 
 	# 5. PhysicsRagdoll (name="Ragdoll" matches Grand.modifiers.json NM.Protect scope!)
 	ok = ok and _add_state(b, h, w, "Ragdoll", "Ragdoll", "Falling", 1520, 740, "PhysicsRagdoll", true, "ragdoll", 0.0, 0.0, {}, {"friction": 0.7, "drive": 1.0, "damping": 2.0, "ccd": true})
@@ -596,6 +619,8 @@ func _build_grand_history_and_v6() -> bool:
 	ok = ok and _link(b, h, w, "ToggleArmInjuryEv", "Idle", "Idle", "event", 5, 0.0, 0.0, {"event_name": "ToggleArmInjury", "key": "U", "allow_self": true, "self_mode": "continue"})
 	ok = ok and _link(b, h, w, "ToggleArmInjurySwEv", "IdleSword", "IdleSword", "event", 5, 0.0, 0.0, {"event_name": "ToggleArmInjury", "allow_self": true, "self_mode": "continue"})
 	ok = ok and _link(b, h, w, "ToggleArmInjuryRagEv", "Ragdoll", "Ragdoll", "event", 5, 0.0, 0.0, {"event_name": "ToggleArmInjury", "allow_self": true, "self_mode": "continue"})
+	ok = ok and _link(b, h, w, "ToggleBotDemoEv", "Idle", "Idle", "event", 5, 0.0, 0.0, {"event_name": "ToggleBotDemo", "key": "N", "allow_self": true, "self_mode": "continue"})
+	ok = ok and _link(b, h, w, "ToggleBotDemoSwEv", "IdleSword", "IdleSword", "event", 5, 0.0, 0.0, {"event_name": "ToggleBotDemo", "allow_self": true, "self_mode": "continue"})
 
 	# Weapon Draw / Sheath (E)
 	ok = ok and _link(b, h, w, "DrawSwordEv", "Idle", "SwordDraw", "event", 60, 0.12, 0.0, {"event_name": "WeaponToggle", "key": "E"})
@@ -691,6 +716,28 @@ func _build_grand_history_and_v6() -> bool:
 	# Physics Ragdoll & 2-Way Recover (highest priority 95 so it overrides Active lock!)
 	ok = ok and _link(b, h, w, "CollapseSensor", "*", "Ragdoll", "sensor:collapse", 95, 0.08)
 	ok = ok and _link(b, h, w, "ImpactRagdollEv", "*", "Ragdoll", "event", 95, 0.08, 0.0, {"event_name": "ImpactRagdoll"})
+
+	# GTA Hit Reactions (excluded from Ragdoll & RunDiveRoll so dodges evade cleanly)
+	var hit_sources := loco_sources + ["IntoCover", "InCover", "CoverStanding", "MeleeKick", "SwordAttack", "SwordExtend", "WallPush", "CarryIdle", "CarryWalk", "PickupBody", "SwordDraw", "SwordSheath"]
+	for hsrc in hit_sources:
+		ok = ok and _link(b, h, w, "HitL_" + hsrc, hsrc, "HitStaggerLight", "event", 86, 0.06, 0.0, {"event_name": "HitLight"})
+		ok = ok and _link(b, h, w, "HitH_" + hsrc, hsrc, "HitStaggerHeavy", "event", 88, 0.06, 0.0, {"event_name": "HitHeavy"})
+	ok = ok and _link(b, h, w, "HitL_EscalateH", "HitStaggerLight", "HitStaggerHeavy", "event", 88, 0.06, 0.0, {"event_name": "HitHeavy"})
+	ok = ok and _link(b, h, w, "HitLDone", "HitStaggerLight", "Idle", "finished", 25, 0.14)
+	ok = ok and _link(b, h, w, "HitHDone", "HitStaggerHeavy", "Idle", "finished", 25, 0.14)
+
+	# Overhead Lift, Carry & Vault-Wall Throw (V=Pickup, B=Throw)
+	for pk_src in loco_sources:
+		var pk_opts := {"event_name": "PickupBody", "key": "V"} if pk_src == "Idle" else {"event_name": "PickupBody"}
+		ok = ok and _link(b, h, w, "Pick_" + pk_src, pk_src, "PickupBody", "event", 74, 0.12, 0.0, pk_opts)
+	ok = ok and _link(b, h, w, "PickupToCarry", "PickupBody", "CarryIdle", "finished", 30, 0.14)
+	ok = ok and _link(b, h, w, "CarryIdleWalk", "CarryIdle", "CarryWalk", "walking", 20, 0.14)
+	ok = ok and _link(b, h, w, "CarryIdleRun", "CarryIdle", "CarryWalk", "running", 22, 0.14)
+	ok = ok and _link(b, h, w, "CarryIdleSprint", "CarryIdle", "CarryWalk", "sensor:sprint", 24, 0.14)
+	ok = ok and _link(b, h, w, "CarryWalkIdle", "CarryWalk", "CarryIdle", "idle", 20, 0.16)
+	ok = ok and _link(b, h, w, "CarryIdleThrow", "CarryIdle", "ThrowBody", "event", 85, 0.10, 0.0, {"event_name": "ThrowBody", "key": "B"})
+	ok = ok and _link(b, h, w, "CarryWalkThrow", "CarryWalk", "ThrowBody", "event", 85, 0.10, 0.0, {"event_name": "ThrowBody"})
+	ok = ok and _link(b, h, w, "ThrowDone", "ThrowBody", "Idle", "finished", 25, 0.16)
 	ok = ok and _link(b, h, w, "RiseFront", "Ragdoll", "RecoverFront", "sensor:rise_front", 90, 0.15)
 	ok = ok and _link(b, h, w, "RiseBack", "Ragdoll", "RecoverBack", "sensor:rise_back", 90, 0.15)
 	ok = ok and _link(b, h, w, "ReleaseAir", "Ragdoll", "Falling", "sensor:release_air", 90, 0.15)
@@ -779,10 +826,10 @@ func _build_grand_history_and_v6() -> bool:
 				"rootBone": "Pelvis",
 				"states": ["Ragdoll"],
 				"parameters": {
-					"stiffness": 28.0,
-					"damping": 3.0,
-					"maxTorque": 35.0,
-					"gravityComp": 0.45,
+					"stiffness": 30.0,
+					"damping": 3.5,
+					"maxTorque": 40.0,
+					"gravityComp": 0.65,
 				},
 			},
 			"nm_protect_grand": {
@@ -795,8 +842,8 @@ func _build_grand_history_and_v6() -> bool:
 				"states": ["Ragdoll"],
 				"parameters": {
 					"stiffness": 45.0,
-					"damping": 3.0,
-					"maxTorque": 22.0,
+					"damping": 3.2,
+					"maxTorque": 24.0,
 					"fallSpeed": 120.0,
 				},
 			},

@@ -45,22 +45,33 @@
     "ArchetypeStyle": "int",
     "AttackDirection": "int",
     "BalanceError": "float",
+    "BotRole": "int",
     "CancelPhase": "int",
+    "CarryingBody": "bool",
     "ComboStep": "int",
     "CoverCrouched": "bool",
     "DockingActive": "bool",
     "FallTime": "float",
     "FatigueSpeedScale": "float",
     "FootIkOn": "bool",
+    "HP": "float",
     "HandIkOn": "bool",
     "HandIkWeight": "float",
     "HardLandReady": "bool",
+    "HitReactionDir": "float",
+    "IsBeingCarried": "bool",
     "IsRightFootForward": "bool",
+    "LeftHandTargetX": "float",
+    "LeftHandTargetY": "float",
+    "LeftHandTargetZ": "float",
     "LookAtOn": "bool",
     "LookPitch": "float",
     "LookYaw": "float",
     "MirrorEnabled": "bool",
     "RightArmInjured": "bool",
+    "RightHandTargetX": "float",
+    "RightHandTargetY": "float",
+    "RightHandTargetZ": "float",
     "SpeedMode": "int",
     "Stamina": "float",
     "WalkDirection": "float",
@@ -76,6 +87,38 @@
     "path": "res://scripts/grand_behavior.gd"
   },
   "states": {
+    "CarryIdle": {
+      "group": "MeleeCombat",
+      "mode": "motion",
+      "name": "Carry Idle",
+      "physics": {
+        "gravity": 9.8,
+        "launch": 0,
+        "mode": "motion",
+        "speed": 0
+      },
+      "playback": {
+        "launch": 0,
+        "loop": true,
+        "speed": -1
+      }
+    },
+    "CarryWalk": {
+      "group": "MeleeCombat",
+      "mode": "motion",
+      "name": "Carry Walk",
+      "physics": {
+        "gravity": 9.8,
+        "launch": 0,
+        "mode": "motion",
+        "speed": 2.4
+      },
+      "playback": {
+        "launch": 0,
+        "loop": true,
+        "speed": -1
+      }
+    },
     "ClimbHang": {
       "group": "Parkour",
       "mode": "motion",
@@ -223,6 +266,40 @@
       "playback": {
         "launch": 0,
         "loop": true,
+        "speed": -1
+      }
+    },
+    "HitStaggerHeavy": {
+      "group": "MeleeCombat",
+      "mode": "once",
+      "name": "Hit Stagger Heavy",
+      "physics": {
+        "gravity": 9.8,
+        "launch": 0,
+        "mode": "once",
+        "speed": 0
+      },
+      "playback": {
+        "clip_speed": 1.25,
+        "launch": 0,
+        "loop": false,
+        "speed": -1
+      }
+    },
+    "HitStaggerLight": {
+      "group": "MeleeCombat",
+      "mode": "once",
+      "name": "Hit Stagger Light",
+      "physics": {
+        "gravity": 9.8,
+        "launch": 0,
+        "mode": "once",
+        "speed": 0
+      },
+      "playback": {
+        "clip_speed": 1.5,
+        "launch": 0,
+        "loop": false,
         "speed": -1
       }
     },
@@ -595,6 +672,23 @@
         "speed": 0
       },
       "playback": {
+        "launch": 0,
+        "loop": false,
+        "speed": -1
+      }
+    },
+    "PickupBody": {
+      "group": "MeleeCombat",
+      "mode": "once",
+      "name": "Pickup Body",
+      "physics": {
+        "gravity": 9.8,
+        "launch": 0,
+        "mode": "once",
+        "speed": 0
+      },
+      "playback": {
+        "clip_speed": 0.85,
         "launch": 0,
         "loop": false,
         "speed": -1
@@ -1150,6 +1244,31 @@
         "speed": -1
       }
     },
+    "ThrowBody": {
+      "group": "MeleeCombat",
+      "mode": "once",
+      "name": "Throw Body",
+      "physics": {
+        "gravity": 9.8,
+        "launch": 0,
+        "mode": "once",
+        "speed": 0
+      },
+      "playback": {
+        "clip_speed": 1.15,
+        "launch": 0,
+        "loop": false,
+        "speed": -1
+      },
+      "triggers": [
+        {
+          "acyclic": true,
+          "event": "ThrowRelease",
+          "relative_to_end": false,
+          "time": 0.32
+        }
+      ]
+    },
     "Turn180": {
       "group": "Locomotion",
       "mode": "once",
@@ -1296,6 +1415,8 @@
     "ToggleArmInjuryEv",
     "ToggleArmInjurySwEv",
     "ToggleArmInjuryRagEv",
+    "ToggleBotDemoEv",
+    "ToggleBotDemoSwEv",
     "DrawSwordEv",
     "DrawDone",
     "SheathSwordEv",
@@ -1406,6 +1527,65 @@
     "SwordExtend_Done",
     "CollapseSensor",
     "ImpactRagdollEv",
+    "HitL_Idle",
+    "HitH_Idle",
+    "HitL_IdleSword",
+    "HitH_IdleSword",
+    "HitL_LookAround",
+    "HitH_LookAround",
+    "HitL_Walk",
+    "HitH_Walk",
+    "HitL_Run",
+    "HitH_Run",
+    "HitL_RunSprint",
+    "HitH_RunSprint",
+    "HitL_Strafe",
+    "HitH_Strafe",
+    "HitL_RunToIdle",
+    "HitH_RunToIdle",
+    "HitL_IntoCover",
+    "HitH_IntoCover",
+    "HitL_InCover",
+    "HitH_InCover",
+    "HitL_CoverStanding",
+    "HitH_CoverStanding",
+    "HitL_MeleeKick",
+    "HitH_MeleeKick",
+    "HitL_SwordAttack",
+    "HitH_SwordAttack",
+    "HitL_SwordExtend",
+    "HitH_SwordExtend",
+    "HitL_WallPush",
+    "HitH_WallPush",
+    "HitL_CarryIdle",
+    "HitH_CarryIdle",
+    "HitL_CarryWalk",
+    "HitH_CarryWalk",
+    "HitL_PickupBody",
+    "HitH_PickupBody",
+    "HitL_SwordDraw",
+    "HitH_SwordDraw",
+    "HitL_SwordSheath",
+    "HitH_SwordSheath",
+    "HitL_EscalateH",
+    "HitLDone",
+    "HitHDone",
+    "Pick_Idle",
+    "Pick_IdleSword",
+    "Pick_LookAround",
+    "Pick_Walk",
+    "Pick_Run",
+    "Pick_RunSprint",
+    "Pick_Strafe",
+    "Pick_RunToIdle",
+    "PickupToCarry",
+    "CarryIdleWalk",
+    "CarryIdleRun",
+    "CarryIdleSprint",
+    "CarryWalkIdle",
+    "CarryIdleThrow",
+    "CarryWalkThrow",
+    "ThrowDone",
     "RiseFront",
     "RiseBack",
     "ReleaseAir",
@@ -1476,6 +1656,51 @@
       "from": "Walk",
       "priority": 68,
       "to": "SwordAttack",
+      "when": "event"
+    },
+    "CarryIdleRun": {
+      "blendMs": 140,
+      "from": "CarryIdle",
+      "priority": 22,
+      "to": "CarryWalk",
+      "when": "running"
+    },
+    "CarryIdleSprint": {
+      "blendMs": 140,
+      "from": "CarryIdle",
+      "priority": 24,
+      "to": "CarryWalk",
+      "when": "sensor:sprint"
+    },
+    "CarryIdleThrow": {
+      "blendMs": 100,
+      "eventName": "ThrowBody",
+      "from": "CarryIdle",
+      "key": "B",
+      "priority": 85,
+      "to": "ThrowBody",
+      "when": "event"
+    },
+    "CarryIdleWalk": {
+      "blendMs": 140,
+      "from": "CarryIdle",
+      "priority": 20,
+      "to": "CarryWalk",
+      "when": "walking"
+    },
+    "CarryWalkIdle": {
+      "blendMs": 160,
+      "from": "CarryWalk",
+      "priority": 20,
+      "to": "CarryIdle",
+      "when": "idle"
+    },
+    "CarryWalkThrow": {
+      "blendMs": 100,
+      "eventName": "ThrowBody",
+      "from": "CarryWalk",
+      "priority": 85,
+      "to": "ThrowBody",
       "when": "event"
     },
     "ClimbEv": {
@@ -1742,6 +1967,348 @@
       "priority": 72,
       "to": "ClimbUp",
       "when": "sensor:high_ledge"
+    },
+    "HitHDone": {
+      "blendMs": 140,
+      "from": "HitStaggerHeavy",
+      "priority": 25,
+      "to": "Idle",
+      "when": "finished"
+    },
+    "HitH_CarryIdle": {
+      "blendMs": 60,
+      "eventName": "HitHeavy",
+      "from": "CarryIdle",
+      "priority": 88,
+      "to": "HitStaggerHeavy",
+      "when": "event"
+    },
+    "HitH_CarryWalk": {
+      "blendMs": 60,
+      "eventName": "HitHeavy",
+      "from": "CarryWalk",
+      "priority": 88,
+      "to": "HitStaggerHeavy",
+      "when": "event"
+    },
+    "HitH_CoverStanding": {
+      "blendMs": 60,
+      "eventName": "HitHeavy",
+      "from": "CoverStanding",
+      "priority": 88,
+      "to": "HitStaggerHeavy",
+      "when": "event"
+    },
+    "HitH_Idle": {
+      "blendMs": 60,
+      "eventName": "HitHeavy",
+      "from": "Idle",
+      "priority": 88,
+      "to": "HitStaggerHeavy",
+      "when": "event"
+    },
+    "HitH_IdleSword": {
+      "blendMs": 60,
+      "eventName": "HitHeavy",
+      "from": "IdleSword",
+      "priority": 88,
+      "to": "HitStaggerHeavy",
+      "when": "event"
+    },
+    "HitH_InCover": {
+      "blendMs": 60,
+      "eventName": "HitHeavy",
+      "from": "InCover",
+      "priority": 88,
+      "to": "HitStaggerHeavy",
+      "when": "event"
+    },
+    "HitH_IntoCover": {
+      "blendMs": 60,
+      "eventName": "HitHeavy",
+      "from": "IntoCover",
+      "priority": 88,
+      "to": "HitStaggerHeavy",
+      "when": "event"
+    },
+    "HitH_LookAround": {
+      "blendMs": 60,
+      "eventName": "HitHeavy",
+      "from": "LookAround",
+      "priority": 88,
+      "to": "HitStaggerHeavy",
+      "when": "event"
+    },
+    "HitH_MeleeKick": {
+      "blendMs": 60,
+      "eventName": "HitHeavy",
+      "from": "MeleeKick",
+      "priority": 88,
+      "to": "HitStaggerHeavy",
+      "when": "event"
+    },
+    "HitH_PickupBody": {
+      "blendMs": 60,
+      "eventName": "HitHeavy",
+      "from": "PickupBody",
+      "priority": 88,
+      "to": "HitStaggerHeavy",
+      "when": "event"
+    },
+    "HitH_Run": {
+      "blendMs": 60,
+      "eventName": "HitHeavy",
+      "from": "Run",
+      "priority": 88,
+      "to": "HitStaggerHeavy",
+      "when": "event"
+    },
+    "HitH_RunSprint": {
+      "blendMs": 60,
+      "eventName": "HitHeavy",
+      "from": "RunSprint",
+      "priority": 88,
+      "to": "HitStaggerHeavy",
+      "when": "event"
+    },
+    "HitH_RunToIdle": {
+      "blendMs": 60,
+      "eventName": "HitHeavy",
+      "from": "RunToIdle",
+      "priority": 88,
+      "to": "HitStaggerHeavy",
+      "when": "event"
+    },
+    "HitH_Strafe": {
+      "blendMs": 60,
+      "eventName": "HitHeavy",
+      "from": "Strafe",
+      "priority": 88,
+      "to": "HitStaggerHeavy",
+      "when": "event"
+    },
+    "HitH_SwordAttack": {
+      "blendMs": 60,
+      "eventName": "HitHeavy",
+      "from": "SwordAttack",
+      "priority": 88,
+      "to": "HitStaggerHeavy",
+      "when": "event"
+    },
+    "HitH_SwordDraw": {
+      "blendMs": 60,
+      "eventName": "HitHeavy",
+      "from": "SwordDraw",
+      "priority": 88,
+      "to": "HitStaggerHeavy",
+      "when": "event"
+    },
+    "HitH_SwordExtend": {
+      "blendMs": 60,
+      "eventName": "HitHeavy",
+      "from": "SwordExtend",
+      "priority": 88,
+      "to": "HitStaggerHeavy",
+      "when": "event"
+    },
+    "HitH_SwordSheath": {
+      "blendMs": 60,
+      "eventName": "HitHeavy",
+      "from": "SwordSheath",
+      "priority": 88,
+      "to": "HitStaggerHeavy",
+      "when": "event"
+    },
+    "HitH_Walk": {
+      "blendMs": 60,
+      "eventName": "HitHeavy",
+      "from": "Walk",
+      "priority": 88,
+      "to": "HitStaggerHeavy",
+      "when": "event"
+    },
+    "HitH_WallPush": {
+      "blendMs": 60,
+      "eventName": "HitHeavy",
+      "from": "WallPush",
+      "priority": 88,
+      "to": "HitStaggerHeavy",
+      "when": "event"
+    },
+    "HitLDone": {
+      "blendMs": 140,
+      "from": "HitStaggerLight",
+      "priority": 25,
+      "to": "Idle",
+      "when": "finished"
+    },
+    "HitL_CarryIdle": {
+      "blendMs": 60,
+      "eventName": "HitLight",
+      "from": "CarryIdle",
+      "priority": 86,
+      "to": "HitStaggerLight",
+      "when": "event"
+    },
+    "HitL_CarryWalk": {
+      "blendMs": 60,
+      "eventName": "HitLight",
+      "from": "CarryWalk",
+      "priority": 86,
+      "to": "HitStaggerLight",
+      "when": "event"
+    },
+    "HitL_CoverStanding": {
+      "blendMs": 60,
+      "eventName": "HitLight",
+      "from": "CoverStanding",
+      "priority": 86,
+      "to": "HitStaggerLight",
+      "when": "event"
+    },
+    "HitL_EscalateH": {
+      "blendMs": 60,
+      "eventName": "HitHeavy",
+      "from": "HitStaggerLight",
+      "priority": 88,
+      "to": "HitStaggerHeavy",
+      "when": "event"
+    },
+    "HitL_Idle": {
+      "blendMs": 60,
+      "eventName": "HitLight",
+      "from": "Idle",
+      "priority": 86,
+      "to": "HitStaggerLight",
+      "when": "event"
+    },
+    "HitL_IdleSword": {
+      "blendMs": 60,
+      "eventName": "HitLight",
+      "from": "IdleSword",
+      "priority": 86,
+      "to": "HitStaggerLight",
+      "when": "event"
+    },
+    "HitL_InCover": {
+      "blendMs": 60,
+      "eventName": "HitLight",
+      "from": "InCover",
+      "priority": 86,
+      "to": "HitStaggerLight",
+      "when": "event"
+    },
+    "HitL_IntoCover": {
+      "blendMs": 60,
+      "eventName": "HitLight",
+      "from": "IntoCover",
+      "priority": 86,
+      "to": "HitStaggerLight",
+      "when": "event"
+    },
+    "HitL_LookAround": {
+      "blendMs": 60,
+      "eventName": "HitLight",
+      "from": "LookAround",
+      "priority": 86,
+      "to": "HitStaggerLight",
+      "when": "event"
+    },
+    "HitL_MeleeKick": {
+      "blendMs": 60,
+      "eventName": "HitLight",
+      "from": "MeleeKick",
+      "priority": 86,
+      "to": "HitStaggerLight",
+      "when": "event"
+    },
+    "HitL_PickupBody": {
+      "blendMs": 60,
+      "eventName": "HitLight",
+      "from": "PickupBody",
+      "priority": 86,
+      "to": "HitStaggerLight",
+      "when": "event"
+    },
+    "HitL_Run": {
+      "blendMs": 60,
+      "eventName": "HitLight",
+      "from": "Run",
+      "priority": 86,
+      "to": "HitStaggerLight",
+      "when": "event"
+    },
+    "HitL_RunSprint": {
+      "blendMs": 60,
+      "eventName": "HitLight",
+      "from": "RunSprint",
+      "priority": 86,
+      "to": "HitStaggerLight",
+      "when": "event"
+    },
+    "HitL_RunToIdle": {
+      "blendMs": 60,
+      "eventName": "HitLight",
+      "from": "RunToIdle",
+      "priority": 86,
+      "to": "HitStaggerLight",
+      "when": "event"
+    },
+    "HitL_Strafe": {
+      "blendMs": 60,
+      "eventName": "HitLight",
+      "from": "Strafe",
+      "priority": 86,
+      "to": "HitStaggerLight",
+      "when": "event"
+    },
+    "HitL_SwordAttack": {
+      "blendMs": 60,
+      "eventName": "HitLight",
+      "from": "SwordAttack",
+      "priority": 86,
+      "to": "HitStaggerLight",
+      "when": "event"
+    },
+    "HitL_SwordDraw": {
+      "blendMs": 60,
+      "eventName": "HitLight",
+      "from": "SwordDraw",
+      "priority": 86,
+      "to": "HitStaggerLight",
+      "when": "event"
+    },
+    "HitL_SwordExtend": {
+      "blendMs": 60,
+      "eventName": "HitLight",
+      "from": "SwordExtend",
+      "priority": 86,
+      "to": "HitStaggerLight",
+      "when": "event"
+    },
+    "HitL_SwordSheath": {
+      "blendMs": 60,
+      "eventName": "HitLight",
+      "from": "SwordSheath",
+      "priority": 86,
+      "to": "HitStaggerLight",
+      "when": "event"
+    },
+    "HitL_Walk": {
+      "blendMs": 60,
+      "eventName": "HitLight",
+      "from": "Walk",
+      "priority": 86,
+      "to": "HitStaggerLight",
+      "when": "event"
+    },
+    "HitL_WallPush": {
+      "blendMs": 60,
+      "eventName": "HitLight",
+      "from": "WallPush",
+      "priority": 86,
+      "to": "HitStaggerLight",
+      "when": "event"
     },
     "IdleCrouch": {
       "blendMs": 160,
@@ -2187,6 +2754,78 @@
       "to": "OutOfCover",
       "when": "event"
     },
+    "Pick_Idle": {
+      "blendMs": 120,
+      "eventName": "PickupBody",
+      "from": "Idle",
+      "key": "V",
+      "priority": 74,
+      "to": "PickupBody",
+      "when": "event"
+    },
+    "Pick_IdleSword": {
+      "blendMs": 120,
+      "eventName": "PickupBody",
+      "from": "IdleSword",
+      "priority": 74,
+      "to": "PickupBody",
+      "when": "event"
+    },
+    "Pick_LookAround": {
+      "blendMs": 120,
+      "eventName": "PickupBody",
+      "from": "LookAround",
+      "priority": 74,
+      "to": "PickupBody",
+      "when": "event"
+    },
+    "Pick_Run": {
+      "blendMs": 120,
+      "eventName": "PickupBody",
+      "from": "Run",
+      "priority": 74,
+      "to": "PickupBody",
+      "when": "event"
+    },
+    "Pick_RunSprint": {
+      "blendMs": 120,
+      "eventName": "PickupBody",
+      "from": "RunSprint",
+      "priority": 74,
+      "to": "PickupBody",
+      "when": "event"
+    },
+    "Pick_RunToIdle": {
+      "blendMs": 120,
+      "eventName": "PickupBody",
+      "from": "RunToIdle",
+      "priority": 74,
+      "to": "PickupBody",
+      "when": "event"
+    },
+    "Pick_Strafe": {
+      "blendMs": 120,
+      "eventName": "PickupBody",
+      "from": "Strafe",
+      "priority": 74,
+      "to": "PickupBody",
+      "when": "event"
+    },
+    "Pick_Walk": {
+      "blendMs": 120,
+      "eventName": "PickupBody",
+      "from": "Walk",
+      "priority": 74,
+      "to": "PickupBody",
+      "when": "event"
+    },
+    "PickupToCarry": {
+      "blendMs": 140,
+      "from": "PickupBody",
+      "priority": 30,
+      "to": "CarryIdle",
+      "when": "finished"
+    },
     "RecoverBackDone": {
       "blendMs": 160,
       "from": "RecoverBack",
@@ -2562,6 +3201,13 @@
       "triggerNormalized": true,
       "when": "event"
     },
+    "ThrowDone": {
+      "blendMs": 160,
+      "from": "ThrowBody",
+      "priority": 25,
+      "to": "Idle",
+      "when": "finished"
+    },
     "ToggleArmInjuryEv": {
       "allowSelf": true,
       "blendMs": 0,
@@ -2585,6 +3231,25 @@
       "allowSelf": true,
       "blendMs": 0,
       "eventName": "ToggleArmInjury",
+      "from": "IdleSword",
+      "priority": 5,
+      "to": "IdleSword",
+      "when": "event"
+    },
+    "ToggleBotDemoEv": {
+      "allowSelf": true,
+      "blendMs": 0,
+      "eventName": "ToggleBotDemo",
+      "from": "Idle",
+      "key": "N",
+      "priority": 5,
+      "to": "Idle",
+      "when": "event"
+    },
+    "ToggleBotDemoSwEv": {
+      "allowSelf": true,
+      "blendMs": 0,
+      "eventName": "ToggleBotDemo",
       "from": "IdleSword",
       "priority": 5,
       "to": "IdleSword",
@@ -2718,12 +3383,23 @@
       "type": "float",
       "value": 0
     },
+    "BotRole": {
+      "max": 2,
+      "min": 0,
+      "name": "BotRole (0:Man 1:PBot 2:NPC)",
+      "type": "int",
+      "value": 0
+    },
     "CancelPhase": {
       "max": 3,
       "min": 0,
       "name": "CancelPhase (0..3)",
       "type": "int",
       "value": 0
+    },
+    "CarryingBody": {
+      "name": "CarryingBody",
+      "value": false
     },
     "ComboStep": {
       "max": 2,
@@ -2758,6 +3434,13 @@
       "name": "FootIkOn",
       "value": true
     },
+    "HP": {
+      "max": 100,
+      "min": 0,
+      "name": "HP (0..100)",
+      "type": "float",
+      "value": 100
+    },
     "HandIkOn": {
       "name": "HandIkOn",
       "value": false
@@ -2773,9 +3456,41 @@
       "name": "HardLandReady",
       "value": false
     },
+    "HitReactionDir": {
+      "max": 180,
+      "min": -180,
+      "name": "HitReactionDir (deg)",
+      "type": "float",
+      "value": 0
+    },
+    "IsBeingCarried": {
+      "name": "IsBeingCarried",
+      "value": false
+    },
     "IsRightFootForward": {
       "name": "IsRightFootForward",
       "value": false
+    },
+    "LeftHandTargetX": {
+      "max": 2,
+      "min": -2,
+      "name": "LeftHandTargetX",
+      "type": "float",
+      "value": -0.28
+    },
+    "LeftHandTargetY": {
+      "max": 3,
+      "min": -1,
+      "name": "LeftHandTargetY",
+      "type": "float",
+      "value": 2.05
+    },
+    "LeftHandTargetZ": {
+      "max": 2,
+      "min": -2,
+      "name": "LeftHandTargetZ",
+      "type": "float",
+      "value": -0.1
     },
     "LookAtOn": {
       "name": "LookAtOn",
@@ -2802,6 +3517,27 @@
     "RightArmInjured": {
       "name": "RightArmInjured",
       "value": false
+    },
+    "RightHandTargetX": {
+      "max": 2,
+      "min": -2,
+      "name": "RightHandTargetX",
+      "type": "float",
+      "value": 0.28
+    },
+    "RightHandTargetY": {
+      "max": 3,
+      "min": -1,
+      "name": "RightHandTargetY",
+      "type": "float",
+      "value": 2.05
+    },
+    "RightHandTargetZ": {
+      "max": 2,
+      "min": -2,
+      "name": "RightHandTargetZ",
+      "type": "float",
+      "value": -0.1
     },
     "SpeedMode": {
       "max": 3,

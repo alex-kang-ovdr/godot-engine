@@ -430,17 +430,167 @@
     {
       "tool": "map_graph",
       "arguments": {
+        "op": "variable",
+        "id": "HP",
+        "name": "HP (0..100)",
+        "type": "float",
+        "value": 100.0,
+        "min": 0.0,
+        "max": 100.0
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "variable",
+        "id": "HitReactionDir",
+        "name": "HitReactionDir (deg)",
+        "type": "float",
+        "value": 0.0,
+        "min": -180.0,
+        "max": 180.0
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "variable",
+        "id": "CarryingBody",
+        "name": "CarryingBody",
+        "type": "bool",
+        "value": false
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "variable",
+        "id": "IsBeingCarried",
+        "name": "IsBeingCarried",
+        "type": "bool",
+        "value": false
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "variable",
+        "id": "BotRole",
+        "name": "BotRole (0:Man 1:PBot 2:NPC)",
+        "type": "int",
+        "value": 0,
+        "min": 0,
+        "max": 2
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "variable",
+        "id": "LeftHandTargetX",
+        "name": "LeftHandTargetX",
+        "type": "float",
+        "value": -0.28,
+        "min": -2.0,
+        "max": 2.0
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "variable",
+        "id": "LeftHandTargetY",
+        "name": "LeftHandTargetY",
+        "type": "float",
+        "value": 2.05,
+        "min": -1.0,
+        "max": 3.0
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "variable",
+        "id": "LeftHandTargetZ",
+        "name": "LeftHandTargetZ",
+        "type": "float",
+        "value": -0.1,
+        "min": -2.0,
+        "max": 2.0
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "variable",
+        "id": "RightHandTargetX",
+        "name": "RightHandTargetX",
+        "type": "float",
+        "value": 0.28,
+        "min": -2.0,
+        "max": 2.0
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "variable",
+        "id": "RightHandTargetY",
+        "name": "RightHandTargetY",
+        "type": "float",
+        "value": 2.05,
+        "min": -1.0,
+        "max": 3.0
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "variable",
+        "id": "RightHandTargetZ",
+        "name": "RightHandTargetZ",
+        "type": "float",
+        "value": -0.1,
+        "min": -2.0,
+        "max": 2.0
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
         "op": "attachment",
         "id": "Broadsword",
         "bone": "RightArmPalm",
         "shape": "sword",
         "offset": [
-          0.02,
+          0.05,
           0.0,
-          -0.22
+          0.0
         ],
         "rotation": [
-          15.0,
+          90.0,
           0.0,
           0.0
         ],
@@ -3532,6 +3682,363 @@
       "tool": "map_graph",
       "arguments": {
         "op": "state",
+        "id": "HitStaggerLight",
+        "name": "Hit Stagger Light",
+        "x": 1320.0,
+        "y": 820.0
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "playback",
+        "id": "HitStaggerLight",
+        "loop": false,
+        "speed": -1.0,
+        "launch": 0.0,
+        "clip_speed": 1.5
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "physics",
+        "id": "HitStaggerLight",
+        "mode": "once",
+        "speed": 0.0,
+        "launch": 0.0,
+        "gravity": 9.8
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_bind",
+      "arguments": {
+        "slot": "HitStaggerLight",
+        "clip": "LandStop"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "state_group",
+        "id": "HitStaggerLight",
+        "group": "MeleeCombat"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "state",
+        "id": "HitStaggerHeavy",
+        "name": "Hit Stagger Heavy",
+        "x": 1320.0,
+        "y": 940.0
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "playback",
+        "id": "HitStaggerHeavy",
+        "loop": false,
+        "speed": -1.0,
+        "launch": 0.0,
+        "clip_speed": 1.25
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "physics",
+        "id": "HitStaggerHeavy",
+        "mode": "once",
+        "speed": 0.0,
+        "launch": 0.0,
+        "gravity": 9.8
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_bind",
+      "arguments": {
+        "slot": "HitStaggerHeavy",
+        "clip": "InAirToLandHard"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "state_group",
+        "id": "HitStaggerHeavy",
+        "group": "MeleeCombat"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "state",
+        "id": "PickupBody",
+        "name": "Pickup Body",
+        "x": 1130.0,
+        "y": 940.0
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "playback",
+        "id": "PickupBody",
+        "loop": false,
+        "speed": -1.0,
+        "launch": 0.0,
+        "clip_speed": 0.85
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "physics",
+        "id": "PickupBody",
+        "mode": "once",
+        "speed": 0.0,
+        "launch": 0.0,
+        "gravity": 9.8
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_bind",
+      "arguments": {
+        "slot": "PickupBody",
+        "clip": "OutOfCover"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "state_group",
+        "id": "PickupBody",
+        "group": "MeleeCombat"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "state",
+        "id": "CarryIdle",
+        "name": "Carry Idle",
+        "x": 1130.0,
+        "y": 1060.0
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "playback",
+        "id": "CarryIdle",
+        "loop": true,
+        "speed": -1.0,
+        "launch": 0.0
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "physics",
+        "id": "CarryIdle",
+        "mode": "motion",
+        "speed": 0.0,
+        "launch": 0.0,
+        "gravity": 9.8
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_bind",
+      "arguments": {
+        "slot": "CarryIdle",
+        "clip": "Idle"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "state_group",
+        "id": "CarryIdle",
+        "group": "MeleeCombat"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "state",
+        "id": "CarryWalk",
+        "name": "Carry Walk",
+        "x": 1320.0,
+        "y": 1060.0
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "playback",
+        "id": "CarryWalk",
+        "loop": true,
+        "speed": -1.0,
+        "launch": 0.0
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "physics",
+        "id": "CarryWalk",
+        "mode": "motion",
+        "speed": 2.4,
+        "launch": 0.0,
+        "gravity": 9.8
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_bind",
+      "arguments": {
+        "slot": "CarryWalk",
+        "clip": "Walk"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "state_group",
+        "id": "CarryWalk",
+        "group": "MeleeCombat"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "state",
+        "id": "ThrowBody",
+        "name": "Throw Body",
+        "x": 1520.0,
+        "y": 1060.0
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "playback",
+        "id": "ThrowBody",
+        "loop": false,
+        "speed": -1.0,
+        "launch": 0.0,
+        "clip_speed": 1.15
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "physics",
+        "id": "ThrowBody",
+        "mode": "once",
+        "speed": 0.0,
+        "launch": 0.0,
+        "gravity": 9.8
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_bind",
+      "arguments": {
+        "slot": "ThrowBody",
+        "clip": "WallPush"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "state_group",
+        "id": "ThrowBody",
+        "group": "MeleeCombat"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "triggers",
+        "id": "ThrowBody",
+        "items": [
+          {
+            "time": 0.32,
+            "event": "ThrowRelease",
+            "relative_to_end": false,
+            "acyclic": true
+          }
+        ]
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "state",
         "id": "Ragdoll",
         "name": "Ragdoll",
         "x": 1520.0,
@@ -4851,6 +5358,43 @@
         "blend": 0.0,
         "value": 0.0,
         "event_name": "ToggleArmInjury",
+        "allow_self": true,
+        "self_mode": "continue"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "link",
+        "id": "ToggleBotDemoEv",
+        "from": "Idle",
+        "to": "Idle",
+        "when": "event",
+        "priority": 5,
+        "blend": 0.0,
+        "value": 0.0,
+        "event_name": "ToggleBotDemo",
+        "key": "N",
+        "allow_self": true,
+        "self_mode": "continue"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "link",
+        "id": "ToggleBotDemoSwEv",
+        "from": "IdleSword",
+        "to": "IdleSword",
+        "when": "event",
+        "priority": 5,
+        "blend": 0.0,
+        "value": 0.0,
+        "event_name": "ToggleBotDemo",
         "allow_self": true,
         "self_mode": "continue"
       },
@@ -6706,6 +7250,944 @@
       "tool": "map_graph",
       "arguments": {
         "op": "link",
+        "id": "HitL_Idle",
+        "from": "Idle",
+        "to": "HitStaggerLight",
+        "when": "event",
+        "priority": 86,
+        "blend": 0.06,
+        "value": 0.0,
+        "event_name": "HitLight"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "link",
+        "id": "HitH_Idle",
+        "from": "Idle",
+        "to": "HitStaggerHeavy",
+        "when": "event",
+        "priority": 88,
+        "blend": 0.06,
+        "value": 0.0,
+        "event_name": "HitHeavy"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "link",
+        "id": "HitL_IdleSword",
+        "from": "IdleSword",
+        "to": "HitStaggerLight",
+        "when": "event",
+        "priority": 86,
+        "blend": 0.06,
+        "value": 0.0,
+        "event_name": "HitLight"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "link",
+        "id": "HitH_IdleSword",
+        "from": "IdleSword",
+        "to": "HitStaggerHeavy",
+        "when": "event",
+        "priority": 88,
+        "blend": 0.06,
+        "value": 0.0,
+        "event_name": "HitHeavy"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "link",
+        "id": "HitL_LookAround",
+        "from": "LookAround",
+        "to": "HitStaggerLight",
+        "when": "event",
+        "priority": 86,
+        "blend": 0.06,
+        "value": 0.0,
+        "event_name": "HitLight"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "link",
+        "id": "HitH_LookAround",
+        "from": "LookAround",
+        "to": "HitStaggerHeavy",
+        "when": "event",
+        "priority": 88,
+        "blend": 0.06,
+        "value": 0.0,
+        "event_name": "HitHeavy"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "link",
+        "id": "HitL_Walk",
+        "from": "Walk",
+        "to": "HitStaggerLight",
+        "when": "event",
+        "priority": 86,
+        "blend": 0.06,
+        "value": 0.0,
+        "event_name": "HitLight"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "link",
+        "id": "HitH_Walk",
+        "from": "Walk",
+        "to": "HitStaggerHeavy",
+        "when": "event",
+        "priority": 88,
+        "blend": 0.06,
+        "value": 0.0,
+        "event_name": "HitHeavy"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "link",
+        "id": "HitL_Run",
+        "from": "Run",
+        "to": "HitStaggerLight",
+        "when": "event",
+        "priority": 86,
+        "blend": 0.06,
+        "value": 0.0,
+        "event_name": "HitLight"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "link",
+        "id": "HitH_Run",
+        "from": "Run",
+        "to": "HitStaggerHeavy",
+        "when": "event",
+        "priority": 88,
+        "blend": 0.06,
+        "value": 0.0,
+        "event_name": "HitHeavy"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "link",
+        "id": "HitL_RunSprint",
+        "from": "RunSprint",
+        "to": "HitStaggerLight",
+        "when": "event",
+        "priority": 86,
+        "blend": 0.06,
+        "value": 0.0,
+        "event_name": "HitLight"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "link",
+        "id": "HitH_RunSprint",
+        "from": "RunSprint",
+        "to": "HitStaggerHeavy",
+        "when": "event",
+        "priority": 88,
+        "blend": 0.06,
+        "value": 0.0,
+        "event_name": "HitHeavy"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "link",
+        "id": "HitL_Strafe",
+        "from": "Strafe",
+        "to": "HitStaggerLight",
+        "when": "event",
+        "priority": 86,
+        "blend": 0.06,
+        "value": 0.0,
+        "event_name": "HitLight"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "link",
+        "id": "HitH_Strafe",
+        "from": "Strafe",
+        "to": "HitStaggerHeavy",
+        "when": "event",
+        "priority": 88,
+        "blend": 0.06,
+        "value": 0.0,
+        "event_name": "HitHeavy"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "link",
+        "id": "HitL_RunToIdle",
+        "from": "RunToIdle",
+        "to": "HitStaggerLight",
+        "when": "event",
+        "priority": 86,
+        "blend": 0.06,
+        "value": 0.0,
+        "event_name": "HitLight"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "link",
+        "id": "HitH_RunToIdle",
+        "from": "RunToIdle",
+        "to": "HitStaggerHeavy",
+        "when": "event",
+        "priority": 88,
+        "blend": 0.06,
+        "value": 0.0,
+        "event_name": "HitHeavy"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "link",
+        "id": "HitL_IntoCover",
+        "from": "IntoCover",
+        "to": "HitStaggerLight",
+        "when": "event",
+        "priority": 86,
+        "blend": 0.06,
+        "value": 0.0,
+        "event_name": "HitLight"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "link",
+        "id": "HitH_IntoCover",
+        "from": "IntoCover",
+        "to": "HitStaggerHeavy",
+        "when": "event",
+        "priority": 88,
+        "blend": 0.06,
+        "value": 0.0,
+        "event_name": "HitHeavy"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "link",
+        "id": "HitL_InCover",
+        "from": "InCover",
+        "to": "HitStaggerLight",
+        "when": "event",
+        "priority": 86,
+        "blend": 0.06,
+        "value": 0.0,
+        "event_name": "HitLight"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "link",
+        "id": "HitH_InCover",
+        "from": "InCover",
+        "to": "HitStaggerHeavy",
+        "when": "event",
+        "priority": 88,
+        "blend": 0.06,
+        "value": 0.0,
+        "event_name": "HitHeavy"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "link",
+        "id": "HitL_CoverStanding",
+        "from": "CoverStanding",
+        "to": "HitStaggerLight",
+        "when": "event",
+        "priority": 86,
+        "blend": 0.06,
+        "value": 0.0,
+        "event_name": "HitLight"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "link",
+        "id": "HitH_CoverStanding",
+        "from": "CoverStanding",
+        "to": "HitStaggerHeavy",
+        "when": "event",
+        "priority": 88,
+        "blend": 0.06,
+        "value": 0.0,
+        "event_name": "HitHeavy"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "link",
+        "id": "HitL_MeleeKick",
+        "from": "MeleeKick",
+        "to": "HitStaggerLight",
+        "when": "event",
+        "priority": 86,
+        "blend": 0.06,
+        "value": 0.0,
+        "event_name": "HitLight"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "link",
+        "id": "HitH_MeleeKick",
+        "from": "MeleeKick",
+        "to": "HitStaggerHeavy",
+        "when": "event",
+        "priority": 88,
+        "blend": 0.06,
+        "value": 0.0,
+        "event_name": "HitHeavy"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "link",
+        "id": "HitL_SwordAttack",
+        "from": "SwordAttack",
+        "to": "HitStaggerLight",
+        "when": "event",
+        "priority": 86,
+        "blend": 0.06,
+        "value": 0.0,
+        "event_name": "HitLight"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "link",
+        "id": "HitH_SwordAttack",
+        "from": "SwordAttack",
+        "to": "HitStaggerHeavy",
+        "when": "event",
+        "priority": 88,
+        "blend": 0.06,
+        "value": 0.0,
+        "event_name": "HitHeavy"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "link",
+        "id": "HitL_SwordExtend",
+        "from": "SwordExtend",
+        "to": "HitStaggerLight",
+        "when": "event",
+        "priority": 86,
+        "blend": 0.06,
+        "value": 0.0,
+        "event_name": "HitLight"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "link",
+        "id": "HitH_SwordExtend",
+        "from": "SwordExtend",
+        "to": "HitStaggerHeavy",
+        "when": "event",
+        "priority": 88,
+        "blend": 0.06,
+        "value": 0.0,
+        "event_name": "HitHeavy"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "link",
+        "id": "HitL_WallPush",
+        "from": "WallPush",
+        "to": "HitStaggerLight",
+        "when": "event",
+        "priority": 86,
+        "blend": 0.06,
+        "value": 0.0,
+        "event_name": "HitLight"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "link",
+        "id": "HitH_WallPush",
+        "from": "WallPush",
+        "to": "HitStaggerHeavy",
+        "when": "event",
+        "priority": 88,
+        "blend": 0.06,
+        "value": 0.0,
+        "event_name": "HitHeavy"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "link",
+        "id": "HitL_CarryIdle",
+        "from": "CarryIdle",
+        "to": "HitStaggerLight",
+        "when": "event",
+        "priority": 86,
+        "blend": 0.06,
+        "value": 0.0,
+        "event_name": "HitLight"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "link",
+        "id": "HitH_CarryIdle",
+        "from": "CarryIdle",
+        "to": "HitStaggerHeavy",
+        "when": "event",
+        "priority": 88,
+        "blend": 0.06,
+        "value": 0.0,
+        "event_name": "HitHeavy"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "link",
+        "id": "HitL_CarryWalk",
+        "from": "CarryWalk",
+        "to": "HitStaggerLight",
+        "when": "event",
+        "priority": 86,
+        "blend": 0.06,
+        "value": 0.0,
+        "event_name": "HitLight"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "link",
+        "id": "HitH_CarryWalk",
+        "from": "CarryWalk",
+        "to": "HitStaggerHeavy",
+        "when": "event",
+        "priority": 88,
+        "blend": 0.06,
+        "value": 0.0,
+        "event_name": "HitHeavy"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "link",
+        "id": "HitL_PickupBody",
+        "from": "PickupBody",
+        "to": "HitStaggerLight",
+        "when": "event",
+        "priority": 86,
+        "blend": 0.06,
+        "value": 0.0,
+        "event_name": "HitLight"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "link",
+        "id": "HitH_PickupBody",
+        "from": "PickupBody",
+        "to": "HitStaggerHeavy",
+        "when": "event",
+        "priority": 88,
+        "blend": 0.06,
+        "value": 0.0,
+        "event_name": "HitHeavy"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "link",
+        "id": "HitL_SwordDraw",
+        "from": "SwordDraw",
+        "to": "HitStaggerLight",
+        "when": "event",
+        "priority": 86,
+        "blend": 0.06,
+        "value": 0.0,
+        "event_name": "HitLight"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "link",
+        "id": "HitH_SwordDraw",
+        "from": "SwordDraw",
+        "to": "HitStaggerHeavy",
+        "when": "event",
+        "priority": 88,
+        "blend": 0.06,
+        "value": 0.0,
+        "event_name": "HitHeavy"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "link",
+        "id": "HitL_SwordSheath",
+        "from": "SwordSheath",
+        "to": "HitStaggerLight",
+        "when": "event",
+        "priority": 86,
+        "blend": 0.06,
+        "value": 0.0,
+        "event_name": "HitLight"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "link",
+        "id": "HitH_SwordSheath",
+        "from": "SwordSheath",
+        "to": "HitStaggerHeavy",
+        "when": "event",
+        "priority": 88,
+        "blend": 0.06,
+        "value": 0.0,
+        "event_name": "HitHeavy"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "link",
+        "id": "HitL_EscalateH",
+        "from": "HitStaggerLight",
+        "to": "HitStaggerHeavy",
+        "when": "event",
+        "priority": 88,
+        "blend": 0.06,
+        "value": 0.0,
+        "event_name": "HitHeavy"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "link",
+        "id": "HitLDone",
+        "from": "HitStaggerLight",
+        "to": "Idle",
+        "when": "finished",
+        "priority": 25,
+        "blend": 0.14,
+        "value": 0.0
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "link",
+        "id": "HitHDone",
+        "from": "HitStaggerHeavy",
+        "to": "Idle",
+        "when": "finished",
+        "priority": 25,
+        "blend": 0.14,
+        "value": 0.0
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "link",
+        "id": "Pick_Idle",
+        "from": "Idle",
+        "to": "PickupBody",
+        "when": "event",
+        "priority": 74,
+        "blend": 0.12,
+        "value": 0.0,
+        "event_name": "PickupBody",
+        "key": "V"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "link",
+        "id": "Pick_IdleSword",
+        "from": "IdleSword",
+        "to": "PickupBody",
+        "when": "event",
+        "priority": 74,
+        "blend": 0.12,
+        "value": 0.0,
+        "event_name": "PickupBody"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "link",
+        "id": "Pick_LookAround",
+        "from": "LookAround",
+        "to": "PickupBody",
+        "when": "event",
+        "priority": 74,
+        "blend": 0.12,
+        "value": 0.0,
+        "event_name": "PickupBody"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "link",
+        "id": "Pick_Walk",
+        "from": "Walk",
+        "to": "PickupBody",
+        "when": "event",
+        "priority": 74,
+        "blend": 0.12,
+        "value": 0.0,
+        "event_name": "PickupBody"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "link",
+        "id": "Pick_Run",
+        "from": "Run",
+        "to": "PickupBody",
+        "when": "event",
+        "priority": 74,
+        "blend": 0.12,
+        "value": 0.0,
+        "event_name": "PickupBody"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "link",
+        "id": "Pick_RunSprint",
+        "from": "RunSprint",
+        "to": "PickupBody",
+        "when": "event",
+        "priority": 74,
+        "blend": 0.12,
+        "value": 0.0,
+        "event_name": "PickupBody"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "link",
+        "id": "Pick_Strafe",
+        "from": "Strafe",
+        "to": "PickupBody",
+        "when": "event",
+        "priority": 74,
+        "blend": 0.12,
+        "value": 0.0,
+        "event_name": "PickupBody"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "link",
+        "id": "Pick_RunToIdle",
+        "from": "RunToIdle",
+        "to": "PickupBody",
+        "when": "event",
+        "priority": 74,
+        "blend": 0.12,
+        "value": 0.0,
+        "event_name": "PickupBody"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "link",
+        "id": "PickupToCarry",
+        "from": "PickupBody",
+        "to": "CarryIdle",
+        "when": "finished",
+        "priority": 30,
+        "blend": 0.14,
+        "value": 0.0
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "link",
+        "id": "CarryIdleWalk",
+        "from": "CarryIdle",
+        "to": "CarryWalk",
+        "when": "walking",
+        "priority": 20,
+        "blend": 0.14,
+        "value": 0.0
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "link",
+        "id": "CarryIdleRun",
+        "from": "CarryIdle",
+        "to": "CarryWalk",
+        "when": "running",
+        "priority": 22,
+        "blend": 0.14,
+        "value": 0.0
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "link",
+        "id": "CarryIdleSprint",
+        "from": "CarryIdle",
+        "to": "CarryWalk",
+        "when": "sensor:sprint",
+        "priority": 24,
+        "blend": 0.14,
+        "value": 0.0
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "link",
+        "id": "CarryWalkIdle",
+        "from": "CarryWalk",
+        "to": "CarryIdle",
+        "when": "idle",
+        "priority": 20,
+        "blend": 0.16,
+        "value": 0.0
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "link",
+        "id": "CarryIdleThrow",
+        "from": "CarryIdle",
+        "to": "ThrowBody",
+        "when": "event",
+        "priority": 85,
+        "blend": 0.1,
+        "value": 0.0,
+        "event_name": "ThrowBody",
+        "key": "B"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "link",
+        "id": "CarryWalkThrow",
+        "from": "CarryWalk",
+        "to": "ThrowBody",
+        "when": "event",
+        "priority": 85,
+        "blend": 0.1,
+        "value": 0.0,
+        "event_name": "ThrowBody"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "link",
+        "id": "ThrowDone",
+        "from": "ThrowBody",
+        "to": "Idle",
+        "when": "finished",
+        "priority": 25,
+        "blend": 0.16,
+        "value": 0.0
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "link",
         "id": "RiseFront",
         "from": "Ragdoll",
         "to": "RecoverFront",
@@ -6787,7 +8269,7 @@
       "delay": 0.0
     }
   ],
-  "cursor": 509,
+  "cursor": 612,
   "theme": {
     "label": "Grand · Hero MotionStudio",
     "color": "65ffcf",

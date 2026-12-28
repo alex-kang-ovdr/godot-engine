@@ -136,7 +136,7 @@ func run() -> void:
 		return
 	print("PASS: Grand.json opens in MotionStudio with GrandCourse stage, 0 unreachable states, physics enabled")
 
-	# 3b. Verify cover docking warp on Grand.json against CoverWall
+	# 3b. Verify back-to-wall cover docking retains outward facing through IntoCover AND InCover
 	studio.action("play")
 	await step_physics(4)
 	h_actor.global_position = Vector3(3.15, 0.0, -3.0)
@@ -149,12 +149,121 @@ func run() -> void:
 	var dock_goal: Vector3 = h_actor.dock_target.origin
 	if not check(dock_seen, "IntoCover near CoverWall must set DockingActive & dock_target (state=%s)" % h_actor.state, studio):
 		return
-	await step_physics(45)
+	await step_physics(28)
+	var fwd_into: Vector3 = -h_actor.global_basis.z
+	fwd_into.y = 0.0
+	var out_dot_1: float = fwd_into.normalized().dot(Vector3(-1.0, 0.0, 0.0))
 	var dock_err := Vector2(h_actor.global_position.x - dock_goal.x, h_actor.global_position.z - dock_goal.z).length()
-	if not check(dock_err < 0.25, "Cover docking warp failed to converge (err=%.3f pos=%s goal=%s)" % [dock_err, str(h_actor.global_position), str(dock_goal)], studio):
+	if not check(dock_err < 0.25 and out_dot_1 > 0.85,
+		"Cover docking failed (err=%.3f out_dot_1=%.3f state=%s)" % [dock_err, out_dot_1, h_actor.state], studio):
+		return
+	await step_physics(35)
+	var fwd_hold: Vector3 = -h_actor.global_basis.z
+	fwd_hold.y = 0.0
+	var out_dot_2: float = fwd_hold.normalized().dot(Vector3(-1.0, 0.0, 0.0))
+	if not check(out_dot_2 > 0.85,
+		"InCover snapped off back-to-wall facing! (out_dot_2=%.3f state=%s rot=%.1f)" % [out_dot_2, h_actor.state, rad_to_deg(h_actor.rotation.y)], studio):
 		return
 	studio.action("stop")
-	print("PASS: Cover probe_surface_fan + docking warp converged (err=%.3f)" % dock_err)
+	print("PASS: Back-to-wall cover docking verified (err=%.3f, out_dot_1=%.3f, out_dot_2=%.3f)" % [dock_err, out_dot_1, out_dot_2])
+
+	# 3c. Verify GTA head-on alignment, real hit reactions, overhead lift & vault-wall throw, and Bot vs NPC AI on GrandCourse
+	var gta_add: Dictionary = studio.add_scene_character("GrandPartner.character.json", Vector3(-0.65, 0.0, -2.0), -90.0)
+	if not check(bool(gta_add.get("ok", false)), "Failed to add GrandPartner on GrandCourse: " + str(gta_add), studio):
+		return
+	var gta_npc = gta_add.actor
+	h_actor.position = Vector3(0.65, 0.0, -2.0)
+	h_actor.rotation_degrees.y = 90.0
+	studio.action("play")
+	await step_physics(4)
+	var p1_fwd := Vector3(-h_actor.global_basis.z.x, 0.0, -h_actor.global_basis.z.z).normalized()
+	var p2_fwd := Vector3(-gta_npc.global_basis.z.x, 0.0, -gta_npc.global_basis.z.z).normalized()
+	var to_p2 := Vector3(gta_npc.global_position.x - h_actor.global_position.x, 0.0, gta_npc.global_position.z - h_actor.global_position.z).normalized()
+	var fdot1 := p1_fwd.dot(to_p2)
+	var fdot2 := p2_fwd.dot(-to_p2)
+	if not check(fdot1 > 0.85 and fdot2 > 0.85,
+		"Head-on facing alignment failed (p1_dot=%.3f p2_dot=%.3f)" % [fdot1, fdot2], studio):
+		return
+	if not check(h_actor.hud.visible and not gta_npc.hud.visible,
+		"Secondary actor HUD must be hidden when suppress_camera=true", studio):
+		return
+	# Trigger light melee strike -> expect HP drop + partial-body hit springs + HitStaggerLight reaction
+	var hp_before := float(gta_npc.get_variable("HP", 100.0))
+	studio.raise_event_live("LightAttack")
+	var hit_seen := false
+	var hit_spring_cnt := 0
+	for _hi in 45:
+		await physics_frame
+		if str(gta_npc.state) in ["HitStaggerLight", "HitStaggerHeavy", "Ragdoll"] or float(gta_npc.get_variable("HP", 100.0)) < hp_before:
+			hit_seen = true
+			if is_instance_valid(gta_npc.modifier) and "hit_springs" in gta_npc.modifier:
+				hit_spring_cnt = gta_npc.modifier.hit_springs.size()
+			break
+	if not check(hit_seen and bool(gta_npc.modifier.hit_reaction_active) and hit_spring_cnt >= 2,
+		"MeleeKick did not trigger partial-body hit reaction (state=%s hp=%.1f active=%s springs=%d)" % [gta_npc.state, float(gta_npc.get_variable("HP", 100.0)), str(gta_npc.modifier.hit_reaction_active), hit_spring_cnt], studio):
+		return
+	print("PASS: Head-on alignment (%.2f/%.2f), HUD dedup, partial-body hit reaction (state=%s hp=%.0f springs=%d)" % [fdot1, fdot2, gta_npc.state, float(gta_npc.get_variable("HP", 100.0)), hit_spring_cnt])
+
+	# Knock NPC into ragdoll, wait for Hero's MeleeKick to finish back to Idle, then lift overhead via PickupBody!
+	gta_npc.raise_live_event("ImpactRagdoll")
+	var kick_w := 0
+	while h_actor.state != "Idle" and kick_w < 100:
+		await physics_frame
+		kick_w += 1
+	await step_physics(16)
+	h_actor.global_position = Vector3(gta_npc.global_position.x + 1.0, 0.0, gta_npc.global_position.z)
+	h_actor.rotation_degrees.y = 90.0
+	h_actor.orbit = h_actor.rotation.y
+	studio.raise_event_live("PickupBody")
+	await step_physics(40)
+	var pelvis_y := 0.0
+	if gta_npc.physical != null and gta_npc.physical.bodies.has("Pelvis"):
+		pelvis_y = gta_npc.physical.bodies["Pelvis"].global_position.y
+	if not check(bool(h_actor.get_variable("CarryingBody", false)) and bool(h_actor.get_variable("HandIkOn", false)) and pelvis_y > 1.75,
+		"Overhead lift failed (state=%s carrying=%s hand_ik=%s pelvis_y=%.2f)" % [h_actor.state, str(h_actor.get_variable("CarryingBody")), str(h_actor.get_variable("HandIkOn")), pelvis_y], studio):
+		return
+	# Move carrier right in front of LowVaultBarrier (z=-4.5) facing -Z and throw
+	h_actor.global_position = Vector3(0.0, 0.0, -2.55)
+	h_actor.rotation_degrees.y = 0.0
+	h_actor.orbit = 0.0
+	await step_physics(18)
+	studio.raise_event_live("ThrowBody")
+	var peak_y := 0.0
+	var min_z := 0.0
+	for _ti in 90:
+		await physics_frame
+		if gta_npc.physical != null and is_instance_valid(gta_npc.physical.anchor):
+			var ap: Vector3 = gta_npc.physical.anchor.global_position
+			peak_y = maxf(peak_y, ap.y)
+			min_z = minf(min_z, ap.z)
+	if not check(peak_y > 1.25 and min_z < -3.6,
+		"ThrowBody failed to launch victim into/over LowVaultBarrier (peak_y=%.2f min_z=%.2f)" % [peak_y, min_z], studio):
+		return
+	print("PASS: Overhead lift (pelvis_y=%.2f) & vault-wall throw (peak_y=%.2f, min_z=%.2f) verified" % [pelvis_y, peak_y, min_z])
+
+	# Autonomous Player Bot (1) vs NPC AI (2) smoke run (180 physics frames)
+	studio.action("stop")
+	await process_frame
+	h_actor.position = Vector3(1.2, 0.0, -1.2)
+	h_actor.rotation_degrees.y = 90.0
+	gta_npc.position = Vector3(-1.2, 0.0, -1.2)
+	gta_npc.rotation_degrees.y = -90.0
+	studio.action("play")
+	await process_frame
+	h_actor.set_variable("BotRole", 1)
+	gta_npc.set_variable("BotRole", 2)
+	var seen_p1 := {}
+	var seen_p2 := {}
+	for _bi in 180:
+		await physics_frame
+		seen_p1[str(h_actor.state)] = true
+		seen_p2[str(gta_npc.state)] = true
+	studio.action("stop")
+	studio.clear_scene_characters()
+	if not check(seen_p1.size() >= 3 and seen_p2.size() >= 3,
+		"Bot vs NPC AI did not exercise combat transitions (p1=%s p2=%s)" % [str(seen_p1.keys()), str(seen_p2.keys())], studio):
+		return
+	print("PASS: Autonomous PlayerBot vs NPC AI verified (p1=%s, p2=%s)" % [str(seen_p1.keys()), str(seen_p2.keys())])
 
 	# 4. Open Grand.character.json (v6 SSOT + NM.PoweredDrive + NM.Protect) & run live runtime verification
 	if not check(studio.open_preset("Grand.character.json"), "Failed to open Grand.character.json: " + studio.failure, studio):

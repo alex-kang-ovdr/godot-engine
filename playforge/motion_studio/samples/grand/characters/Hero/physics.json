@@ -2,16 +2,16 @@
   "anchor": "Pelvis",
   "bodies": {
     "Head": {
-      "angular_damping": 2,
+      "angular_damping": 3.2,
       "ccd": true,
-      "friction": 0.7,
+      "friction": 0.72,
       "gravity": true,
       "inertia": [
         0.04,
         0.04,
         0.04
       ],
-      "linear_damping": 0.1,
+      "linear_damping": 0.22,
       "mass": 4.8,
       "principal": [
         0,
@@ -31,7 +31,7 @@
         0.7071,
         0.7071
       ],
-      "restitution": 0.05,
+      "restitution": 0.03,
       "shapes": [
         {
           "height": 0.23,
@@ -51,16 +51,16 @@
       "simulated": true
     },
     "LeftArmForearm": {
-      "angular_damping": 2,
+      "angular_damping": 3.2,
       "ccd": true,
-      "friction": 0.7,
+      "friction": 0.72,
       "gravity": true,
       "inertia": [
         0.015,
         0.015,
         0.015
       ],
-      "linear_damping": 0.1,
+      "linear_damping": 0.22,
       "mass": 1.6,
       "principal": [
         0,
@@ -80,7 +80,7 @@
         0.9211,
         -0.3499
       ],
-      "restitution": 0.05,
+      "restitution": 0.03,
       "shapes": [
         {
           "height": 0.238,
@@ -100,16 +100,16 @@
       "simulated": true
     },
     "LeftArmUpperarm": {
-      "angular_damping": 2,
+      "angular_damping": 3.2,
       "ccd": true,
-      "friction": 0.7,
+      "friction": 0.72,
       "gravity": true,
       "inertia": [
         0.025,
         0.025,
         0.025
       ],
-      "linear_damping": 0.1,
+      "linear_damping": 0.22,
       "mass": 2.4,
       "principal": [
         0,
@@ -129,7 +129,7 @@
         0.9423,
         -0.3326
       ],
-      "restitution": 0.05,
+      "restitution": 0.03,
       "shapes": [
         {
           "height": 0.28,
@@ -149,16 +149,16 @@
       "simulated": true
     },
     "LeftLegCalf": {
-      "angular_damping": 2,
+      "angular_damping": 3.2,
       "ccd": true,
-      "friction": 0.7,
+      "friction": 0.72,
       "gravity": true,
       "inertia": [
         0.045,
         0.045,
         0.045
       ],
-      "linear_damping": 0.1,
+      "linear_damping": 0.22,
       "mass": 4.2,
       "principal": [
         0,
@@ -178,7 +178,7 @@
         -0.7218,
         0.6875
       ],
-      "restitution": 0.05,
+      "restitution": 0.03,
       "shapes": [
         {
           "height": 0.501,
@@ -198,16 +198,16 @@
       "simulated": true
     },
     "LeftLegFoot": {
-      "angular_damping": 2,
+      "angular_damping": 3.2,
       "ccd": true,
-      "friction": 0.7,
+      "friction": 0.72,
       "gravity": true,
       "inertia": [
         0.015,
         0.015,
         0.015
       ],
-      "linear_damping": 0.1,
+      "linear_damping": 0.22,
       "mass": 1.5,
       "principal": [
         0,
@@ -227,7 +227,7 @@
         -0.6613,
         0.5954
       ],
-      "restitution": 0.05,
+      "restitution": 0.03,
       "shapes": [
         {
           "height": 0.151,
@@ -247,16 +247,16 @@
       "simulated": true
     },
     "LeftLegThigh1": {
-      "angular_damping": 2,
+      "angular_damping": 3.2,
       "ccd": true,
-      "friction": 0.7,
+      "friction": 0.72,
       "gravity": true,
       "inertia": [
         0.08,
         0.08,
         0.08
       ],
-      "linear_damping": 0.1,
+      "linear_damping": 0.22,
       "mass": 7.5,
       "principal": [
         0,
@@ -276,7 +276,7 @@
         -0.7241,
         0.6897
       ],
-      "restitution": 0.05,
+      "restitution": 0.03,
       "shapes": [
         {
           "height": 0.465,
@@ -296,16 +296,16 @@
       "simulated": true
     },
     "Pelvis": {
-      "angular_damping": 2,
+      "angular_damping": 3.2,
       "ccd": true,
-      "friction": 0.7,
+      "friction": 0.72,
       "gravity": true,
       "inertia": [
         0.16,
         0.16,
         0.16
       ],
-      "linear_damping": 0.1,
+      "linear_damping": 0.22,
       "mass": 14,
       "principal": [
         0,
@@ -325,7 +325,7 @@
         0.7071,
         0.7071
       ],
-      "restitution": 0.05,
+      "restitution": 0.03,
       "shapes": [
         {
           "height": 0.24,
@@ -345,16 +345,16 @@
       "simulated": true
     },
     "Ribcage": {
-      "angular_damping": 2,
+      "angular_damping": 3.2,
       "ccd": true,
-      "friction": 0.7,
+      "friction": 0.72,
       "gravity": true,
       "inertia": [
         0.15,
         0.15,
         0.15
       ],
-      "linear_damping": 0.1,
+      "linear_damping": 0.22,
       "mass": 14,
       "principal": [
         0,
@@ -374,7 +374,7 @@
         0.7028,
         0.7028
       ],
-      "restitution": 0.05,
+      "restitution": 0.03,
       "shapes": [
         {
           "height": 0.27,
@@ -394,16 +394,16 @@
       "simulated": true
     },
     "RightArmForearm": {
-      "angular_damping": 2,
+      "angular_damping": 3.2,
       "ccd": true,
-      "friction": 0.7,
+      "friction": 0.72,
       "gravity": true,
       "inertia": [
         0.015,
         0.015,
         0.015
       ],
-      "linear_damping": 0.1,
+      "linear_damping": 0.22,
       "mass": 1.6,
       "principal": [
         0,
@@ -423,7 +423,7 @@
         -0.3499,
         0.9211
       ],
-      "restitution": 0.05,
+      "restitution": 0.03,
       "shapes": [
         {
           "height": 0.238,
@@ -443,16 +443,16 @@
       "simulated": true
     },
     "RightArmUpperarm": {
-      "angular_damping": 2,
+      "angular_damping": 3.2,
       "ccd": true,
-      "friction": 0.7,
+      "friction": 0.72,
       "gravity": true,
       "inertia": [
         0.025,
         0.025,
         0.025
       ],
-      "linear_damping": 0.1,
+      "linear_damping": 0.22,
       "mass": 2.4,
       "principal": [
         0,
@@ -472,7 +472,7 @@
         -0.3326,
         0.9423
       ],
-      "restitution": 0.05,
+      "restitution": 0.03,
       "shapes": [
         {
           "height": 0.28,
@@ -492,16 +492,16 @@
       "simulated": true
     },
     "RightLegCalf": {
-      "angular_damping": 2,
+      "angular_damping": 3.2,
       "ccd": true,
-      "friction": 0.7,
+      "friction": 0.72,
       "gravity": true,
       "inertia": [
         0.045,
         0.045,
         0.045
       ],
-      "linear_damping": 0.1,
+      "linear_damping": 0.22,
       "mass": 4.2,
       "principal": [
         0,
@@ -521,7 +521,7 @@
         -0.6875,
         0.7218
       ],
-      "restitution": 0.05,
+      "restitution": 0.03,
       "shapes": [
         {
           "height": 0.501,
@@ -541,16 +541,16 @@
       "simulated": true
     },
     "RightLegFoot": {
-      "angular_damping": 2,
+      "angular_damping": 3.2,
       "ccd": true,
-      "friction": 0.7,
+      "friction": 0.72,
       "gravity": true,
       "inertia": [
         0.015,
         0.015,
         0.015
       ],
-      "linear_damping": 0.1,
+      "linear_damping": 0.22,
       "mass": 1.5,
       "principal": [
         0,
@@ -570,7 +570,7 @@
         -0.5954,
         0.6612
       ],
-      "restitution": 0.05,
+      "restitution": 0.03,
       "shapes": [
         {
           "height": 0.151,
@@ -590,16 +590,16 @@
       "simulated": true
     },
     "RightLegThigh1": {
-      "angular_damping": 2,
+      "angular_damping": 3.2,
       "ccd": true,
-      "friction": 0.7,
+      "friction": 0.72,
       "gravity": true,
       "inertia": [
         0.08,
         0.08,
         0.08
       ],
-      "linear_damping": 0.1,
+      "linear_damping": 0.22,
       "mass": 7.5,
       "principal": [
         0,
@@ -619,7 +619,7 @@
         -0.6897,
         0.7241
       ],
-      "restitution": 0.05,
+      "restitution": 0.03,
       "shapes": [
         {
           "height": 0.465,
@@ -687,16 +687,16 @@
       "simulated": false
     },
     "Spine2": {
-      "angular_damping": 2,
+      "angular_damping": 3.2,
       "ccd": true,
-      "friction": 0.7,
+      "friction": 0.72,
       "gravity": true,
       "inertia": [
         0.1,
         0.1,
         0.1
       ],
-      "linear_damping": 0.1,
+      "linear_damping": 0.22,
       "mass": 10,
       "principal": [
         0,
@@ -716,7 +716,7 @@
         0.703,
         0.703
       ],
-      "restitution": 0.05,
+      "restitution": 0.03,
       "shapes": [
         {
           "height": 0.336,
@@ -796,6 +796,10 @@
       "RightLegThigh1"
     ],
     [
+      "LeftLegCalf",
+      "RightLegCalf"
+    ],
+    [
       "Pelvis",
       "Ribcage"
     ],
@@ -806,6 +810,14 @@
     [
       "Pelvis",
       "RightArmForearm"
+    ],
+    [
+      "LeftArmForearm",
+      "Ribcage"
+    ],
+    [
+      "RightArmForearm",
+      "Ribcage"
     ],
     [
       "Spine2",
@@ -822,7 +834,7 @@
     {
       "angular": [
         {
-          "damping": 2.5,
+          "damping": 3.5,
           "degrees": 28,
           "motion": "limited",
           "position_drive": true,
@@ -831,7 +843,7 @@
           "velocity_drive": false
         },
         {
-          "damping": 2.5,
+          "damping": 3.5,
           "degrees": 22,
           "motion": "limited",
           "position_drive": true,
@@ -840,7 +852,7 @@
           "velocity_drive": false
         },
         {
-          "damping": 2.5,
+          "damping": 3.5,
           "degrees": 25,
           "motion": "limited",
           "position_drive": true,
@@ -880,7 +892,7 @@
     {
       "angular": [
         {
-          "damping": 2.5,
+          "damping": 3.5,
           "degrees": 30,
           "motion": "limited",
           "position_drive": true,
@@ -889,7 +901,7 @@
           "velocity_drive": false
         },
         {
-          "damping": 2.5,
+          "damping": 3.5,
           "degrees": 25,
           "motion": "limited",
           "position_drive": true,
@@ -898,7 +910,7 @@
           "velocity_drive": false
         },
         {
-          "damping": 2.5,
+          "damping": 3.5,
           "degrees": 25,
           "motion": "limited",
           "position_drive": true,
@@ -938,8 +950,8 @@
     {
       "angular": [
         {
-          "damping": 2.5,
-          "degrees": 35,
+          "damping": 3.5,
+          "degrees": 30,
           "motion": "limited",
           "position_drive": true,
           "soft": true,
@@ -947,8 +959,8 @@
           "velocity_drive": false
         },
         {
-          "damping": 2.5,
-          "degrees": 35,
+          "damping": 3.5,
+          "degrees": 32,
           "motion": "limited",
           "position_drive": true,
           "soft": true,
@@ -956,8 +968,8 @@
           "velocity_drive": false
         },
         {
-          "damping": 2.5,
-          "degrees": 25,
+          "damping": 3.5,
+          "degrees": 22,
           "motion": "limited",
           "position_drive": true,
           "soft": true,
@@ -996,8 +1008,8 @@
     {
       "angular": [
         {
-          "damping": 2.5,
-          "degrees": 75,
+          "damping": 3.5,
+          "degrees": 68,
           "motion": "limited",
           "position_drive": true,
           "soft": true,
@@ -1005,8 +1017,8 @@
           "velocity_drive": false
         },
         {
-          "damping": 2.5,
-          "degrees": 55,
+          "damping": 3.5,
+          "degrees": 48,
           "motion": "limited",
           "position_drive": true,
           "soft": true,
@@ -1014,8 +1026,8 @@
           "velocity_drive": false
         },
         {
-          "damping": 2.5,
-          "degrees": 45,
+          "damping": 3.5,
+          "degrees": 38,
           "motion": "limited",
           "position_drive": true,
           "soft": true,
@@ -1054,8 +1066,8 @@
     {
       "angular": [
         {
-          "damping": 2.5,
-          "degrees": 65,
+          "damping": 3.5,
+          "degrees": 48,
           "motion": "limited",
           "position_drive": true,
           "soft": true,
@@ -1063,8 +1075,8 @@
           "velocity_drive": false
         },
         {
-          "damping": 2.5,
-          "degrees": 15,
+          "damping": 3.5,
+          "degrees": 8,
           "motion": "limited",
           "position_drive": true,
           "soft": true,
@@ -1072,8 +1084,8 @@
           "velocity_drive": false
         },
         {
-          "damping": 2.5,
-          "degrees": 15,
+          "damping": 3.5,
+          "degrees": 8,
           "motion": "limited",
           "position_drive": true,
           "soft": true,
@@ -1112,8 +1124,8 @@
     {
       "angular": [
         {
-          "damping": 2.5,
-          "degrees": 75,
+          "damping": 3.5,
+          "degrees": 68,
           "motion": "limited",
           "position_drive": true,
           "soft": true,
@@ -1121,8 +1133,8 @@
           "velocity_drive": false
         },
         {
-          "damping": 2.5,
-          "degrees": 55,
+          "damping": 3.5,
+          "degrees": 48,
           "motion": "limited",
           "position_drive": true,
           "soft": true,
@@ -1130,8 +1142,8 @@
           "velocity_drive": false
         },
         {
-          "damping": 2.5,
-          "degrees": 45,
+          "damping": 3.5,
+          "degrees": 38,
           "motion": "limited",
           "position_drive": true,
           "soft": true,
@@ -1170,8 +1182,8 @@
     {
       "angular": [
         {
-          "damping": 2.5,
-          "degrees": 65,
+          "damping": 3.5,
+          "degrees": 48,
           "motion": "limited",
           "position_drive": true,
           "soft": true,
@@ -1179,8 +1191,8 @@
           "velocity_drive": false
         },
         {
-          "damping": 2.5,
-          "degrees": 15,
+          "damping": 3.5,
+          "degrees": 8,
           "motion": "limited",
           "position_drive": true,
           "soft": true,
@@ -1188,8 +1200,8 @@
           "velocity_drive": false
         },
         {
-          "damping": 2.5,
-          "degrees": 15,
+          "damping": 3.5,
+          "degrees": 8,
           "motion": "limited",
           "position_drive": true,
           "soft": true,
@@ -1228,8 +1240,8 @@
     {
       "angular": [
         {
-          "damping": 2.5,
-          "degrees": 55,
+          "damping": 3.5,
+          "degrees": 50,
           "motion": "limited",
           "position_drive": true,
           "soft": true,
@@ -1237,8 +1249,8 @@
           "velocity_drive": false
         },
         {
-          "damping": 2.5,
-          "degrees": 28,
+          "damping": 3.5,
+          "degrees": 24,
           "motion": "limited",
           "position_drive": true,
           "soft": true,
@@ -1246,8 +1258,8 @@
           "velocity_drive": false
         },
         {
-          "damping": 2.5,
-          "degrees": 25,
+          "damping": 3.5,
+          "degrees": 20,
           "motion": "limited",
           "position_drive": true,
           "soft": true,
@@ -1286,8 +1298,8 @@
     {
       "angular": [
         {
-          "damping": 2.5,
-          "degrees": 65,
+          "damping": 3.5,
+          "degrees": 52,
           "motion": "limited",
           "position_drive": true,
           "soft": true,
@@ -1295,8 +1307,8 @@
           "velocity_drive": false
         },
         {
-          "damping": 2.5,
-          "degrees": 10,
+          "damping": 3.5,
+          "degrees": 8,
           "motion": "limited",
           "position_drive": true,
           "soft": true,
@@ -1304,8 +1316,8 @@
           "velocity_drive": false
         },
         {
-          "damping": 2.5,
-          "degrees": 10,
+          "damping": 3.5,
+          "degrees": 8,
           "motion": "limited",
           "position_drive": true,
           "soft": true,
@@ -1344,7 +1356,7 @@
     {
       "angular": [
         {
-          "damping": 2.5,
+          "damping": 3.5,
           "degrees": 30,
           "motion": "limited",
           "position_drive": true,
@@ -1353,7 +1365,7 @@
           "velocity_drive": false
         },
         {
-          "damping": 2.5,
+          "damping": 3.5,
           "degrees": 20,
           "motion": "limited",
           "position_drive": true,
@@ -1362,7 +1374,7 @@
           "velocity_drive": false
         },
         {
-          "damping": 2.5,
+          "damping": 3.5,
           "degrees": 15,
           "motion": "limited",
           "position_drive": true,
@@ -1402,8 +1414,8 @@
     {
       "angular": [
         {
-          "damping": 2.5,
-          "degrees": 55,
+          "damping": 3.5,
+          "degrees": 50,
           "motion": "limited",
           "position_drive": true,
           "soft": true,
@@ -1411,8 +1423,8 @@
           "velocity_drive": false
         },
         {
-          "damping": 2.5,
-          "degrees": 28,
+          "damping": 3.5,
+          "degrees": 24,
           "motion": "limited",
           "position_drive": true,
           "soft": true,
@@ -1420,8 +1432,8 @@
           "velocity_drive": false
         },
         {
-          "damping": 2.5,
-          "degrees": 25,
+          "damping": 3.5,
+          "degrees": 20,
           "motion": "limited",
           "position_drive": true,
           "soft": true,
@@ -1460,8 +1472,8 @@
     {
       "angular": [
         {
-          "damping": 2.5,
-          "degrees": 65,
+          "damping": 3.5,
+          "degrees": 52,
           "motion": "limited",
           "position_drive": true,
           "soft": true,
@@ -1469,8 +1481,8 @@
           "velocity_drive": false
         },
         {
-          "damping": 2.5,
-          "degrees": 10,
+          "damping": 3.5,
+          "degrees": 8,
           "motion": "limited",
           "position_drive": true,
           "soft": true,
@@ -1478,8 +1490,8 @@
           "velocity_drive": false
         },
         {
-          "damping": 2.5,
-          "degrees": 10,
+          "damping": 3.5,
+          "degrees": 8,
           "motion": "limited",
           "position_drive": true,
           "soft": true,
@@ -1518,7 +1530,7 @@
     {
       "angular": [
         {
-          "damping": 2.5,
+          "damping": 3.5,
           "degrees": 30,
           "motion": "limited",
           "position_drive": true,
@@ -1527,7 +1539,7 @@
           "velocity_drive": false
         },
         {
-          "damping": 2.5,
+          "damping": 3.5,
           "degrees": 20,
           "motion": "limited",
           "position_drive": true,
@@ -1536,7 +1548,7 @@
           "velocity_drive": false
         },
         {
-          "damping": 2.5,
+          "damping": 3.5,
           "degrees": 15,
           "motion": "limited",
           "position_drive": true,

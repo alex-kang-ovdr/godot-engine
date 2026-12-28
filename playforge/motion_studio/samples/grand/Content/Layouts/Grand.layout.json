@@ -3,6 +3,14 @@
   "graphId": "st_grand",
   "kind": "Layout",
   "nodes": {
+    "CarryIdle": {
+      "x": 1130,
+      "y": 1060
+    },
+    "CarryWalk": {
+      "x": 1320,
+      "y": 1060
+    },
     "ClimbHang": {
       "x": 1320,
       "y": 520
@@ -34,6 +42,14 @@
     "Falling": {
       "x": 1220,
       "y": 160
+    },
+    "HitStaggerHeavy": {
+      "x": 1320,
+      "y": 940
+    },
+    "HitStaggerLight": {
+      "x": 1320,
+      "y": 820
     },
     "Idle": {
       "x": 80,
@@ -110,6 +126,10 @@
     "OutOfCover": {
       "x": 710,
       "y": 560
+    },
+    "PickupBody": {
+      "x": 1130,
+      "y": 940
     },
     "Ragdoll": {
       "x": 1520,
@@ -206,6 +226,10 @@
     "SwordSheath": {
       "x": 290,
       "y": 820
+    },
+    "ThrowBody": {
+      "x": 1520,
+      "y": 1060
     },
     "Turn180": {
       "x": 710,

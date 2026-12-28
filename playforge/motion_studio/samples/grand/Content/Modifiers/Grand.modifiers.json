@@ -6,10 +6,10 @@
       "enabled": true,
       "name": "Grand Powered Drive",
       "parameters": {
-        "damping": 3,
-        "gravityComp": 0.45,
-        "maxTorque": 35,
-        "stiffness": 28
+        "damping": 3.5,
+        "gravityComp": 0.65,
+        "maxTorque": 40,
+        "stiffness": 30
       },
       "rootBone": "Pelvis",
       "states": [
@@ -23,9 +23,9 @@
       "enabled": true,
       "name": "Grand Ragdoll Protect",
       "parameters": {
-        "damping": 3,
+        "damping": 3.2,
         "fallSpeed": 120,
-        "maxTorque": 22,
+        "maxTorque": 24,
         "stiffness": 45
       },
       "rootBone": "Ribcage",

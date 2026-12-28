@@ -1,17 +1,20 @@
 @tool
 extends "res://addons/motion_studio/runtime/behavior_script.gd"
 
-# Pure MotionStudio Behavior Script for samples/grand (reuses Hero 100-clip library).
-# Uses ONLY built-in MotionStudio variables, animation sets/bundles, curves, and
-# SkeletonModifier3D torso spring impulses. Zero demo-only systems.
-#
-# Dispatches via the 5 standard top-level hooks so behavior stays identical across:
-#   - History (Maps/History/Grand.json)
-#   - Authoring v6 SSOT (Content/Characters/Grand.character.json)
-#   - Cooked binary (res://.cooked/Characters/char_grand.character.res)
+# Grand Demo Behavior Script — Pure MotionStudio + NM Extension (no demo-only addon edits).
+# Features:
+#   - Back-to-wall cover docking (probe_surface_fan + orbit lock so character stays outward-facing)
+#   - GTA-style melee hit detection, stagger reactions (HitLight/HitHeavy), Euphoria ragdoll knockdown
+#   - Overhead lift, carry (Hand IK + damped Pelvis/Ribcage tracking), and parabolic throw into LowVaultBarrier
+#   - Autonomous Player Bot (BotRole=1) vs NPC AI (BotRole=2) sharing per-actor Dictionary state safely
+#   - Auto-loads Grand.modifiers.json on History presets (Grand.json) so NM.PoweredDrive + NM.Protect always run
 
-const MELEE_STATES := ["MeleeKick", "SwordAttack", "SwordExtend"]
+const Codec := preload("res://addons/motion_studio/runtime/motion_v6_codec.gd")
+
+const MELEE_STATES := ["MeleeKick", "SwordAttack", "SwordExtend", "WallPush"]
+const COVER_STATES := ["IntoCover", "InCover", "InCoverIdle", "InCoverWalk", "CoverStanding", "CoverStandingIdle", "CoverStandingWalk"]
 const STAMINA_REGEN_STATES := ["Idle", "IdleSword", "LookAround", "Walk", "InCover", "InCoverIdle", "CoverStanding", "CoverStandingIdle"]
+const CARRY_STATES := ["PickupBody", "CarryIdle", "CarryWalk", "ThrowBody"]
 const ARCHETYPES := [
 	{"name": "StreetBrawler", "bundle": "BaseExploration"},
 	{"name": "Bladesman", "bundle": "CombatSword"},
@@ -22,7 +25,23 @@ const PHASE_STARTUP_END := 0.22
 const PHASE_ACTIVE_END := 0.38
 const PHASE_CHAIN_END := 0.65
 
-var _last_facing_yaw := 0.0
+# Per-actor runtime state keyed by actor.get_instance_id() so shared script instances never collide.
+var _mod_checked := {}
+var _cover_yaw := {}
+var _swing_hit_done := {}
+var _pending_impulses := {}
+var _carrying := {}           # carrier_id -> victim_actor
+var _carry_thrown := {}       # carrier_id -> bool
+var _carry_exceptions := {}   # victim_id -> {"carrier": Node3D, "timer": float}
+var _thrown_lock := {}        # victim_id -> float (remaining seconds before bot recovery allowed)
+var _bot_cooldown := {}       # actor_id -> float
+var _bot_cover_timer := {}    # actor_id -> float
+var _bot_strafe_dir := {}     # actor_id -> float (-1 or +1)
+var _bot_strafe_timer := {}   # actor_id -> float
+var _bot_keys := {}           # actor_id -> Dictionary
+
+func _aid(actor) -> int:
+	return actor.get_instance_id() if is_instance_valid(actor) else 0
 
 func _find_skeleton(actor) -> Skeleton3D:
 	if not is_instance_valid(actor):
@@ -32,6 +51,40 @@ func _find_skeleton(actor) -> Skeleton3D:
 		return null
 	var skels: Array = anode.find_children("*", "Skeleton3D", true, false)
 	return skels[0] as Skeleton3D if not skels.is_empty() else null
+
+func _find_opponent(actor) -> CharacterBody3D:
+	if not is_instance_valid(actor):
+		return null
+	var parent := (actor as Node).get_parent()
+	if parent == null:
+		return null
+	for ch in parent.get_children():
+		if ch != actor and ch is CharacterBody3D and ("state" in ch):
+			return ch as CharacterBody3D
+	return null
+
+func _find_stage_node(actor, node_name: String) -> Node3D:
+	if not is_instance_valid(actor):
+		return null
+	var parent := (actor as Node).get_parent()
+	if parent == null:
+		return null
+	var course := parent.get_node_or_null("GrandCourse")
+	if course == null:
+		return null
+	return course.get_node_or_null(node_name) as Node3D
+
+func _ensure_modifiers_loaded(actor) -> void:
+	var id := _aid(actor)
+	if id == 0 or _mod_checked.has(id):
+		return
+	_mod_checked[id] = true
+	if ("nm_stack" in actor) and actor.nm_stack != null and actor.nm_stack.is_empty() and actor.has_method("load_modifier_document"):
+		var mp := ProjectSettings.globalize_path("res://Content/Modifiers/Grand.modifiers.json")
+		if FileAccess.file_exists(mp):
+			var parsed := Codec.validate_raw_bytes(FileAccess.get_file_as_bytes(mp))
+			if parsed.ok:
+				actor.load_modifier_document(parsed.data)
 
 func _update_right_foot_forward(actor) -> bool:
 	var rig := _find_skeleton(actor)
@@ -96,7 +149,7 @@ func _update_locomotion_vars(actor, state_id: String) -> void:
 		var local_v: Vector3 = actor3.global_basis.inverse() * Vector3(hv.x, 0.0, hv.y)
 		var deg := rad_to_deg(atan2(local_v.x, -local_v.z))
 		set_var(actor, "WalkDirection", clampf(deg, -180.0, 180.0))
-	elif state_id in ["Idle", "IdleSword", "LookAround", "InCoverIdle", "CoverStandingIdle"]:
+	elif state_id in ["Idle", "IdleSword", "LookAround", "InCoverIdle", "CoverStandingIdle", "CarryIdle"]:
 		set_var(actor, "WalkSpeed", 0.0)
 	var mode := 0
 	if state_id == "RunSprint":
@@ -130,21 +183,36 @@ func _try_dock_cover(actor) -> void:
 	if not is_instance_valid(actor3):
 		return
 	var fwd := -actor3.global_basis.z
-	var hits := probe_surface_fan(actor, Vector3(0.0, 0.70, 0.0), fwd, 3.0, [-60.0, -30.0, 0.0, 30.0, 60.0])
+	var hits := probe_surface_fan(actor, Vector3(0.0, 0.70, 0.0), fwd, 3.5, [-90.0, -60.0, -30.0, 0.0, 30.0, 60.0, 90.0])
+	if hits.is_empty():
+		var wall := _find_stage_node(actor, "CoverWall")
+		if is_instance_valid(wall):
+			var to_w := wall.global_position - actor3.global_position
+			to_w.y = 0.0
+			if to_w.length() > 0.05 and to_w.length() < 4.5:
+				hits = probe_surface_fan(actor, Vector3(0.0, 0.70, 0.0), to_w.normalized(), 4.5, [-15.0, 0.0, 15.0])
 	if hits.is_empty():
 		set_var(actor, "DockingActive", false)
 		return
 	var best: Dictionary = hits[0]
-	var hn: Vector3 = Vector3(best.normal.x, 0.0, best.normal.z)
+	var hn := Vector3(best.normal.x, 0.0, best.normal.z)
 	if hn.length_squared() < 0.0001:
 		set_var(actor, "DockingActive", false)
 		return
 	hn = hn.normalized()
-	var pos := Vector3(best.position.x, actor3.global_position.y, best.position.z) + hn * 0.48
+	var pos := Vector3(best.position.x, actor3.global_position.y, best.position.z) + hn * 0.44
+	# Back-to-wall cover: character chest (-Z) faces outward along hn; back (+Z) rests flush against wall.
 	var yaw := atan2(-hn.x, -hn.z)
 	set_dock_target(actor, Transform3D(Basis(Vector3.UP, yaw), pos))
+	_cover_yaw[_aid(actor)] = yaw
+	if "orbit" in actor:
+		actor.orbit = yaw
+	if "heading" in actor:
+		actor.heading = yaw
+	if "face_view" in actor:
+		actor.face_view = true
 	set_var(actor, "DockingActive", true)
-	log_script(actor, "Grand: Cover docked dist=%.2f yaw=%.1f" % [float(best.distance), rad_to_deg(yaw)])
+	log_script(actor, "Grand: Cover back-to-wall docked dist=%.2f yaw=%.1f" % [float(best.distance), rad_to_deg(yaw)])
 
 func _try_dock_obstacle(actor, state_id: String) -> void:
 	var actor3 := actor as Node3D
@@ -164,7 +232,7 @@ func _try_dock_obstacle(actor, state_id: String) -> void:
 		set_var(actor, "DockingActive", false)
 		return
 	var best: Dictionary = hits[0]
-	var hn: Vector3 = Vector3(best.normal.x, 0.0, best.normal.z)
+	var hn := Vector3(best.normal.x, 0.0, best.normal.z)
 	if hn.length_squared() < 0.0001:
 		set_var(actor, "DockingActive", false)
 		return
@@ -182,9 +250,434 @@ func _sync_arm_injury_gain(actor) -> void:
 		if not is_equal_approx(float(actor.physical.bone_gains.get("RightArmUpperarm", 1.0)), 0.15):
 			actor.physical.set_chain_gain("RightArmUpperarm", 0.15)
 
+func _find_closest_hit_bone(attacker, opp, state_id: String) -> String:
+	var a_skel := _find_skeleton(attacker)
+	var v_skel := _find_skeleton(opp)
+	var opp3 := opp as Node3D
+	var strike_pos: Vector3 = opp3.global_position + Vector3.UP * 1.15
+	if is_instance_valid(a_skel):
+		var sname := "RightLegFoot" if state_id == "MeleeKick" else "RightArmPalm"
+		var sidx := a_skel.find_bone(sname)
+		if sidx >= 0:
+			strike_pos = a_skel.to_global(a_skel.get_bone_global_pose(sidx).origin)
+	var best_bone := "Ribcage"
+	var best_dist := INF
+	if is_instance_valid(v_skel):
+		for cand in ["Head", "Ribcage", "Spine2", "LeftArmUpperarm", "RightArmUpperarm", "Pelvis"]:
+			var bi := v_skel.find_bone(cand)
+			if bi < 0:
+				continue
+			var bpos: Vector3 = v_skel.to_global(v_skel.get_bone_global_pose(bi).origin)
+			var d := bpos.distance_to(strike_pos)
+			if d < best_dist:
+				best_dist = d
+				best_bone = cand
+	return best_bone
+
+func _apply_pending_ragdoll_impulse(actor) -> void:
+	var id := _aid(actor)
+	if not _pending_impulses.has(id):
+		return
+	if not ("physical" in actor) or actor.physical == null or actor.physical.bodies.is_empty():
+		return
+	var info: Dictionary = _pending_impulses[id]
+	_pending_impulses.erase(id)
+	var imp: Vector3 = info.get("vel", Vector3.ZERO)
+	var hit_bone: String = str(info.get("hit_bone", "Ribcage"))
+	var target_bone: String = hit_bone if actor.physical.bodies.has(hit_bone) else "Ribcage"
+	for bk in ["Ribcage", "Spine2", "Pelvis", "Head", "LeftArmUpperarm", "RightArmUpperarm"]:
+		if actor.physical.bodies.has(bk):
+			var rb: RigidBody3D = actor.physical.bodies[bk]
+			if is_instance_valid(rb):
+				var scale := 1.5 if bk == target_bone else (0.65 if bk in ["Spine2", "Pelvis"] else 0.40)
+				rb.apply_central_impulse(imp * scale)
+	var injure_bone: String = str(info.get("injure_bone", "RightArmUpperarm"))
+	if bool(info.get("arm_injury", false)):
+		set_var(actor, "RightArmInjured", injure_bone == "RightArmUpperarm")
+		actor.physical.set_chain_gain(injure_bone, 0.15)
+	log_script(actor, "Grand: Euphoria hit impulse on %s %s" % [target_bone, str(imp)])
+
+func _check_melee_hit(actor, state_id: String) -> void:
+	if not (state_id in MELEE_STATES):
+		return
+	var id := _aid(actor)
+	if bool(_swing_hit_done.get(id, false)):
+		return
+	var phase := int(get_var(actor, "CancelPhase", 0))
+	if state_id == "WallPush":
+		var u := clampf(float(actor.state_time) / _get_clip_length(actor, state_id), 0.0, 1.0)
+		if u < 0.20 or u > 0.50:
+			return
+	elif phase != 1:
+		return
+	var opp := _find_opponent(actor)
+	if not is_instance_valid(opp):
+		return
+	if str(opp.state) == "Ragdoll" or str(opp.state) == "RunDiveRoll" or bool(get_var(opp, "IsBeingCarried", false)):
+		return
+	var actor3 := actor as Node3D
+	var to_opp := opp.global_position - actor3.global_position
+	to_opp.y = 0.0
+	var dist := to_opp.length()
+	var reach := 1.90 if state_id in ["SwordAttack", "SwordExtend"] else 1.60
+	if dist < 0.05 or dist > reach:
+		return
+	var hit_dir := to_opp / dist
+	var fwd := -actor3.global_basis.z
+	fwd.y = 0.0
+	if fwd.length_squared() < 0.0001:
+		return
+	if fwd.normalized().dot(hit_dir) < 0.25:
+		return
+	_swing_hit_done[id] = true
+	var dmg := 34.0 if state_id == "SwordExtend" else (28.0 if state_id == "SwordAttack" else 16.0)
+	var hp_after := clampf(float(get_var(opp, "HP", 100.0)) - dmg, 0.0, 100.0)
+	set_var(opp, "HP", hp_after)
+	var local_hit := opp.global_basis.inverse() * (-hit_dir)
+	set_var(opp, "HitReactionDir", clampf(rad_to_deg(atan2(local_hit.x, -local_hit.z)), -180.0, 180.0))
+	if "active_camera_shake" in actor and not bool(actor.suppress_camera):
+		actor.active_camera_shake = 0.40
+	var opp_st := str(opp.state)
+	var opp_staggered := opp_st in ["HitStaggerLight", "HitStaggerHeavy"]
+	# Orient victim roughly toward impact for crisp GTA knockback stagger
+	opp.rotation.y = atan2(hit_dir.x, hit_dir.z)
+	if "orbit" in opp:
+		opp.orbit = opp.rotation.y
+	var hit_bone := _find_closest_hit_bone(actor, opp, state_id)
+	var injure_bone := "LeftArmUpperarm" if "Left" in hit_bone else "RightArmUpperarm"
+	if state_id in ["MeleeKick", "WallPush"] and hp_after > 45.0 and not opp_staggered:
+		opp.velocity += hit_dir * 4.5
+		if "modifier" in opp and is_instance_valid(opp.modifier):
+			opp.modifier.impulse(-4.5)
+		apply_hit_reaction(opp, hit_bone, hit_dir * 7.5 + Vector3.UP * 1.5, 1.0)
+		fire_event(opp, "HitLight")
+		log_script(actor, "Grand: HIT Light (%s -> %s bone=%s hp=%.0f)" % [state_id, opp.name, hit_bone, hp_after])
+	elif state_id == "SwordAttack" and hp_after > 40.0 and not opp_staggered:
+		var slash_imp: Vector3 = hit_dir * 9.5 + actor3.global_basis.x * 5.0 + Vector3.UP * 2.0
+		opp.velocity += hit_dir * 5.8
+		if "modifier" in opp and is_instance_valid(opp.modifier):
+			opp.modifier.impulse(-6.5)
+		apply_hit_reaction(opp, hit_bone, slash_imp, 1.25)
+		fire_event(opp, "HitHeavy")
+		log_script(actor, "Grand: HIT Heavy (%s -> %s bone=%s hp=%.0f)" % [state_id, opp.name, hit_bone, hp_after])
+	else:
+		apply_hit_reaction(opp, hit_bone, hit_dir * 11.0 + Vector3.UP * 2.0, 1.3)
+		_pending_impulses[_aid(opp)] = {
+			"vel": hit_dir * 42.0 + Vector3.UP * 14.0,
+			"hit_bone": hit_bone,
+			"injure_bone": injure_bone,
+			"arm_injury": true,
+		}
+		set_var(opp, "HP", 100.0)
+		fire_event(opp, "ImpactRagdoll")
+		log_script(actor, "Grand: HIT Knockdown Ragdoll (%s -> %s bone=%s)" % [state_id, opp.name, hit_bone])
+
+func _begin_overhead_pickup(actor) -> void:
+	var id := _aid(actor)
+	var opp := _find_opponent(actor)
+	if not is_instance_valid(opp):
+		return
+	if str(opp.state) != "Ragdoll" or opp.physical == null or opp.physical.bodies.is_empty():
+		return
+	var dist := Vector2(opp.global_position.x - actor.global_position.x, opp.global_position.z - actor.global_position.z).length()
+	if dist > 2.6:
+		return
+	_carrying[id] = opp
+	_carry_thrown[id] = false
+	set_var(actor, "CarryingBody", true)
+	set_var(actor, "WeaponDrawn", false)
+	set_var(actor, "WeaponType", 0)
+	set_var(opp, "IsBeingCarried", true)
+	var victim_id := _aid(opp)
+	_carry_exceptions.erase(victim_id)
+	for bk in opp.physical.bodies:
+		var rb: RigidBody3D = opp.physical.bodies[bk]
+		if is_instance_valid(rb):
+			rb.add_collision_exception_with(actor)
+	log_script(actor, "Grand: PickupBody overhead started (%s)" % opp.name)
+
+func _release_carried_body(actor, throw_now: bool) -> void:
+	var id := _aid(actor)
+	if not _carrying.has(id):
+		set_var(actor, "CarryingBody", false)
+		set_var(actor, "HandIkOn", false)
+		set_var(actor, "HandIkWeight", 0.0)
+		return
+	var opp: CharacterBody3D = _carrying[id]
+	_carrying.erase(id)
+	set_var(actor, "CarryingBody", false)
+	set_var(actor, "HandIkOn", false)
+	set_var(actor, "HandIkWeight", 0.0)
+	if not is_instance_valid(opp):
+		return
+	var vid := _aid(opp)
+	set_var(opp, "IsBeingCarried", false)
+	if opp.physical == null or opp.physical.bodies.is_empty():
+		return
+	if throw_now:
+		var actor3 := actor as Node3D
+		var fwd: Vector3 = -actor3.global_basis.z
+		fwd.y = 0.0
+		var launch_dir: Vector3 = fwd.normalized() if fwd.length_squared() > 0.0001 else Vector3.FORWARD
+		var wall := _find_stage_node(actor, "LowVaultBarrier")
+		if is_instance_valid(wall):
+			var to_w: Vector3 = wall.global_position - actor3.global_position
+			to_w.y = 0.0
+			if to_w.length() > 0.3 and to_w.length() < 6.8 and launch_dir.dot(to_w.normalized()) > 0.35:
+				launch_dir = to_w.normalized()
+		var launch_v: Vector3 = launch_dir * 7.8 + Vector3.UP * 4.6
+		var tumble: Vector3 = actor3.global_basis.x * 3.8
+		for bk in opp.physical.bodies:
+			var rb: RigidBody3D = opp.physical.bodies[bk]
+			if is_instance_valid(rb):
+				rb.linear_velocity = launch_v
+				rb.angular_velocity = tumble
+		_thrown_lock[vid] = 1.8
+		log_script(actor, "Grand: THROW body toward vault wall vel=%s" % str(launch_v))
+	_carry_exceptions[vid] = {"carrier": actor, "timer": 0.25}
+
+func _step_overhead_carry(actor, state_id: String) -> void:
+	var id := _aid(actor)
+	if not _carrying.has(id):
+		return
+	var opp: CharacterBody3D = _carrying[id]
+	if not is_instance_valid(opp) or str(opp.state) != "Ragdoll" or opp.physical == null or opp.physical.bodies.is_empty():
+		_release_carried_body(actor, false)
+		return
+	var lift_t := 1.0
+	if state_id == "PickupBody":
+		lift_t = clampf(float(actor.state_time) / 0.50, 0.0, 1.0)
+	elif state_id == "ThrowBody":
+		var u := clampf(float(actor.state_time) / _get_clip_length(actor, state_id), 0.0, 1.0)
+		if u >= 0.32 and not bool(_carry_thrown.get(id, false)):
+			_carry_thrown[id] = true
+			_release_carried_body(actor, true)
+			return
+		lift_t = 1.0
+	var actor3 := actor as CharacterBody3D
+	var s := smoothstep(0.0, 1.0, lift_t)
+	var fwd: Vector3 = -actor3.global_basis.z
+	var wind_back := -0.14 if state_id == "ThrowBody" else 0.0
+	var overhead_center: Vector3 = actor3.global_position + Vector3.UP * lerpf(0.75, 2.22, s) + fwd * lerpf(0.45, 0.12 + wind_back, s)
+	var side: Vector3 = actor3.global_basis.x
+	var pelvis_goal: Vector3 = overhead_center - side * 0.24
+	var rib_goal: Vector3 = overhead_center + side * 0.24
+	if opp.physical.bodies.has("Pelvis"):
+		var prb: RigidBody3D = opp.physical.bodies["Pelvis"]
+		if is_instance_valid(prb):
+			prb.linear_velocity = actor3.velocity + (pelvis_goal - prb.global_position).limit_length(1.6) * 14.0 + Vector3.UP * 0.8
+			prb.angular_velocity *= 0.80
+	if opp.physical.bodies.has("Ribcage"):
+		var rrb: RigidBody3D = opp.physical.bodies["Ribcage"]
+		if is_instance_valid(rrb):
+			rrb.linear_velocity = actor3.velocity + (rib_goal - rrb.global_position).limit_length(1.6) * 14.0 + Vector3.UP * 0.8
+			rrb.angular_velocity *= 0.80
+	var rig := _find_skeleton(actor)
+	if is_instance_valid(rig):
+		var l_loc := rig.to_local(pelvis_goal - Vector3.UP * 0.14)
+		var r_loc := rig.to_local(rib_goal - Vector3.UP * 0.14)
+		set_var(actor, "HandIkOn", true)
+		set_var(actor, "HandIkWeight", lerpf(0.35, 1.0, s))
+		set_var(actor, "LeftHandTargetX", clampf(l_loc.x, -2.0, 2.0))
+		set_var(actor, "LeftHandTargetY", clampf(l_loc.y, -1.0, 3.0))
+		set_var(actor, "LeftHandTargetZ", clampf(l_loc.z, -2.0, 2.0))
+		set_var(actor, "RightHandTargetX", clampf(r_loc.x, -2.0, 2.0))
+		set_var(actor, "RightHandTargetY", clampf(r_loc.y, -1.0, 3.0))
+		set_var(actor, "RightHandTargetZ", clampf(r_loc.z, -2.0, 2.0))
+
+func _tick_housekeeping(actor, dt: float) -> void:
+	var id := _aid(actor)
+	if _thrown_lock.has(id):
+		var rem := float(_thrown_lock[id]) - dt
+		if rem <= 0.0:
+			_thrown_lock.erase(id)
+		else:
+			_thrown_lock[id] = rem
+	if _carry_exceptions.has(id):
+		var entry: Dictionary = _carry_exceptions[id]
+		var rem := float(entry.get("timer", 0.0)) - dt
+		if rem <= 0.0:
+			var carrier: Node3D = entry.get("carrier", null)
+			if is_instance_valid(carrier) and ("physical" in actor) and actor.physical != null:
+				for bk in actor.physical.bodies:
+					var rb: RigidBody3D = actor.physical.bodies[bk]
+					if is_instance_valid(rb):
+						rb.remove_collision_exception_with(carrier)
+			_carry_exceptions.erase(id)
+		else:
+			entry["timer"] = rem
+
+func _bot_set_keys(actor, want: Dictionary) -> void:
+	var id := _aid(actor)
+	var prev: Dictionary = _bot_keys.get(id, {})
+	for k in ["W", "A", "S", "D", "Shift", "Ctrl", "X"]:
+		var down := bool(want.get(k, false))
+		if down != bool(prev.get(k, false)):
+			actor.set_key(k, down)
+	_bot_keys[id] = want
+
+func _step_bot_ai(actor, state_id: String, dt: float) -> void:
+	var role := int(get_var(actor, "BotRole", 0))
+	if role != 1 and role != 2:
+		return
+	var opp := _find_opponent(actor)
+	if not is_instance_valid(opp):
+		_bot_set_keys(actor, {})
+		return
+	var id := _aid(actor)
+	var cd := maxf(0.0, float(_bot_cooldown.get(id, 0.0)) - dt)
+	_bot_cooldown[id] = cd
+	var st_t := maxf(0.0, float(_bot_strafe_timer.get(id, 0.0)) - dt)
+	if st_t <= 0.0:
+		_bot_strafe_dir[id] = -1.0 if float(_bot_strafe_dir.get(id, 1.0)) > 0.0 else 1.0
+		st_t = 1.2
+	_bot_strafe_timer[id] = st_t
+	var want := {}
+
+	var actor3 := actor as Node3D
+	# 1. Ragdoll state: dangle if carried; otherwise recover cleanly once settled
+	if state_id == "Ragdoll":
+		if not bool(get_var(actor, "IsBeingCarried", false)) and not _thrown_lock.has(id):
+			if float(actor.state_time) > 1.35 and actor.physical != null and is_instance_valid(actor.physical.anchor):
+				var anc: RigidBody3D = actor.physical.anchor
+				var py: float = anc.global_position.y
+				var spd: float = anc.linear_velocity.length()
+				if py <= 0.92 and spd < 0.95:
+					want["X"] = true
+		_bot_set_keys(actor, want)
+		return
+
+	# 2. Carrying downed opponent: march to LowVaultBarrier and hurl them into/over it
+	if bool(get_var(actor, "CarryingBody", false)):
+		var wall := _find_stage_node(actor, "LowVaultBarrier")
+		if is_instance_valid(wall):
+			var to_w: Vector3 = wall.global_position - actor3.global_position
+			to_w.y = 0.0
+			var wdist: float = to_w.length()
+			if wdist > 0.05:
+				var wdir: Vector3 = to_w / wdist
+				var target_yaw := atan2(-wdir.x, -wdir.z)
+				actor.orbit = lerp_angle(float(actor.orbit), target_yaw, 1.0 - exp(-dt * 8.0))
+				var fwd: Vector3 = -actor3.global_basis.z
+				fwd.y = 0.0
+				if wdist > 1.95:
+					want["W"] = true
+				elif state_id in ["CarryIdle", "CarryWalk"] and fwd.normalized().dot(wdir) > 0.80 and cd <= 0.0:
+					fire_event(actor, "ThrowBody")
+					_bot_cooldown[id] = 0.65
+		elif state_id in ["CarryIdle", "CarryWalk"] and cd <= 0.0:
+			fire_event(actor, "ThrowBody")
+			_bot_cooldown[id] = 0.65
+		_bot_set_keys(actor, want)
+		return
+
+	# 3. Tactical cover breather
+	if state_id in COVER_STATES:
+		var cov_t := maxf(0.0, float(_bot_cover_timer.get(id, 0.0)) - dt)
+		_bot_cover_timer[id] = cov_t
+		if cov_t <= 0.0 and state_id in ["InCover", "InCoverIdle", "CoverStanding", "CoverStandingIdle"] and cd <= 0.0:
+			fire_event(actor, "ToggleCover")
+			_bot_cooldown[id] = 0.8
+		_bot_set_keys(actor, want)
+		return
+
+	var to_opp: Vector3 = opp.global_position - actor3.global_position
+	to_opp.y = 0.0
+	var dist: float = to_opp.length()
+	var dir_to: Vector3 = to_opp / dist if dist > 0.05 else Vector3.FORWARD
+	var target_yaw := atan2(-dir_to.x, -dir_to.z)
+	if not (state_id in ["IntoCover", "InCover", "InCoverIdle", "InCoverWalk"]):
+		actor.orbit = lerp_angle(float(actor.orbit), target_yaw, 1.0 - exp(-dt * 9.0))
+		if "face_view" in actor:
+			actor.face_view = true
+
+	# 4. Player Bot signature move: pick up downed NPC overhead & carry to vault wall!
+	if str(opp.state) == "Ragdoll":
+		if role == 1 and not bool(get_var(opp, "IsBeingCarried", false)) and not _thrown_lock.has(_aid(opp)) and float(opp.state_time) >= 0.55:
+			if dist > 1.35:
+				want["W"] = true
+				if dist > 2.2:
+					want["Shift"] = true
+			elif state_id in ["Idle", "IdleSword", "Walk", "Run", "Strafe"] and cd <= 0.0:
+				fire_event(actor, "PickupBody")
+				_bot_cooldown[id] = 0.75
+		else:
+			# Circle-strafe menacingly while opponent recovers or is mid-air
+			want["A" if float(_bot_strafe_dir.get(id, 1.0)) < 0.0 else "D"] = (dist > 2.0)
+		_bot_set_keys(actor, want)
+		return
+
+	# 5. Ensure NPC AI / Bladesman draws weapon early
+	if role == 2 and not bool(get_var(actor, "WeaponDrawn", false)) and state_id == "Idle" and cd <= 0.0 and dist > 1.8:
+		fire_event(actor, "WeaponToggle")
+		_bot_cooldown[id] = 0.55
+		_bot_set_keys(actor, want)
+		return
+
+	# 6. Chain cancels inside active melee combos (Phase 2 = HitConfirm/Chain)
+	if state_id in ["MeleeKick", "SwordAttack", "SwordExtend"]:
+		var phase := int(get_var(actor, "CancelPhase", 0))
+		if phase == 2 and cd <= 0.0 and dist <= 2.15:
+			if state_id == "MeleeKick":
+				fire_event(actor, "HeavyAttack")
+			elif state_id == "SwordAttack":
+				fire_event(actor, "ChainExtend")
+			_bot_cooldown[id] = 0.25
+		_bot_set_keys(actor, want)
+		return
+
+	# 7. Low stamina tactical retreat to CoverWall
+	var stam := float(get_var(actor, "Stamina", 100.0))
+	if stam < 38.0 and state_id in ["Idle", "IdleSword", "Walk", "Run"]:
+		var wall := _find_stage_node(actor, "CoverWall")
+		if is_instance_valid(wall):
+			var wvec: Vector3 = wall.global_position - actor3.global_position
+			wvec.y = 0.0
+			if wvec.length() < 4.5:
+				var wyaw := atan2(-wvec.x, -wvec.z)
+				actor.orbit = lerp_angle(float(actor.orbit), wyaw, 1.0 - exp(-dt * 9.0))
+				if wvec.length() > 1.7:
+					want["W"] = true
+					want["Shift"] = true
+				elif cd <= 0.0:
+					fire_event(actor, "ToggleCover")
+					_bot_cover_timer[id] = 1.4
+					_bot_cooldown[id] = 0.6
+				_bot_set_keys(actor, want)
+				return
+
+	# 8. Standing vs Standing combat spacing & reactions
+	if dist > 2.35:
+		want["W"] = true
+		if dist > 4.2:
+			want["Shift"] = true
+	elif dist > 1.55:
+		want["W"] = true
+		want["A" if float(_bot_strafe_dir.get(id, 1.0)) < 0.0 else "D"] = true
+	else:
+		# Close quarters: dodge incoming startup swing, or mix light/heavy attacks
+		var opp_startup := (str(opp.state) in MELEE_STATES) and int(get_var(opp, "CancelPhase", 0)) == 0
+		if opp_startup and cd <= 0.0 and role == 2:
+			fire_event(actor, "Dodge")
+			_bot_cooldown[id] = 0.9
+		elif cd <= 0.0 and state_id in ["Idle", "IdleSword", "Walk", "Run", "RunSprint", "Strafe"]:
+			var pick := int(actor.tick) % 3
+			if pick == 0:
+				fire_event(actor, "LightAttack")
+			elif pick == 1:
+				fire_event(actor, "HeavyAttack")
+			else:
+				fire_event(actor, "Shove")
+			_bot_cooldown[id] = 0.45 if role == 1 else 0.60
+	_bot_set_keys(actor, want)
+
 func on_activate(actor, state_id: String) -> void:
 	if not is_instance_valid(actor):
 		return
+	_ensure_modifiers_loaded(actor)
+	var id := _aid(actor)
+	if state_id in MELEE_STATES:
+		_swing_hit_done[id] = false
 	if state_id == "MeleeKick":
 		_adjust_stamina(actor, -10.0)
 		_apply_torso_impulse(actor, 2.2)
@@ -211,18 +704,21 @@ func on_activate(actor, state_id: String) -> void:
 		_try_dock_obstacle(actor, state_id)
 	elif state_id == "WallPush":
 		_apply_torso_impulse(actor, 3.2)
+	elif state_id == "PickupBody":
+		_begin_overhead_pickup(actor)
 	elif state_id == "SwordDraw":
 		set_var(actor, "WeaponDrawn", true)
 		set_var(actor, "WeaponType", 1)
 	elif state_id == "SwordSheath":
 		set_var(actor, "WeaponDrawn", false)
 		set_var(actor, "WeaponType", 0)
-	elif state_id in ["IntoCover", "InCover", "InCoverIdle", "InCoverWalk"]:
-		set_var(actor, "CoverCrouched", true)
+	elif state_id in COVER_STATES:
+		set_var(actor, "CoverCrouched", state_id in ["IntoCover", "InCover", "InCoverIdle", "InCoverWalk"])
 		if state_id == "IntoCover":
 			_try_dock_cover(actor)
-	elif state_id in ["CoverStanding", "CoverStandingIdle", "CoverStandingWalk", "OutOfCover"]:
+	elif state_id in ["OutOfCover"]:
 		set_var(actor, "CoverCrouched", false)
+		_cover_yaw.erase(id)
 	elif state_id in ["JumpSpot", "RunJump", "Falling"]:
 		set_var(actor, "Airborne", true)
 	elif state_id == "LandHard":
@@ -244,13 +740,22 @@ func on_activate(actor, state_id: String) -> void:
 		set_var(actor, "CancelPhase", 0)
 		set_var(actor, "Airborne", false)
 		set_var(actor, "DockingActive", false)
+		if _carrying.has(id):
+			_release_carried_body(actor, false)
 	log_script(actor, "on_activate(%s)" % state_id)
 
 func on_pre_update(actor, state_id: String, dt: float) -> void:
 	if not is_instance_valid(actor):
 		return
+	_ensure_modifiers_loaded(actor)
+	_tick_housekeeping(actor, dt)
 	_update_locomotion_vars(actor, state_id)
 	_update_cancel_phase(actor, state_id)
+	var id := _aid(actor)
+	if state_id in COVER_STATES and _cover_yaw.has(id) and "orbit" in actor:
+		actor.orbit = float(_cover_yaw[id])
+		if "heading" in actor:
+			actor.heading = float(_cover_yaw[id])
 	if state_id == "RunSprint":
 		_adjust_stamina(actor, -14.0 * dt)
 	elif state_id in STAMINA_REGEN_STATES:
@@ -261,9 +766,11 @@ func on_pre_update(actor, state_id: String, dt: float) -> void:
 		set_var(actor, "HardLandReady", ft > 0.55)
 	elif state_id == "Ragdoll":
 		_sync_arm_injury_gain(actor)
-	var actor3 := actor as Node3D
-	if is_instance_valid(actor3):
-		_last_facing_yaw = actor3.rotation.y
+		_apply_pending_ragdoll_impulse(actor)
+	elif state_id in CARRY_STATES:
+		_step_overhead_carry(actor, state_id)
+	_check_melee_hit(actor, state_id)
+	_step_bot_ai(actor, state_id, dt)
 
 func on_generate(actor, state_id: String, _dt: float) -> void:
 	if not is_instance_valid(actor):
@@ -293,6 +800,19 @@ func on_handle_event(actor, state_id: String, event_name: String) -> bool:
 				actor.physical.clear_bone_gains()
 			log_script(actor, "Grand: ToggleArmInjury -> injured=%s (%s)" % [str(injured), state_id])
 			return true
+		"ToggleBotDemo":
+			var cur_role := int(get_var(actor, "BotRole", 0))
+			var next_role := 0 if cur_role > 0 else 1
+			set_var(actor, "BotRole", next_role)
+			var opp := _find_opponent(actor)
+			if is_instance_valid(opp):
+				set_var(opp, "BotRole", 0 if next_role == 0 else 2)
+			if next_role == 0:
+				_bot_set_keys(actor, {})
+				if is_instance_valid(opp):
+					_bot_set_keys(opp, {})
+			log_script(actor, "Grand: ToggleBotDemo -> role=%d" % next_role)
+			return true
 		"ToggleCover":
 			var crouched := not bool(get_var(actor, "CoverCrouched", true))
 			set_var(actor, "CoverCrouched", crouched)
@@ -319,6 +839,9 @@ func on_deactivate(actor, state_id: String) -> void:
 		set_var(actor, "HardLandReady", false)
 	elif state_id in MELEE_STATES:
 		set_var(actor, "CancelPhase", 0)
+		_swing_hit_done[_aid(actor)] = false
 	if state_id in ["IntoCover", "VaultWall", "ClimbUp"]:
 		clear_dock_target(actor)
 		set_var(actor, "DockingActive", false)
+	if state_id == "ThrowBody" and _carrying.has(_aid(actor)):
+		_release_carried_body(actor, true)
