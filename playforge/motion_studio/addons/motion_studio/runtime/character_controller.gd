@@ -64,6 +64,67 @@ var _modifier_timers := {}
 var _delayed_mods := {}
 var _extra_layer_mixers: Array = []
 var last_transition_clip: String = ""
+var dock_target: Transform3D = Transform3D.IDENTITY
+var has_dock_target := false
+var _dock_start_xf: Transform3D = Transform3D.IDENTITY
+var _dock_active := false
+var last_pose_match_clip := ""
+var last_pose_match_costs: Dictionary = {}
+
+func set_dock_target(target_xf: Transform3D) -> void:
+	dock_target = target_xf
+	has_dock_target = true
+
+func clear_dock_target() -> void:
+	has_dock_target = false
+	_dock_active = false
+
+func _score_clip_pose_match(skel: Skeleton3D, clip: Animation) -> float:
+	if not is_instance_valid(skel) or clip == null:
+		return INF
+	var total := 0.0
+	var matched := 0
+	for ti in clip.get_track_count():
+		if clip.track_get_type(ti) != Animation.TYPE_ROTATION_3D:
+			continue
+		var tp := clip.track_get_path(ti)
+		if tp.get_subname_count() == 0:
+			continue
+		var bname := str(tp.get_subname(0))
+		var bi := skel.find_bone(bname)
+		if bi < 0:
+			continue
+		var clip_q: Quaternion = clip.rotation_track_interpolate(ti, 0.0).normalized()
+		var cur_q: Quaternion = skel.get_bone_pose_rotation(bi).normalized()
+		var abs_dot := clampf(absf(cur_q.dot(clip_q)), 0.0, 1.0)
+		var ang := 2.0 * acos(abs_dot)
+		var bl := bname.to_lower()
+		var w := 2.0 if ("pelvis" in bl or "spine" in bl or "ribcage" in bl or "chest" in bl or "thigh" in bl or "hip" in bl) else 1.0
+		total += w * ang * ang
+		matched += 1
+	return INF if matched == 0 else total
+
+func _step_docking_warp(clip_len: float) -> bool:
+	if not _dock_active or not has_dock_target:
+		return false
+	var params: Dictionary = graph.nodes.get(state, {}).get("generator", {}).get("params", {})
+	var u_start := float(params.get("u_start", 0.0))
+	var u_end := maxf(u_start + 0.001, float(params.get("u_end", 0.65)))
+	var warp_y := bool(params.get("warp_y", false))
+	var warp_rot := bool(params.get("warp_rotation", true))
+	var u := clampf(state_time / maxf(0.01, clip_len), 0.0, 1.0)
+	var t := smoothstep(u_start, u_end, u)
+	var desired_pos := _dock_start_xf.origin.lerp(dock_target.origin, t)
+	if not warp_y:
+		desired_pos.y = global_position.y
+	var delta_move := desired_pos - global_position
+	if delta_move.length_squared() > 0.0000001:
+		move_and_collide(delta_move)
+	if warp_rot:
+		var start_yaw := _dock_start_xf.basis.get_euler().y
+		var target_yaw := dock_target.basis.get_euler().y
+		rotation.y = lerp_angle(start_yaw, target_yaw, t)
+	return true
 
 # Native GDScript Behavior Script (hkbScriptGenerator parity)
 var behavior_script: RefCounted = null
@@ -73,12 +134,19 @@ var script_stats := {"activate": 0, "pre_update": 0, "generate": 0, "handle_even
 var script_logs: Array = []
 var _script_event_tick := -1
 var _script_event_name := ""
+var _script_event_handled := false
+
+func _clear_trigger():
+	trigger = ""
+	_script_event_handled = false
+	_script_event_name = ""
 
 func _reset_script_stats():
 	script_stats = {"activate": 0, "pre_update": 0, "generate": 0, "handle_event": 0, "deactivate": 0, "last_hook": "", "last_state": "", "last_error": ""}
 	script_logs.clear()
 	_script_event_tick = -1
 	_script_event_name = ""
+	_script_event_handled = false
 
 func _reload_behavior_script():
 	var spec: Dictionary = graph.get("script", {}) if graph.get("script") is Dictionary else {}
@@ -178,7 +246,9 @@ func get_variable(id: String, default_val = null):
 func raise_live_event(event_id: String):
 	trigger = event_id
 	origin = "LIVE"
+	_script_event_handled = false
 	if running and state != "":
+		_script_event_handled = true
 		_script_event_tick = tick
 		_script_event_name = event_id
 		_invoke_state_script("on_handle_event", state, event_id)
@@ -607,12 +677,17 @@ func stop():
 	if modifier:
 		modifier.active = false
 		modifier.capture = false
+		if modifier.has_method("clear_pose_blend"):
+			modifier.clear_pose_blend()
 	paused = false
+	_dock_active = false
+	has_dock_target = false
 	if graph.revision != applied_revision:
 		rebuild()
 	inputs.clear()
 	actions.clear()
 	signals_now = {}
+	_clear_trigger()
 	_active_transition.clear()
 	_delayed_choice.clear()
 	_transition_remaining = 0.0
@@ -712,6 +787,7 @@ func _notification(what):
 
 var controlled := false
 var suppress_camera := false
+var camera_midpoint_partner: Node3D = null
 var jump_requested := false
 var jumping := false
 var jump_time := 0.0
@@ -774,13 +850,17 @@ func start():
 		frame_camera()
 	jumping = false
 	jump_requested = false
+	_dock_active = false
+	has_dock_target = false
+	last_pose_match_clip = ""
+	last_pose_match_costs.clear()
 	velocity = Vector3.ZERO
 	state = _choose_start_state()
 	_notify_modifier_state()
 	tick = 0
 	trace.clear()
 	trace_head = 0
-	trigger = ""
+	_clear_trigger()
 	last_result = []
 	paused = false
 	last_grounded = false
@@ -866,6 +946,7 @@ func _evaluate_clip_triggers(clip_len: float, delta: float):
 			emitted_events.append(ev_name)
 			if trigger == "":
 				trigger = ev_name
+				_script_event_handled = false
 
 func _commit_state_transition(from_state: String, choice: Dictionary, already_blended: bool = false):
 	var to_state: String = choice.to
@@ -901,19 +982,45 @@ func _commit_state_transition(from_state: String, choice: Dictionary, already_bl
 	_modifier_timers.clear()
 	_delayed_mods.clear()
 	last_transition_clip = str(choice.get("transition_clip", ""))
-	# PoseMatching Generator parity: choose Front vs Back clip based on pelvis facing/recover sensor
+	# PoseMatching Generator parity: choose lowest-error clip among N candidates or Front vs Back fallback
 	var to_gen: Dictionary = graph.nodes.get(to_state, {}).get("generator", {})
+	_dock_active = (str(to_gen.get("kind", "")) == "docking" and has_dock_target)
+	if _dock_active:
+		_dock_start_xf = global_transform
 	if str(to_gen.get("kind", "")) == "pose_matching":
 		var pm_clips: Array = to_gen.get("clips", [])
 		if pm_clips.size() >= 2:
-			var face_up := false
 			var phys_o = get("physical")
-			if phys_o != null and is_instance_valid(phys_o.get("anchor")):
-				face_up = (phys_o.anchor.global_basis * phys_o.face_axis).y > 0.0
-			elif bool(variables.get("PoseMatchBack", false)):
-				face_up = true
-			var chosen_clip := str(pm_clips[1] if face_up else pm_clips[0])
-			_apply_clip_overridden_safe({to_state: chosen_clip}) if clip_pool.has(chosen_clip) else null
+			var in_rag: bool = phys_o != null and is_instance_valid(phys_o.get("anchor"))
+			var use_angle: bool = in_rag or pm_clips.size() > 2 or bool(to_gen.get("params", {}).get("angle_match", false))
+			var chosen_clip := ""
+			last_pose_match_costs.clear()
+			if use_angle and has_node("Model"):
+				var skels := $Model.find_children("*", "Skeleton3D", true, false)
+				var ap_pm: AnimationPlayer = get_node_or_null("AnimationPlayer") as AnimationPlayer
+				if not skels.is_empty():
+					var skel_pm: Skeleton3D = skels[0]
+					var best_cost := INF
+					for raw_c in pm_clips:
+						var cn := str(raw_c)
+						var anim_c: Animation = clip_pool.get(cn, null)
+						if anim_c == null and is_instance_valid(ap_pm) and ap_pm.has_animation(cn):
+							anim_c = ap_pm.get_animation(cn)
+						var cost := _score_clip_pose_match(skel_pm, anim_c)
+						last_pose_match_costs[cn] = cost
+						if cost < best_cost:
+							best_cost = cost
+							chosen_clip = cn
+			if chosen_clip == "":
+				var face_up := false
+				if in_rag:
+					face_up = (phys_o.anchor.global_basis * phys_o.face_axis).y > 0.0
+				elif bool(variables.get("PoseMatchBack", false)):
+					face_up = true
+				chosen_clip = str(pm_clips[1] if face_up else pm_clips[0])
+			last_pose_match_clip = chosen_clip
+			if clip_pool.has(chosen_clip):
+				_apply_clip_overridden_safe({to_state: chosen_clip})
 	if already_blended:
 		_active_transition.clear()
 		_transition_remaining = 0.0
@@ -934,7 +1041,8 @@ func _step_has_state_machine(clip_len: float, delta: float, facts: Dictionary) -
 	# Shared HAS 2015.1 StateMachine step used by both character_controller.gd and locomotion.gd
 	if behavior_script_enabled and behavior_script != null and state != "":
 		var ev_str: String = str(facts.get("event", ""))
-		if ev_str != "" and not (_script_event_tick == tick and _script_event_name == ev_str):
+		if ev_str != "" and not (_script_event_handled and _script_event_name == ev_str):
+			_script_event_handled = true
 			_script_event_tick = tick
 			_script_event_name = ev_str
 			_invoke_state_script("on_handle_event", state, ev_str)
@@ -1114,7 +1222,8 @@ func _physics_process(delta):
 		"running": moving and not slow and not jumping, "jumping": jumping, "grounded": is_on_floor(),
 		"airborne": not is_on_floor(), "landed": is_on_floor() and not last_grounded and tick > 2,
 		"speed_above": Vector2(velocity.x, velocity.z).length(), "event": trigger,
-		"finished": state_time >= clip_len, "__state_time": state_time}
+		"finished": state_time >= clip_len, "__state_time": state_time,
+		"__norm_time": clampf(state_time / maxf(0.001, clip_len), 0.0, 1.0)}
 	last_grounded = is_on_floor()
 	for id in flags:
 		facts["flag:" + id] = flags[id]
@@ -1136,30 +1245,35 @@ func _physics_process(delta):
 
 	var motion: Dictionary = graph.nodes[state].get("playback", {})
 	var speed_override: float = motion.get("speed", -1)
-	if moving and speed_override != 0:
-		heading = atan2(-direction.x, -direction.z)
-		rotation.y = lerp_angle(rotation.y, heading, 1.0 - exp(-delta * 13))
-	var target := direction * (walk_speed if slow else run_speed)
-	if speed_override >= 0:
-		target = (direction if moving else -global_basis.z) * speed_override
-	velocity.x = move_toward(velocity.x, target.x, delta * 24)
-	velocity.z = move_toward(velocity.z, target.z, delta * 24)
+	if _dock_active and has_dock_target:
+		_step_docking_warp(clip_len)
+		velocity = Vector3.ZERO
+	else:
+		if moving and speed_override != 0:
+			heading = atan2(-direction.x, -direction.z)
+			rotation.y = lerp_angle(rotation.y, heading, 1.0 - exp(-delta * 13))
+		var target := direction * (walk_speed if slow else run_speed)
+		if speed_override >= 0:
+			target = (direction if moving else -global_basis.z) * speed_override
+		velocity.x = move_toward(velocity.x, target.x, delta * 24)
+		velocity.z = move_toward(velocity.z, target.z, delta * 24)
 	if requested_jump or (before != state and motion.get("launch", 0) > 0 and is_on_floor()):
 		jumping = true
 		jump_time = 0
 		launch_speed = motion.launch if motion.get("launch", 0) > 0 else jump_velocity
 		jump_duration = $AnimationPlayer.get_animation(state).length if before != state else 0.0
 	_update_graph_parameters(delta, input)
-	trigger = ""
-	if jumping:
-		var previous := jump_time
-		jump_time += delta
-		if previous <= jump_delay and jump_time > jump_delay:
-			velocity.y = launch_speed
-		if jump_time > jump_delay + delta and is_on_floor() and jump_time >= jump_duration:
-			jumping = false
-	velocity.y -= gravity * delta
-	move_and_slide()
+	_clear_trigger()
+	if not (_dock_active and has_dock_target):
+		if jumping:
+			var previous := jump_time
+			jump_time += delta
+			if previous <= jump_delay and jump_time > jump_delay:
+				velocity.y = launch_speed
+			if jump_time > jump_delay + delta and is_on_floor() and jump_time >= jump_duration:
+				jumping = false
+		velocity.y -= gravity * delta
+		move_and_slide()
 	if jumping and not is_on_floor():
 		$Model.position.y = -minf(pelvis_compensation, maxf(0.0, (jump_time - jump_delay) * (launch_speed - 0.5 * gravity * (jump_time - jump_delay))))
 	else:
@@ -1201,7 +1315,7 @@ func update_camera(delta: float):
 	if options.get("fixed", 0):
 		return
 	var camera: Camera3D = get_parent().get_node("FollowCamera")
-	var base_pos := global_position
+	var base_pos := (global_position + camera_midpoint_partner.global_position) * 0.5 if is_instance_valid(camera_midpoint_partner) else global_position
 	var aim: Vector3 = base_pos + Vector3.UP * (options.get("height", 1.16) + $Model.position.y * 0.75)
 	var desired := aim + Vector3(0, sin(elevation), cos(elevation)).rotated(Vector3.UP, orbit) * distance
 	var query := PhysicsRayQueryParameters3D.create(aim, desired, 1, [get_rid()])
@@ -1511,6 +1625,7 @@ func _evaluate_modifiers(delta: float):
 							emitted_events.append(ev_out)
 							if trigger == "":
 								trigger = ev_out
+								_script_event_handled = false
 				"delayed":
 					var dkey := state + ":d:" + str(mi)
 					var delay_s := float(params.get("delay", 0.35))

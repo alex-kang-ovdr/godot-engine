@@ -20,6 +20,15 @@ var group: Node3D
 var constraints: Array[RID] = []
 var old_layer: int
 var old_mask: int
+var bone_gains: Dictionary = {}
+var keyframe_bones: Dictionary = {}
+var drive_enabled := false
+var drive_strength := 1.0
+var max_drive_torque := 45.0
+var last_balance_error := Vector3.ZERO
+var last_com_world := Vector3.ZERO
+var last_support_center := Vector3.ZERO
+var _joint_by_child: Dictionary = {}
 
 func load_profile(path: String) -> String:
 	var data = JSON.parse_string(FileAccess.get_file_as_string(path))
@@ -35,6 +44,10 @@ func load_profile_dict(raw_data: Dictionary) -> String:
 	slots = source.bodies.keys().filter(func(id): return source.bodies[id].simulated)
 	face_axis = Profile.vector(source.face_axis).normalized()
 	origin_height = Profile.vector(source.bodies[source.origin].rest).y
+	_joint_by_child.clear()
+	for j in source.get("joints", []):
+		if j is Dictionary and j.has("child"):
+			_joint_by_child[str(j.child)] = j
 	return ""
 
 func prepare(actor: CharacterBody3D, rig: Skeleton3D):
@@ -215,7 +228,171 @@ func release():
 	anchor = null
 	group.free()
 	bodies.clear()
+	last_balance_error = Vector3.ZERO
 	skeleton.reset_bone_poses()
+
+func set_bone_gain(bone_key: String, gain: float) -> void:
+	bone_gains[bone_key] = clampf(gain, 0.0, 1.0)
+
+func set_chain_gain(root_bone: String, gain: float, decay_per_hop: float = 0.0) -> void:
+	var adj := {}
+	for j in source.get("joints", []):
+		if j is Dictionary and j.has("parent") and j.has("child"):
+			var pk := str(j.parent)
+			if not adj.has(pk):
+				adj[pk] = []
+			adj[pk].append(str(j.child))
+	var queue := [[root_bone, 0]]
+	var visited := {}
+	while not queue.is_empty():
+		var item: Array = queue.pop_front()
+		var bk: String = str(item[0])
+		var hop: int = int(item[1])
+		if visited.has(bk):
+			continue
+		visited[bk] = true
+		bone_gains[bk] = clampf(gain + float(hop) * decay_per_hop, 0.0, 1.0)
+		for ch in adj.get(bk, []):
+			queue.append([str(ch), hop + 1])
+
+func clear_bone_gains() -> void:
+	bone_gains.clear()
+	keyframe_bones.clear()
+
+func set_keyframe_mask(bone_keys: Array) -> void:
+	keyframe_bones.clear()
+	for bk in bone_keys:
+		var s := str(bk)
+		if s != "":
+			keyframe_bones[s] = true
+
+func compute_recovery_yaw() -> float:
+	if not is_instance_valid(anchor) or bodies.is_empty():
+		return NAN
+	var torso: RigidBody3D = null
+	for cand in ["Head", "Ribcage", "Chest_M", "UpperTorso02", "Spine2", "Bip01 Spine2", "Spine"]:
+		if bodies.has(cand) and is_instance_valid(bodies[cand]) and bodies[cand] != anchor:
+			torso = bodies[cand]
+			break
+	if torso == null:
+		return NAN
+	var chord: Vector3 = torso.global_position - anchor.global_position
+	chord.y = 0.0
+	if chord.length_squared() < 0.01:
+		return NAN
+	chord = chord.normalized()
+	var face_up: bool = (anchor.global_basis * face_axis).y >= 0.0
+	var dir := -chord if face_up else chord
+	return atan2(-dir.x, -dir.z)
+
+func _find_foot_body_key(side: String, explicit_key: String) -> String:
+	if explicit_key != "" and bodies.has(explicit_key):
+		return explicit_key
+	if is_instance_valid(owner) and "graph" in owner and owner.graph is Dictionary:
+		var rig_key := str(owner.graph.get("rig", {}).get(side, ""))
+		if rig_key != "" and bodies.has(rig_key):
+			return rig_key
+	var side_low := side.to_lower()
+	var short_tok := "_l" if side_low == "left" else "_r"
+	for bk in bodies:
+		var kl := str(bk).to_lower()
+		if (side_low in kl or kl.ends_with(short_tok)) and ("foot" in kl or "ankle" in kl):
+			return str(bk)
+	return ""
+
+func compute_com_and_balance_error(left_foot_key: String = "", right_foot_key: String = "") -> Vector3:
+	if bodies.is_empty():
+		last_balance_error = Vector3.ZERO
+		return Vector3.ZERO
+	var total_mass := 0.0
+	var weighted_pos := Vector3.ZERO
+	for bk in bodies:
+		var b = bodies[bk]
+		if b is RigidBody3D and is_instance_valid(b):
+			total_mass += b.mass
+			weighted_pos += b.global_position * b.mass
+	if total_mass <= 0.0001:
+		last_balance_error = Vector3.ZERO
+		return Vector3.ZERO
+	last_com_world = weighted_pos / total_mass
+	var lk := _find_foot_body_key("left", left_foot_key)
+	var rk := _find_foot_body_key("right", right_foot_key)
+	var mid := Vector3.ZERO
+	if lk != "" and rk != "":
+		mid = (bodies[lk].global_position + bodies[rk].global_position) * 0.5
+	elif lk != "":
+		mid = bodies[lk].global_position
+	elif rk != "":
+		mid = bodies[rk].global_position
+	elif is_instance_valid(anchor):
+		mid = anchor.global_position
+	last_support_center = mid
+	last_balance_error = Vector3(last_com_world.x - mid.x, 0.0, last_com_world.z - mid.z)
+	return last_balance_error
+
+func capture_rest_target_poses(actor_xf: Transform3D) -> Dictionary:
+	var targets := {}
+	if source.is_empty() or not source.has("bodies"):
+		return targets
+	var yaw_flip := PI if (is_instance_valid(owner) and "pelvis_compensation" in owner and not is_zero_approx(float(owner.pelvis_compensation))) else 0.0
+	var root_xf := actor_xf * Transform3D(Basis(Vector3.UP, yaw_flip), Vector3.ZERO)
+	for bk in bodies:
+		if not source.bodies.has(bk):
+			continue
+		var measured := Profile.pose(source.bodies[bk].rest)
+		measured.origin.y -= origin_height
+		targets[bk] = root_xf * measured
+	return targets
+
+func apply_powered_drive(dt: float, target_poses: Dictionary, global_gain: float = 1.0, gravity_comp: bool = true) -> int:
+	if bodies.is_empty() or target_poses.is_empty() or dt <= 0.0:
+		return 0
+	var driven := 0
+	for bk in bodies:
+		var body = bodies[bk]
+		if not (body is RigidBody3D) or not is_instance_valid(body) or not target_poses.has(bk):
+			continue
+		var tgt: Transform3D = target_poses[bk]
+		if keyframe_bones.has(bk):
+			var p_err: Vector3 = tgt.origin - body.global_position
+			body.linear_velocity = (p_err / maxf(dt, 0.008)).limit_length(12.0)
+			var q_kf: Quaternion = (tgt.basis.orthonormalized() * body.global_basis.orthonormalized().inverse()).orthonormalized().get_rotation_quaternion()
+			if q_kf.w < 0.0:
+				q_kf = Quaternion(-q_kf.x, -q_kf.y, -q_kf.z, -q_kf.w)
+			var ang_kf: float = q_kf.get_angle()
+			if ang_kf > 0.0005:
+				body.angular_velocity = (q_kf.get_axis() * ang_kf / maxf(dt, 0.008)).limit_length(15.0)
+			driven += 1
+			continue
+		var a_i: float = clampf(float(bone_gains.get(bk, 1.0)) * global_gain * drive_strength, 0.0, 1.0)
+		if a_i <= 0.005:
+			continue
+		var q_err: Quaternion = (tgt.basis.orthonormalized() * body.global_basis.orthonormalized().inverse()).orthonormalized().get_rotation_quaternion()
+		if q_err.w < 0.0:
+			q_err = Quaternion(-q_err.x, -q_err.y, -q_err.z, -q_err.w)
+		var angle: float = q_err.get_angle()
+		var ks := 18.0
+		var kd := 2.5
+		var jspec: Dictionary = _joint_by_child.get(bk, {})
+		if not jspec.is_empty():
+			var ang_arr: Array = jspec.get("angular", [])
+			if not ang_arr.is_empty() and ang_arr[0] is Dictionary:
+				ks = maxf(1.0, float(ang_arr[0].get("stiffness", ks)))
+				kd = maxf(0.1, float(ang_arr[0].get("damping", kd)))
+		var tau := Vector3.ZERO
+		if angle > 0.0005:
+			tau += q_err.get_axis() * angle * (ks * a_i)
+		tau -= body.angular_velocity * (kd * sqrt(a_i))
+		var max_tau := max_drive_torque * a_i
+		if tau.length() > max_tau:
+			tau = tau.normalized() * max_tau
+		body.apply_torque(tau)
+		if gravity_comp and a_i > 0.2:
+			var bl := str(bk).to_lower()
+			if not ("foot" in bl or "ankle" in bl):
+				body.apply_central_force(Vector3.UP * (body.mass * 9.8 * 0.35 * a_i))
+		driven += 1
+	return driven
 
 func _notification(what):
 	if what==NOTIFICATION_PREDELETE:

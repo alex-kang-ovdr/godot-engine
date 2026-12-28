@@ -274,6 +274,7 @@ static func valid_edit(a: Dictionary) -> bool:
 			if a.has("self_mode") and a.self_mode not in SELF_MODES: return false
 			if a.has("trigger_enter") and not number(a.trigger_enter, 0.0, 600.0): return false
 			if a.has("trigger_exit") and not number(a.trigger_exit, 0.0, 600.0): return false
+			if a.has("trigger_normalized") and not a.trigger_normalized is bool: return false
 			if a.has("event_name") and not a.event_name is String: return false
 			if a.has("transition_clip") and not a.transition_clip is String: return false
 			return true
@@ -526,6 +527,7 @@ static func edit(doc: Dictionary, a: Dictionary) -> String:
 			if a.has("self_mode") and a.self_mode != "continue": rec.self_mode = a.self_mode
 			if a.get("trigger_enter", 0.0) > 0.0: rec.trigger_enter = float(a.trigger_enter)
 			if a.get("trigger_exit", 0.0) > 0.0: rec.trigger_exit = float(a.trigger_exit)
+			if bool(a.get("trigger_normalized", false)): rec.trigger_normalized = true
 			if str(a.get("event_name", "")).strip_edges() != "": rec.event_name = str(a.event_name).strip_edges()
 			if str(a.get("transition_clip", "")).strip_edges() != "": rec.transition_clip = str(a.transition_clip).strip_edges()
 			edges[id] = rec
@@ -643,13 +645,14 @@ static func evaluate(doc: Dictionary, current: String, facts: Dictionary, trace:
 		if e.to == current and not e.get("allow_self", false):
 			continue
 
-		# HAS Trigger Interval check (m_triggerInterval, Manual p.39)
+		# HAS Trigger Interval check (m_triggerInterval, Manual p.39) — seconds or normalized u in [0, 1]
 		var t_enter: float = float(e.get("trigger_enter", 0.0))
 		var t_exit: float = float(e.get("trigger_exit", 0.0))
+		var check_t: float = float(facts.get("__norm_time", 0.0)) if bool(e.get("trigger_normalized", false)) else state_time
 		var in_interval := true
-		if t_enter > 0.0 and state_time < t_enter:
+		if t_enter > 0.0 and check_t < t_enter:
 			in_interval = false
-		if t_exit > 0.0 and state_time > t_exit:
+		if t_exit > 0.0 and check_t > t_exit:
 			in_interval = false
 
 		var pref: String = e.when.get_slice(":", 0)

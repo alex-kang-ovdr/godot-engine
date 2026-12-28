@@ -36,6 +36,16 @@ const NM_SCHEMAS := {
 			"fallSpeed": {"default": 150.0, "min": 0.0, "max": 2000.0},
 		},
 	},
+	"NM.PoweredDrive": {
+		"version": 1,
+		"rootBone": "Pelvis",
+		"parameters": {
+			"stiffness": {"default": 24.0, "min": 0.0, "max": 200.0},
+			"damping": {"default": 3.0, "min": 0.0, "max": 20.0},
+			"maxTorque": {"default": 40.0, "min": 0.0, "max": 120.0},
+			"gravityComp": {"default": 1.0, "min": 0.0, "max": 1.0},
+		},
+	},
 }
 
 static func is_kawaii_type(t: Variant) -> bool:

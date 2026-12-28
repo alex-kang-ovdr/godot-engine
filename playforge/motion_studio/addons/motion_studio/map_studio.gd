@@ -131,6 +131,16 @@ var preset_picker: OptionButton
 var preset_search: LineEdit
 var preset_tree: Tree
 var rig_swap_picker: OptionButton
+var btn_compare_rig: Button
+var compare_builder: Builder = null
+var compare_rig_name: String = ""
+var _compare_labels: Array = []
+var extra_builders: Array = []
+var active_actor_index: int = 0
+var scene_actors_row: HBoxContainer
+var active_actor_picker: OptionButton
+var btn_add_scene_char: Button
+var btn_clear_scene_chars: Button
 var anim_set_picker: OptionButton
 var _last_viewers_sig: String = ""
 var control_palette_bar: HFlowContainer
@@ -269,8 +279,27 @@ func _ready():
 	left.size_flags_vertical = SIZE_EXPAND_FILL
 	left.add_theme_constant_override("separation", 5)
 	left_scene_scroll.add_child(left)
-	var bh_lbl := label(left, "Behaviors", 13, "fde578")
+	var bh_hdr := HBoxContainer.new()
+	bh_hdr.add_theme_constant_override("separation", 4)
+	left.add_child(bh_hdr)
+	var bh_lbl := label(bh_hdr, "Behaviors", 13, "fde578")
+	bh_lbl.size_flags_horizontal = SIZE_EXPAND_FILL
 	bh_lbl.clip_text = true
+	btn_add_scene_char = Button.new()
+	btn_add_scene_char.text = "+"
+	btn_add_scene_char.custom_minimum_size = Vector2(24, 22)
+	btn_add_scene_char.add_theme_font_size_override("font_size", 11)
+	btn_add_scene_char.tooltip_text = "선택 비헤이비어를 보조 캐릭터로 동시 활성화 (HAT Multi-Character)"
+	btn_add_scene_char.pressed.connect(func():
+		var sel_fn := ""
+		var item := preset_tree.get_selected()
+		if item and item.get_metadata(0) is String and str(item.get_metadata(0)) != "":
+			sel_fn = str(item.get_metadata(0))
+		elif is_instance_valid(preset_picker) and preset_picker.selected >= 0:
+			sel_fn = str(preset_picker.get_item_metadata(preset_picker.selected))
+		if sel_fn != "":
+			add_scene_character(sel_fn))
+	bh_hdr.add_child(btn_add_scene_char)
 	var preset_row := HBoxContainer.new()
 	preset_row.visible = false
 	left.add_child(preset_row)
@@ -323,6 +352,37 @@ func _ready():
 			var target_rig := rig_swap_picker.get_item_text(rig_swap_picker.selected)
 			swap_rig(target_rig))
 	swap_row.add_child(btn_swap_rig)
+	btn_compare_rig = Button.new()
+	btn_compare_rig.text = "1v1 비교"
+	btn_compare_rig.toggle_mode = true
+	btn_compare_rig.tooltip_text = "동일 Behavior Graph를 복사해 선택 리그와 1 vs 1 Side-by-Side 동시 비교"
+	btn_compare_rig.pressed.connect(func():
+		if is_instance_valid(rig_swap_picker) and rig_swap_picker.selected >= 0:
+			var target_rig := rig_swap_picker.get_item_text(rig_swap_picker.selected)
+			if compare_rig_name != "" and not btn_compare_rig.button_pressed:
+				clear_compare_rig()
+			else:
+				if not set_compare_rig(target_rig):
+					btn_compare_rig.set_pressed_no_signal(false))
+	swap_row.add_child(btn_compare_rig)
+	scene_actors_row = HBoxContainer.new()
+	scene_actors_row.visible = false
+	scene_actors_row.add_theme_constant_override("separation", 4)
+	left.add_child(scene_actors_row)
+	active_actor_picker = OptionButton.new()
+	active_actor_picker.size_flags_horizontal = SIZE_EXPAND_FILL
+	active_actor_picker.fit_to_longest_item = false
+	active_actor_picker.tooltip_text = "입력 및 이벤트 발화 대상 캐릭터 선택"
+	active_actor_picker.item_selected.connect(func(sel_i: int):
+		if sel_i >= 0:
+			var meta = active_actor_picker.get_item_metadata(sel_i)
+			active_actor_index = int(meta) if meta != null else 0)
+	scene_actors_row.add_child(active_actor_picker)
+	btn_clear_scene_chars = Button.new()
+	btn_clear_scene_chars.text = "해제"
+	btn_clear_scene_chars.tooltip_text = "보조 캐릭터 전체 제거"
+	btn_clear_scene_chars.pressed.connect(clear_scene_characters)
+	scene_actors_row.add_child(btn_clear_scene_chars)
 	anim_set_picker = OptionButton.new()
 	anim_set_picker.size_flags_horizontal = SIZE_EXPAND_FILL
 	anim_set_picker.fit_to_longest_item = false
@@ -1488,6 +1548,20 @@ func _on_pie_frame_received(frame: Dictionary):
 			RuntimeLinkMatcher.apply_pose_safely(_cached_rig, frame.pose, runtime_skeleton_map)
 		if not runtime_3d_limited and frame.has("yaw"):
 			builder.actor.rotation.y = float(frame.yaw)
+		var cmp_live := get_compare_actor()
+		if is_instance_valid(cmp_live):
+			if frame.has("yaw"):
+				cmp_live.rotation.y = float(frame.yaw)
+			if frame.has("state"):
+				var st_nm := str(frame.state)
+				var ap_cmp: AnimationPlayer = cmp_live.get_node_or_null("AnimationPlayer")
+				if ap_cmp and ap_cmp.has_animation(st_nm):
+					if ap_cmp.current_animation != st_nm:
+						ap_cmp.play(st_nm)
+					var anim_len: float = maxf(0.001, ap_cmp.get_animation(st_nm).length)
+					var st_t: float = fposmod(float(frame.get("state_time", 0.0)), anim_len) if ap_cmp.get_animation(st_nm).loop_mode != Animation.LOOP_NONE else clampf(float(frame.get("state_time", 0.0)), 0.0, anim_len)
+					ap_cmp.seek(st_t, true)
+					ap_cmp.pause()
 		mark_viewport_dirty()
 
 	# 2. Match State & Transition by GUID -> Unique Name -> Unambiguous Link; unmatched -> "Unknown" & omit highlight only
@@ -1531,7 +1605,7 @@ func _on_pie_frame_received(frame: Dictionary):
 	if frame.has("variables") and frame.variables is Dictionary:
 		hat_docks.sync_variable_values(frame.variables)
 
-func raise_event_live(event_id: String) -> bool:
+func raise_event_live(event_id: String, target_idx: int = -2) -> bool:
 	if event_id == "":
 		return false
 	if is_pie_attached():
@@ -1545,13 +1619,26 @@ func raise_event_live(event_id: String) -> bool:
 		status.text = "PIE 이벤트 발송 [%s]: %s" % [live_client.subscribed_id, event_id]
 		return ok
 	if running and is_instance_valid(builder.actor):
-		if builder.actor.graph.edges.has(event_id) and builder.actor.graph.edges[event_id].when == "event":
-			perform("event", {"id": event_id}, "UI")
+		var eff_idx: int = active_actor_index if target_idx == -2 else target_idx
+		var targets: Array = []
+		if eff_idx == -1:
+			targets = get_all_scene_actors()
+		elif eff_idx > 0 and eff_idx <= extra_builders.size():
+			var ex_actor = extra_builders[eff_idx - 1].builder.actor
+			if is_instance_valid(ex_actor):
+				targets.append(ex_actor)
 		else:
-			builder.actor.raise_live_event(event_id)
+			targets.append(builder.actor)
+		if targets.is_empty():
+			return false
+		for t_actor in targets:
+			if t_actor == builder.actor and builder.actor.graph.edges.has(event_id) and builder.actor.graph.edges[event_id].when == "event":
+				perform("event", {"id": event_id}, "UI")
+			else:
+				t_actor.raise_live_event(event_id)
 		if is_instance_valid(hat_timeline):
 			hat_timeline.record_user_event(event_id)
-		hat_docks.log_output("Local Event Raised: " + event_id)
+		hat_docks.log_output("Local Event Raised (%s): %s" % [str(eff_idx), event_id])
 		return true
 	return false
 
@@ -2161,6 +2248,7 @@ func _shortcut_input(event):
 					return
 
 func reset_map():
+	clear_scene_characters()
 	if is_instance_valid(world):
 		world.free()
 	if is_instance_valid(camera):
@@ -2253,6 +2341,7 @@ func select_state(id: String, select_graph: bool):
 			ap.play(id)
 			ap.seek(0.0, true)
 			ap.pause()
+			_sync_compare_preview()
 			mark_viewport_dirty()
 
 func refresh():
@@ -2542,12 +2631,18 @@ func apply_step(id: String, args: Dictionary, export_file := false) -> bool:
 		"graph":
 			if not builder.edit_graph(args): failure = builder.error
 			elif args.op == "controls" and args.settings.has("yaw") and world.has_node("FollowCamera"): actor.frame_camera()
+			if failure.is_empty() and is_instance_valid(get_compare_actor()):
+				compare_builder.edit_graph(args)
 		"event":
 			if not actor.graph.edges.has(args.id) or actor.graph.edges[args.id].when != "event": failure = "이벤트 전이가 없습니다."
 			else:
 				actor.trigger = args.id
+				if is_instance_valid(get_compare_actor()):
+					get_compare_actor().trigger = args.id
 		"speed":
 			actor.run_speed = float(args.value)
+			if is_instance_valid(get_compare_actor()):
+				get_compare_actor().run_speed = float(args.value)
 		"save":
 			if export_file: save_map()
 		"play":
@@ -2558,16 +2653,43 @@ func apply_step(id: String, args: Dictionary, export_file := false) -> bool:
 			input_log = []
 			var cam: Camera3D = world.get_node("FollowCamera")
 			simulation = {"actor": actor.transform, "camera": cam.transform, "fov": cam.fov, "near": cam.near, "far": cam.far}
-			if not hat_camera.user_overriding_play_camera:
+			var cmp := get_compare_actor()
+			if is_instance_valid(cmp) or not extra_builders.is_empty():
+				if is_instance_valid(cmp):
+					simulation["compare_actor"] = cmp.transform
+				var ex_xfs := []
+				for ex in extra_builders:
+					ex_xfs.append(ex.builder.actor.transform if is_instance_valid(ex.builder.actor) else Transform3D.IDENTITY)
+				simulation["extra_actors"] = ex_xfs
+				hat_camera.user_overriding_play_camera = true
+				hat_camera.mode = HatViewportCamera.CameraMode.TRACKING
+			elif not hat_camera.user_overriding_play_camera:
 				hat_camera.mode = HatViewportCamera.CameraMode.INPUT_CONTROL
 				if is_instance_valid(cam_mode_picker):
 					cam_mode_picker.select(hat_camera.mode)
 			hat_camera.clear_trail()
 			actor.start()
 			actor.trace_enabled = true
+			if is_instance_valid(cmp):
+				cmp.start()
+				cmp.trace_enabled = false
+			for ex in extra_builders:
+				if is_instance_valid(ex.builder.actor):
+					ex.builder.actor.start()
+					ex.builder.actor.trace_enabled = false
 			get_viewport().gui_release_focus()
 		"input":
-			actor.set_key(args.key, args.down)
+			if active_actor_index == -1:
+				for a in get_all_scene_actors():
+					a.set_key(args.key, args.down)
+			elif active_actor_index > 0 and active_actor_index <= extra_builders.size():
+				var ex_a = extra_builders[active_actor_index - 1].builder.actor
+				if is_instance_valid(ex_a):
+					ex_a.set_key(args.key, args.down)
+			else:
+				actor.set_key(args.key, args.down)
+				if is_instance_valid(get_compare_actor()):
+					get_compare_actor().set_key(args.key, args.down)
 		"orbit":
 			actor.orbit -= args.x * 0.006
 			actor.elevation = clampf(actor.elevation + args.y * 0.005, -0.1, 1.15)
@@ -2576,6 +2698,22 @@ func apply_step(id: String, args: Dictionary, export_file := false) -> bool:
 			running = false
 			actor.stop()
 			actor.transform = simulation.actor
+			var cmp_stop := get_compare_actor()
+			if is_instance_valid(cmp_stop):
+				cmp_stop.stop()
+				if simulation.has("compare_actor"):
+					cmp_stop.transform = simulation.compare_actor
+				cmp_stop.get_node("Model").position = Vector3.ZERO
+			var ex_saved: Array = simulation.get("extra_actors", [])
+			for ei in extra_builders.size():
+				var ex_act = extra_builders[ei].builder.actor
+				if is_instance_valid(ex_act):
+					ex_act.stop()
+					if ei < ex_saved.size():
+						ex_act.transform = ex_saved[ei]
+					var ex_m: Node = ex_act.get_node_or_null("Model")
+					if is_instance_valid(ex_m) and ex_m is Node3D:
+						(ex_m as Node3D).position = Vector3.ZERO
 			world.get_node("FollowCamera").transform = simulation.camera
 			world.get_node("FollowCamera").set_perspective(simulation.fov, simulation.near, simulation.far)
 			actor.get_node("Model").position = Vector3.ZERO
@@ -2869,7 +3007,300 @@ func _refresh_presets_list():
 					row.set_custom_color(0, Color("66e2c4"))
 					row.select(0)
 
+func get_compare_actor() -> Node3D:
+	if compare_builder != null and is_instance_valid(compare_builder.actor):
+		return compare_builder.actor
+	return null
+
+func get_all_scene_actors() -> Array:
+	var out: Array = []
+	if is_instance_valid(builder.actor):
+		out.append(builder.actor)
+	for ex in extra_builders:
+		if ex is Dictionary and ex.get("builder") != null and is_instance_valid(ex.builder.actor):
+			if not (ex.builder.actor in out):
+				out.append(ex.builder.actor)
+	var cmp := get_compare_actor()
+	if is_instance_valid(cmp) and not (cmp in out):
+		out.append(cmp)
+	return out
+
+func get_active_scene_actor() -> Node3D:
+	if active_actor_index > 0 and active_actor_index <= extra_builders.size():
+		var ex_a = extra_builders[active_actor_index - 1].builder.actor
+		if is_instance_valid(ex_a):
+			return ex_a
+	return builder.actor if is_instance_valid(builder.actor) else null
+
+func set_active_scene_actor(idx: int) -> void:
+	active_actor_index = clampi(idx, -1, extra_builders.size())
+	_refresh_scene_actor_ui()
+
+func _refresh_scene_actor_ui() -> void:
+	if not is_instance_valid(scene_actors_row) or not is_instance_valid(active_actor_picker):
+		return
+	var has_extras := not extra_builders.is_empty()
+	scene_actors_row.visible = has_extras
+	active_actor_picker.clear()
+	if not has_extras:
+		active_actor_index = 0
+		return
+	active_actor_picker.add_item("All (%d)" % (1 + extra_builders.size()))
+	active_actor_picker.set_item_metadata(0, -1)
+	var primary_lbl := _preset_stem(history.file_name) if history.file_name != "" else "Primary"
+	active_actor_picker.add_item("[1] " + primary_lbl)
+	active_actor_picker.set_item_metadata(1, 0)
+	for i in extra_builders.size():
+		active_actor_picker.add_item("[%d] %s" % [i + 2, str(extra_builders[i].get("label", "Partner"))])
+		active_actor_picker.set_item_metadata(i + 2, i + 1)
+	var sel_pos := 1
+	if active_actor_index == -1:
+		sel_pos = 0
+	elif active_actor_index > 0 and active_actor_index <= extra_builders.size():
+		sel_pos = active_actor_index + 1
+	active_actor_picker.select(sel_pos)
+
+func add_scene_character(preset_file: String, offset := Vector3.ZERO, yaw_deg := 180.0) -> Dictionary:
+	if preset_file == "" or not is_instance_valid(world) or not is_instance_valid(builder.actor):
+		return {"ok": false, "error": "no primary scene loaded"}
+	var was_running := running
+	if was_running:
+		action("stop")
+	var cb := Builder.new()
+	var clean_fn := preset_file.get_file()
+	if clean_fn.ends_with(".character.json"):
+		var full_path := preset_file if preset_file.begins_with("res://") else ("res://Content/Characters/" + clean_fn)
+		var v6_res: Dictionary = cb.load_v6_character(world, full_path)
+		if not bool(v6_res.get("ok", false)):
+			status.text = "보조 캐릭터 로드 실패 · " + str(v6_res.get("error", cb.error))
+			return {"ok": false, "error": str(v6_res.get("error", cb.error))}
+	else:
+		var h_extra := History.new()
+		var herr := h_extra.read_file(clean_fn)
+		if herr != "":
+			status.text = "보조 캐릭터 이력 오류 · " + herr
+			return {"ok": false, "error": herr}
+		for i in h_extra.position:
+			var step_d: Dictionary = h_extra.steps[i]
+			var tid := str(step_d.tool).trim_prefix("map_")
+			var sargs: Dictionary = step_d.arguments
+			var step_ok := true
+			match tid:
+				"character": step_ok = cb.add_actor(world, str(sargs.asset))
+				"graph": step_ok = cb.edit_graph(sargs)
+				"bind": step_ok = cb.bind_motion(str(sargs.slot), str(sargs.clip))
+				"speed":
+					if is_instance_valid(cb.actor):
+						cb.actor.run_speed = float(sargs.value)
+				"rig":
+					step_ok = cb.attach_rig(str(sargs.sha256))
+			if not step_ok:
+				if is_instance_valid(cb.actor):
+					cb.actor.free()
+				return {"ok": false, "error": cb.error}
+		if not is_instance_valid(cb.actor):
+			return {"ok": false, "error": "preset has no character"}
+	var slot_num := extra_builders.size() + 2
+	var act = cb.actor
+	act.name = "Character_%d" % slot_num
+	act.suppress_camera = true
+	var eff_offset := offset if offset != Vector3.ZERO else Vector3(-1.8 * float(extra_builders.size() + 1), 0.0, 0.0)
+	act.position = eff_offset
+	act.rotation_degrees.y = yaw_deg
+	var stem := _preset_stem(clean_fn)
+	var tag := Label3D.new()
+	tag.name = "SceneActorTag"
+	tag.text = "[%d] %s" % [slot_num, stem]
+	tag.font_size = 32
+	tag.pixel_size = 0.0028
+	tag.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+	tag.no_depth_test = true
+	tag.modulate = Color("fde047")
+	tag.outline_modulate = Color(0.05, 0.08, 0.12, 0.95)
+	tag.outline_size = 8
+	tag.position = Vector3(0.0, 2.08, 0.0)
+	act.add_child(tag)
+	extra_builders.append({"file": clean_fn, "label": stem, "builder": cb, "tag": tag, "sync_graph": false, "init_xf": act.transform})
+	if compare_builder == null and is_instance_valid(builder.actor):
+		builder.actor.camera_midpoint_partner = act
+	var start_slot := str(act.graph.get("start", ""))
+	var ap_ex: AnimationPlayer = act.get_node_or_null("AnimationPlayer")
+	if ap_ex and start_slot != "" and ap_ex.has_animation(start_slot):
+		ap_ex.play(start_slot)
+		ap_ex.seek(0.0, true)
+		ap_ex.pause()
+	hat_camera.has_last_actor_pos = false
+	_refresh_scene_actor_ui()
+	mark_viewport_dirty()
+	if was_running and allowed("play"):
+		action("play")
+	status.text = "보조 캐릭터 추가 · [%d] %s (총 %d명)" % [slot_num, stem, get_all_scene_actors().size()]
+	return {"ok": true, "index": extra_builders.size(), "actor": act}
+
+func remove_scene_character(extra_idx: int) -> void:
+	if extra_idx < 0 or extra_idx >= extra_builders.size():
+		return
+	var entry: Dictionary = extra_builders[extra_idx]
+	extra_builders.remove_at(extra_idx)
+	var b_ex = entry.get("builder")
+	if b_ex != null and is_instance_valid(b_ex.actor):
+		if b_ex.actor.running:
+			b_ex.actor.stop()
+		if b_ex.actor.get_parent():
+			b_ex.actor.get_parent().remove_child(b_ex.actor)
+		b_ex.actor.free()
+	if compare_builder == null and is_instance_valid(builder.actor):
+		builder.actor.camera_midpoint_partner = extra_builders[0].builder.actor if not extra_builders.is_empty() and is_instance_valid(extra_builders[0].builder.actor) else null
+	active_actor_index = clampi(active_actor_index, -1, extra_builders.size())
+	_refresh_scene_actor_ui()
+	mark_viewport_dirty()
+
+func clear_scene_characters() -> void:
+	for entry in extra_builders:
+		var b_ex = entry.get("builder")
+		if b_ex != null and is_instance_valid(b_ex.actor):
+			if b_ex.actor.running:
+				b_ex.actor.stop()
+			if b_ex.actor.get_parent():
+				b_ex.actor.get_parent().remove_child(b_ex.actor)
+			b_ex.actor.free()
+	extra_builders.clear()
+	active_actor_index = 0
+	if compare_builder == null and is_instance_valid(builder.actor):
+		builder.actor.camera_midpoint_partner = null
+	_refresh_scene_actor_ui()
+	if is_instance_valid(hat_camera):
+		hat_camera.has_last_actor_pos = false
+
+func raise_pair_events(primary_event: String, partner_event: String, partner_idx: int = 1) -> bool:
+	if not running or not is_instance_valid(builder.actor):
+		return false
+	var ok_p := raise_event_live(primary_event, 0) if primary_event != "" else true
+	var ok_q := raise_event_live(partner_event, partner_idx) if partner_event != "" and partner_idx > 0 and partner_idx <= extra_builders.size() else false
+	return ok_p and ok_q
+
+func _clear_compare_labels():
+	for lbl in _compare_labels:
+		if is_instance_valid(lbl):
+			lbl.queue_free()
+	_compare_labels.clear()
+
+func _make_compare_label(parent_actor: Node3D, text_val: String, col: Color):
+	var lbl := Label3D.new()
+	lbl.name = "CompareTag"
+	lbl.text = text_val
+	lbl.font_size = 34
+	lbl.pixel_size = 0.0030
+	lbl.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+	lbl.no_depth_test = true
+	lbl.modulate = col
+	lbl.outline_modulate = Color(0.05, 0.08, 0.12, 0.95)
+	lbl.outline_size = 9
+	lbl.position = Vector3(0.0, 2.08, 0.0)
+	parent_actor.add_child(lbl)
+	_compare_labels.append(lbl)
+
+func _sync_compare_preview():
+	var cmp := get_compare_actor()
+	if not is_instance_valid(cmp) or not is_instance_valid(builder.actor):
+		return
+	var ap_src: AnimationPlayer = builder.actor.get_node_or_null("AnimationPlayer")
+	var ap_cmp: AnimationPlayer = cmp.get_node_or_null("AnimationPlayer")
+	if ap_src and ap_cmp:
+		var anim_name := str(ap_src.current_animation)
+		if anim_name != "" and ap_cmp.has_animation(anim_name):
+			if ap_cmp.current_animation != anim_name:
+				ap_cmp.play(anim_name)
+			ap_cmp.seek(ap_src.current_animation_position, true)
+			ap_cmp.pause()
+
+func clear_compare_rig():
+	var was_running := running
+	if was_running:
+		action("stop")
+	_clear_compare_labels()
+	if compare_builder != null and is_instance_valid(compare_builder.actor):
+		var old_cmp: Node = compare_builder.actor
+		if old_cmp.get_parent():
+			old_cmp.get_parent().remove_child(old_cmp)
+		old_cmp.free()
+	compare_builder = null
+	compare_rig_name = ""
+	if is_instance_valid(builder.actor):
+		builder.actor.position.x = 0.0
+		builder.actor.camera_midpoint_partner = null
+	if is_instance_valid(btn_compare_rig):
+		btn_compare_rig.set_pressed_no_signal(false)
+	hat_camera.user_overriding_play_camera = false
+	hat_camera.has_last_actor_pos = false
+	mark_viewport_dirty()
+	if was_running and allowed("play"):
+		action("play")
+
+func set_compare_rig(target_rig: String) -> bool:
+	if target_rig == "" or replaying or not is_instance_valid(builder.actor):
+		return false
+	var was_running := running
+	if was_running:
+		action("stop")
+	clear_compare_rig()
+	var cb := Builder.new()
+	if not cb.add_actor(world, target_rig):
+		status.text = "1v1 비교 로드 실패 · " + cb.error
+		return false
+	var cmp = cb.actor
+	cmp.name = "Character_Compare"
+	cmp.suppress_camera = true
+	cmp.graph = builder.actor.graph.duplicate(true)
+	var available: Array = cb.imported_clips.keys() if not cb.imported_clips.is_empty() else cb.manifest.get("clips", {}).keys()
+	for slot in cmp.graph.get("nodes", {}):
+		var chosen := ""
+		if builder.bindings.has(slot) and str(builder.bindings[slot]) in available:
+			chosen = str(builder.bindings[slot])
+		elif str(slot) in available:
+			chosen = str(slot)
+		else:
+			var sl_low := str(slot).to_lower()
+			for av in available:
+				if sl_low in str(av).to_lower() or str(av).to_lower() in sl_low:
+					chosen = str(av)
+					break
+		if chosen == "" and not available.is_empty():
+			chosen = str(available[0])
+		if chosen != "":
+			cb.bind_motion(str(slot), chosen)
+	builder.actor.position = Vector3(0.95, 0.0, 0.0)
+	cmp.position = Vector3(-0.95, 0.0, 0.0)
+	builder.actor.camera_midpoint_partner = cmp
+	compare_builder = cb
+	compare_rig_name = target_rig
+	var b1: int = builder.actor.get_node(builder.skeleton_path).get_bone_count()
+	var b2: int = cmp.get_node(cb.skeleton_path).get_bone_count()
+	_make_compare_label(builder.actor, "원작 · %s (%db)" % [builder.folder.get_file(), b1], Color("7ce8ff"))
+	_make_compare_label(cmp, "ODA · %s (%db)" % [target_rig, b2], Color("e0ff66"))
+	var start_slot := str(builder.actor.graph.get("start", ""))
+	var ap1: AnimationPlayer = builder.actor.get_node_or_null("AnimationPlayer")
+	if ap1 and start_slot != "" and ap1.has_animation(start_slot):
+		ap1.play(start_slot)
+		ap1.seek(0.0, true)
+		ap1.pause()
+	_sync_compare_preview()
+	hat_camera.has_last_actor_pos = false
+	hat_camera.pivot = Vector3(0.0, 0.95, 0.0)
+	if is_instance_valid(btn_compare_rig):
+		btn_compare_rig.set_pressed_no_signal(true)
+	refresh()
+	mark_viewport_dirty()
+	if was_running and allowed("play"):
+		action("play")
+	status.text = "1 vs 1 비교 활성 · %s (%db) vs %s (%db) · 동일 비헤이비어 (%d 상태)" % [
+		builder.folder.get_file(), b1, target_rig, b2, builder.slots().size()
+	]
+	return true
+
 func swap_rig(target_rig: String) -> bool:
+	if compare_rig_name != "":
+		clear_compare_rig()
 	if target_rig == "" or replaying:
 		return false
 	var was_running := running
@@ -2894,6 +3325,9 @@ func swap_rig(target_rig: String) -> bool:
 func open_preset(file_name: String) -> bool:
 	if file_name == "" or replaying:
 		return false
+	if compare_rig_name != "":
+		clear_compare_rig()
+	clear_scene_characters()
 	if is_pie_attached():
 		set_auto_attach(false, false)
 		detach_pie_instance()
@@ -3638,6 +4072,8 @@ func _process(delta):
 	_sync_viewport_update_mode()
 	if not replaying:
 		elapsed += delta
+		if not running and is_instance_valid(get_compare_actor()):
+			_sync_compare_preview()
 		if running and elapsed >= 0.08:
 			flush_drag()
 		if hat_camera.update_frame(self, delta):

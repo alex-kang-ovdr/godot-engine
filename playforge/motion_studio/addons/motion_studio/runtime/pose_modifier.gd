@@ -44,6 +44,10 @@ var jiggler_active := false
 var _last_actor_vel := Vector3.ZERO
 var twist_bone := -1
 var twist_active := false
+var _blend_from_pose: Dictionary = {}
+var _blend_duration := 0.0
+var _blend_elapsed := 0.0
+var recovery_blend_active := false
 
 func configure(body: CharacterBody3D,settings: Dictionary):
 	actor = body
@@ -117,7 +121,25 @@ func configure(body: CharacterBody3D,settings: Dictionary):
 	twist_bone = rig.find_bone(str(settings.get("twist_bone", ""))) if str(settings.get("twist_bone", "")) != "" else -1
 	twist_active = twist_bone >= 0
 	_last_actor_vel = Vector3.ZERO
+	clear_pose_blend()
 	active = not feet.is_empty() or torso>=0 or look_bone>=0 or hand_left>=0 or hand_right>=0 or not jiggler_bones.is_empty() or twist_bone>=0 or not mirror_pairs.is_empty()
+
+func begin_pose_blend(rig: Skeleton3D, duration: float = 0.30) -> void:
+	_blend_from_pose.clear()
+	if not is_instance_valid(rig):
+		return
+	for i in rig.get_bone_count():
+		_blend_from_pose[i] = rig.get_bone_pose_rotation(i).normalized()
+	_blend_duration = maxf(0.05, duration)
+	_blend_elapsed = 0.0
+	recovery_blend_active = true
+	active = true
+
+func clear_pose_blend() -> void:
+	_blend_from_pose.clear()
+	_blend_duration = 0.0
+	_blend_elapsed = 0.0
+	recovery_blend_active = false
 
 static func _mirror_companion_name(bname: String) -> String:
 	if "Left" in bname: return bname.replace("Left", "Right")
@@ -197,6 +219,19 @@ func _process_modification_with_delta(delta: float):
 		mirror_active = clip_mirror or var_mirror
 		if mirror_active:
 			_apply_pose_mirror(rig)
+	if _blend_duration > 0.0 and not _blend_from_pose.is_empty():
+		var u := clampf(_blend_elapsed / _blend_duration, 0.0, 1.0)
+		var alpha := 1.0 - (u * u * u * (u * (u * 6.0 - 15.0) + 10.0))
+		for bi in _blend_from_pose:
+			if bi >= 0 and bi < rig.get_bone_count():
+				var cur_q: Quaternion = rig.get_bone_pose_rotation(bi).normalized()
+				var src_q: Quaternion = _blend_from_pose[bi]
+				if cur_q.dot(src_q) < 0.0:
+					src_q = Quaternion(-src_q.x, -src_q.y, -src_q.z, -src_q.w)
+				rig.set_bone_pose_rotation(bi, cur_q.slerp(src_q, alpha).normalized())
+		_blend_elapsed += delta
+		if _blend_elapsed >= _blend_duration:
+			clear_pose_blend()
 	var foot_ik_enabled: bool = bool(actor.variables.get("FootIkOn", true)) if ("variables" in actor and actor.variables.has("FootIkOn")) else true
 	contacts = {}
 	var targets := {}

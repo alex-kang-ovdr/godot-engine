@@ -40,7 +40,7 @@ func parameters() -> Dictionary:
 func motion_sensors() -> Array:
 	if not uses_physics(): return []
 	var sensors := ["takeoff","descending","low_ledge","high_ledge","roll","sprint","crouch","sneak","walkback","walkleft","walkright","runback","runleft","runright"]
-	if physics_asset: sensors.append_array(["collapse","rise_front","rise_back","release_air"])
+	if physics_asset: sensors.append_array(["collapse","rise_front","rise_back","release_air","off_balance"])
 	return sensors
 
 func controls_hint() -> String:
@@ -211,6 +211,7 @@ func _physics_process(dt):
 		"jumping":jump,"grounded":grounded,"airborne":can_move and not grounded and tick>1 and (mode!="launch" or velocity.y<=0),
 		"landed":free and not last_floor and tick>2 and not moving,
 		"finished":finished,"event":trigger,"speed_above":velocity.length(),"__state_time":state_time,
+		"__norm_time":clampf(state_time/maxf(0.001,length_sec),0.0,1.0),
 		"sensor:takeoff":jump,"sensor:descending":velocity.y<=0,
 		"sensor:collapse":toggle and not rag,"sensor:roll":roll,
 		"sensor:sprint":free and sprint,"sensor:sneak":free and moving and crouched,
@@ -223,6 +224,10 @@ func _physics_process(dt):
 		var pivot := physical.anchor.global_position
 		global_position = pivot - Vector3.UP*float(physical.source.offset)
 		physical.sync()
+		var bal_err: Vector3 = physical.compute_com_and_balance_error()
+		facts["sensor:off_balance"] = bal_err.length() > 0.12
+		if variables.has("BalanceError"):
+			set_variable("BalanceError", bal_err.length())
 		if toggle or jump_requested:
 			recover_hit = get_world_3d().direct_space_state.intersect_ray(PhysicsRayQueryParameters3D.create(pivot,pivot-Vector3.UP*float(options.recovery),1))
 			var face_up := (physical.anchor.global_basis*physical.face_axis).y>0
@@ -240,7 +245,7 @@ func _physics_process(dt):
 	if grounded or tick > 2:
 		jump_requested = false
 	last_floor = grounded
-	trigger = ""
+	_clear_trigger()
 	var props: Dictionary = graph.nodes[state].get("physics",{})
 	var next_mode: String = props.get("mode","motion")
 	var entering := before!=state or mode!=next_mode
@@ -248,9 +253,15 @@ func _physics_process(dt):
 	var accel: float = props.get("gravity",gravity)
 	if rag and mode!="ragdoll":
 		velocity = physical.anchor.linear_velocity
+		var rec_yaw: float = physical.compute_recovery_yaw()
+		if is_finite(rec_yaw):
+			rotation.y = rec_yaw
 		if recover_hit:
 			global_position = recover_hit.position+Vector3.UP*0.001
 			velocity = Vector3.ZERO
+		if is_instance_valid(modifier) and modifier.has_method("begin_pose_blend") and is_instance_valid(physical.skeleton):
+			var blend_sec := float(graph.nodes[state].get("generator", {}).get("params", {}).get("blend_sec", 0.30))
+			modifier.begin_pose_blend(physical.skeleton, blend_sec)
 		physical.release()
 		tree.active = true
 		playback.start(state,true)
@@ -268,7 +279,13 @@ func _physics_process(dt):
 	if mode=="ragdoll":
 		velocity = physical.anchor.linear_velocity
 		# NM spec 7.3: torques go in before the physics step that follows this callback.
-		if not nm_stack.is_empty(): nm_stack.before_physics(dt,nm_context())
+		var nm_ran := 0
+		if not nm_stack.is_empty(): nm_ran = nm_stack.before_physics(dt,nm_context())
+		if physical.drive_enabled and nm_ran == 0:
+			physical.apply_powered_drive(dt, physical.capture_rest_target_poses(global_transform), float(props.get("drive", 1.0)), true)
+	elif _dock_active and has_dock_target:
+		_step_docking_warp(length_sec)
+		velocity = Vector3.ZERO
 	elif mode=="climb":
 		var duration: float = $AnimationPlayer.get_animation(state).length
 		var t := minf(1.0,(state_time+dt)/duration)

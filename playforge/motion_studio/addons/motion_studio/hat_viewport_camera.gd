@@ -57,6 +57,9 @@ const OVERLAY_KEYS := [
 	["world_from_model", "World From Model Tripod"],
 	["bounding_box", "Character Bounding Box"],
 	["kawaii_colliders", "KawaiiPhysics Colliders"],
+	["docking_targets", "Docking Targets"],
+	["physics_ragdoll", "Physics Ragdoll & Balance"],
+	["foot_ik_contacts", "Foot IK Contacts"],
 ]
 
 # Heat is baked per vertex on the CPU into COLOR.r (see _heat_mesh_for). Reading BONE_INDICES / BONE_WEIGHTS in a
@@ -116,6 +119,9 @@ var overlays := {
 	"world_from_model": false,
 	"bounding_box": false,
 	"kawaii_colliders": false,
+	"docking_targets": false,
+	"physics_ragdoll": false,
+	"foot_ik_contacts": false,
 }
 
 var view_mode: int = ViewMode.TEXTURED
@@ -604,6 +610,21 @@ func update_frame(studio, delta: float) -> bool:
 			if is_instance_valid(actor):
 				if mode == CameraMode.TRACKING:
 					var track_pos := actor.global_position
+					if studio.has_method("get_all_scene_actors"):
+						var all_actors: Array = studio.get_all_scene_actors()
+						if all_actors.size() >= 2:
+							var pos_sum := Vector3.ZERO
+							var cnt := 0
+							for a in all_actors:
+								if is_instance_valid(a) and a is Node3D:
+									pos_sum += (a as Node3D).global_position
+									cnt += 1
+							if cnt > 0:
+								track_pos = pos_sum / float(cnt)
+					elif studio.has_method("get_compare_actor"):
+						var cmp: Node3D = studio.get_compare_actor()
+						if is_instance_valid(cmp):
+							track_pos = (actor.global_position + cmp.global_position) * 0.5
 					if has_last_actor_pos:
 						pivot += track_pos - last_actor_pos
 					else:
@@ -708,7 +729,10 @@ func _rebuild_debug_geometry(cam: Camera3D, actor: Node3D, rig: Skeleton3D) -> b
 	var has_hand_ik: bool = is_instance_valid(actor) and ("modifier" in actor) and actor.modifier != null and bool(actor.modifier.get("hand_ik_active")) and not actor.modifier.hand_targets.is_empty()
 	var has_attach_gizmos: bool = is_instance_valid(actor) and ("attachment_nodes" in actor) and not actor.attachment_nodes.is_empty() and bool(overlays.local_frames or overlays.render_skeleton)
 	var has_burst: bool = is_instance_valid(actor) and ("active_particle_burst" in actor) and float(actor.active_particle_burst.get("ttl", 0.0)) > 0.0
-	var any_3d: bool = (has_skel or has_frames or has_trail or has_tripod or has_bbox or has_ext_gizmos or has_hand_ik or has_attach_gizmos or has_burst) and is_instance_valid(actor)
+	var has_dock: bool = bool(overlays.get("docking_targets", false)) and is_instance_valid(actor) and ("has_dock_target" in actor) and bool(actor.has_dock_target)
+	var has_phys: bool = bool(overlays.get("physics_ragdoll", false)) and is_instance_valid(actor) and ("physical" in actor) and actor.physical != null and not actor.physical.bodies.is_empty()
+	var has_foot_ik: bool = bool(overlays.get("foot_ik_contacts", false)) and is_instance_valid(actor) and ("modifier" in actor) and actor.modifier != null and not actor.modifier.contacts.is_empty()
+	var any_3d: bool = (has_skel or has_frames or has_trail or has_tripod or has_bbox or has_ext_gizmos or has_hand_ik or has_attach_gizmos or has_burst or has_dock or has_phys or has_foot_ik) and is_instance_valid(actor)
 	var geom_changed := false
 	if any_3d:
 		_immediate.clear_surfaces()
@@ -775,6 +799,37 @@ func _rebuild_debug_geometry(cam: Camera3D, actor: Node3D, rig: Skeleton3D) -> b
 				var a0 := float(seg) * TAU / 16.0
 				var a1 := float(seg + 1) * TAU / 16.0
 				_add_line(cpos + Vector3(cos(a0) * rad, 0, sin(a0) * rad), cpos + Vector3(cos(a1) * rad, 0, sin(a1) * rad), Color("fb923c"))
+		if has_dock:
+			var dxf: Transform3D = actor.dock_target
+			_add_tripod(dxf.origin + Vector3(0.0, 0.05, 0.0), dxf.basis.orthonormalized(), 0.35)
+			_add_circle(dxf.origin + Vector3(0.0, 0.05, 0.0), Vector3.RIGHT, Vector3.BACK, 0.25, Color("38bdf8"), 16)
+			_add_line(actor.global_position + Vector3(0.0, 0.9, 0.0), dxf.origin + Vector3(0.0, 0.9, 0.0), Color("38bdf8"))
+		if has_phys:
+			var phys_rig = actor.physical
+			for bk in phys_rig.bodies:
+				var rb = phys_rig.bodies[bk]
+				if rb is RigidBody3D and is_instance_valid(rb):
+					_add_diamond(rb.global_position, 0.04, Color("a855f7"))
+			for j in phys_rig.source.get("joints", []):
+				var pb = phys_rig.bodies.get(str(j.get("parent", "")), null)
+				var cb = phys_rig.bodies.get(str(j.get("child", "")), null)
+				if pb is RigidBody3D and cb is RigidBody3D and is_instance_valid(pb) and is_instance_valid(cb):
+					_add_line(pb.global_position, cb.global_position, Color("c084fc"))
+			var com_w: Vector3 = phys_rig.last_com_world
+			var sup_c: Vector3 = phys_rig.last_support_center
+			var berr: Vector3 = phys_rig.last_balance_error
+			_add_diamond(com_w, 0.055, Color("fde047"))
+			_add_line(com_w, Vector3(com_w.x, sup_c.y, com_w.z), Color("f59e0b"))
+			_add_circle(sup_c, Vector3.RIGHT, Vector3.BACK, 0.12, Color("22c55e"), 16)
+			var err_col := Color("ef4444") if berr.length() > 0.12 else Color("4ade80")
+			_add_line(sup_c, sup_c + berr, err_col)
+		if has_foot_ik:
+			for fkey in actor.modifier.contacts:
+				var sample: Dictionary = actor.modifier.contacts[fkey]
+				var pt: Vector3 = sample.get("after", sample.get("before", Vector3.ZERO))
+				var fcol := Color("22c55e") if bool(sample.get("touch", false)) else Color("f59e0b")
+				_add_circle(pt, Vector3.RIGHT, Vector3.BACK, 0.08, fcol, 16)
+				_add_line(pt, pt + Vector3.UP * 0.25, fcol)
 		_immediate.surface_end()
 		_last_had_3d_overlay = true
 		geom_changed = true

@@ -518,8 +518,13 @@ static func graph_to_v6_st_and_layout(graph: Dictionary, doc_id: String, doc_nam
 		for bf in [["disabled", "disabled"], ["delay_state_change", "delayStateChange"], ["uninterruptible", "uninterruptible"], ["abut_end", "abutEnd"], ["allow_self", "allowSelf"]]:
 			if bool(e.get(bf[0], false)): td[bf[1]] = true
 		if str(e.get("self_mode", "continue")) != "continue": td.selfMode = str(e.get("self_mode", "continue"))
-		if float(e.get("trigger_enter", 0.0)) > 0.0: td.triggerEnterMs = int(roundi(float(e.get("trigger_enter", 0.0)) * 1000.0))
-		if float(e.get("trigger_exit", 0.0)) > 0.0: td.triggerExitMs = int(roundi(float(e.get("trigger_exit", 0.0)) * 1000.0))
+		if bool(e.get("trigger_normalized", false)):
+			td.triggerNormalized = true
+			if float(e.get("trigger_enter", 0.0)) > 0.0: td.triggerEnter = _norm_float(float(e.get("trigger_enter", 0.0)))
+			if float(e.get("trigger_exit", 0.0)) > 0.0: td.triggerExit = _norm_float(float(e.get("trigger_exit", 0.0)))
+		else:
+			if float(e.get("trigger_enter", 0.0)) > 0.0: td.triggerEnterMs = int(roundi(float(e.get("trigger_enter", 0.0)) * 1000.0))
+			if float(e.get("trigger_exit", 0.0)) > 0.0: td.triggerExitMs = int(roundi(float(e.get("trigger_exit", 0.0)) * 1000.0))
 		if str(e.get("event_name", "")) != "": td.eventName = str(e.get("event_name", ""))
 		if str(e.get("transition_clip", "")) != "": td.transitionClip = str(e.get("transition_clip", ""))
 		transitions[eid] = td
@@ -617,8 +622,15 @@ static func v6_st_and_layout_to_graph(st_doc: Dictionary, layout_doc: Dictionary
 		for bf in [["disabled", "disabled"], ["delay_state_change", "delayStateChange"], ["uninterruptible", "uninterruptible"], ["abut_end", "abutEnd"], ["allow_self", "allowSelf"]]:
 			if bool(td.get(bf[1], false)): ed[bf[0]] = true
 		if td.has("selfMode"): ed.self_mode = str(td.selfMode)
-		if td.has("triggerEnterMs"): ed.trigger_enter = float(td.triggerEnterMs) / 1000.0
-		if td.has("triggerExitMs"): ed.trigger_exit = float(td.triggerExitMs) / 1000.0
+		if bool(td.get("triggerNormalized", false)):
+			ed.trigger_normalized = true
+			if td.has("triggerEnter"): ed.trigger_enter = float(td.triggerEnter)
+			elif td.has("triggerEnterMs"): ed.trigger_enter = float(td.triggerEnterMs) / 1000.0
+			if td.has("triggerExit"): ed.trigger_exit = float(td.triggerExit)
+			elif td.has("triggerExitMs"): ed.trigger_exit = float(td.triggerExitMs) / 1000.0
+		else:
+			if td.has("triggerEnterMs"): ed.trigger_enter = float(td.triggerEnterMs) / 1000.0
+			if td.has("triggerExitMs"): ed.trigger_exit = float(td.triggerExitMs) / 1000.0
 		if td.has("eventName"): ed.event_name = str(td.eventName)
 		if td.has("transitionClip"): ed.transition_clip = str(td.transitionClip)
 		edges[eid] = ed

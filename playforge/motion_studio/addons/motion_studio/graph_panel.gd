@@ -360,6 +360,7 @@ var edge_allow_self := CheckBox.new()
 var edge_self_mode := OptionButton.new()
 var edge_trigger_enter := SpinBox.new()
 var edge_trigger_exit := SpinBox.new()
+var edge_trigger_norm := CheckBox.new()
 var edge_event_name := LineEdit.new()
 var edge_transition_clip := LineEdit.new()
 var scratchpad_tabs: TabContainer
@@ -764,7 +765,15 @@ func _ready():
 	self_row.add_child(edge_self_mode)
 	var iv_row := HBoxContainer.new()
 	tab_trans.add_child(iv_row)
-	control(iv_row, Label.new()).text = "Interval(s)"
+	control(iv_row, Label.new()).text = "Interval"
+	edge_trigger_norm.text = "%"
+	edge_trigger_norm.tooltip_text = "정규화 위상 u (0.0~1.0) 기준 구간"
+	edge_trigger_norm.add_theme_font_size_override("font_size", 11)
+	edge_trigger_norm.toggled.connect(func(on: bool):
+		for sb in [edge_trigger_enter, edge_trigger_exit]:
+			sb.max_value = 1.0 if on else 60.0
+			sb.step = 0.01 if on else 0.05)
+	iv_row.add_child(edge_trigger_norm)
 	for sb in [edge_trigger_enter, edge_trigger_exit]:
 		sb.min_value = 0.0
 		sb.max_value = 60.0
@@ -1311,7 +1320,8 @@ func _refresh_state_edges_list():
 			if e.get("uninterruptible", false): fl.append("Unint")
 			if e.get("abut_end", false): fl.append("Abut")
 			if e.get("allow_self", false): fl.append("Self")
-			if float(e.get("trigger_enter", 0.0)) > 0.0 or float(e.get("trigger_exit", 0.0)) > 0.0: fl.append("Iv")
+			if float(e.get("trigger_enter", 0.0)) > 0.0 or float(e.get("trigger_exit", 0.0)) > 0.0:
+				fl.append("Iv%" if bool(e.get("trigger_normalized", false)) else "Iv")
 			var fsuf := (" [" + ",".join(fl) + "]") if not fl.is_empty() else ""
 			var idx := state_edges_list.add_item("[%s] %s: %s→%s (%s)%s" % [dir_tag, eid, e.from, e.to, e.get("event_name", e.when), fsuf])
 			state_edges_list.set_item_metadata(idx, eid)
@@ -2221,6 +2231,7 @@ func write_edge():
 	if sm_val != "" and sm_val != "continue": args.self_mode = sm_val
 	if edge_trigger_enter.value > 0.0: args.trigger_enter = edge_trigger_enter.value
 	if edge_trigger_exit.value > 0.0: args.trigger_exit = edge_trigger_exit.value
+	if edge_trigger_norm.button_pressed: args.trigger_normalized = true
 	if edge_event_name.text.strip_edges() != "": args.event_name = edge_event_name.text.strip_edges()
 	if edge_transition_clip.text.strip_edges() != "": args.transition_clip = edge_transition_clip.text.strip_edges()
 	edit(args)
@@ -2240,6 +2251,10 @@ func read_edge(i: int):
 		edge_abut_end.button_pressed = false
 		edge_allow_self.button_pressed = false
 		choose(edge_self_mode, "continue")
+		edge_trigger_norm.set_pressed_no_signal(false)
+		for sb in [edge_trigger_enter, edge_trigger_exit]:
+			sb.max_value = 60.0
+			sb.step = 0.05
 		edge_trigger_enter.value = 0.0
 		edge_trigger_exit.value = 0.0
 		edge_event_name.text = ""
@@ -2260,6 +2275,11 @@ func read_edge(i: int):
 	edge_abut_end.button_pressed = bool(e.get("abut_end", false))
 	edge_allow_self.button_pressed = bool(e.get("allow_self", false))
 	choose(edge_self_mode, str(e.get("self_mode", "continue")))
+	var is_norm_iv: bool = bool(e.get("trigger_normalized", false))
+	edge_trigger_norm.set_pressed_no_signal(is_norm_iv)
+	for sb in [edge_trigger_enter, edge_trigger_exit]:
+		sb.max_value = 1.0 if is_norm_iv else 60.0
+		sb.step = 0.01 if is_norm_iv else 0.05
 	edge_trigger_enter.value = float(e.get("trigger_enter", 0.0))
 	edge_trigger_exit.value = float(e.get("trigger_exit", 0.0))
 	edge_event_name.text = str(e.get("event_name", ""))
