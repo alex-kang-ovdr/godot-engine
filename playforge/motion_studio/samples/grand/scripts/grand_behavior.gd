@@ -218,6 +218,34 @@ func _try_dock_obstacle(actor, state_id: String) -> void:
 	var actor3 := actor as Node3D
 	if not is_instance_valid(actor3):
 		return
+	var fwd := -actor3.global_basis.z
+	var y_off := 0.85 if state_id == "ClimbUp" else 0.50
+	# ALS 2-step MantleCheck: (1) forward wall ray fan, (2) downward ledge-top probe
+	var hits := probe_surface_fan(actor, Vector3(0.0, y_off, 0.0), fwd, 2.8, [-30.0, -15.0, 0.0, 15.0, 30.0])
+	if not hits.is_empty():
+		var best: Dictionary = hits[0]
+		var hn := Vector3(best.normal.x, 0.0, best.normal.z)
+		if hn.length_squared() > 0.0001:
+			hn = hn.normalized()
+			var space := actor3.get_world_3d().direct_space_state
+			var down_xy: Vector3 = best.position - hn * 0.35
+			var d_from := Vector3(down_xy.x, actor3.global_position.y + 2.45, down_xy.z)
+			var d_to := Vector3(down_xy.x, actor3.global_position.y - 0.1, down_xy.z)
+			var rq := PhysicsRayQueryParameters3D.create(d_from, d_to, 1, [actor3.get_rid()])
+			var dhit := space.intersect_ray(rq)
+			if not dhit.is_empty() and dhit.normal.y >= 0.7:
+				var top_pos := Vector3(dhit.position.x, dhit.position.y + 0.02, dhit.position.z)
+				var face_yaw := atan2(hn.x, hn.z)
+				set_dock_target(actor, Transform3D(Basis(Vector3.UP, face_yaw), top_pos))
+				set_var(actor, "DockingActive", true)
+				log_script(actor, "Grand: ALS %s docked onto ledge top y=%.2f dist=%.2f" % [state_id, top_pos.y, float(best.distance)])
+				return
+			var fallback_pos := Vector3(best.position.x, actor3.global_position.y, best.position.z) + hn * 0.52
+			var fallback_yaw := atan2(hn.x, hn.z)
+			set_dock_target(actor, Transform3D(Basis(Vector3.UP, fallback_yaw), fallback_pos))
+			set_var(actor, "DockingActive", true)
+			log_script(actor, "Grand: %s docked face fallback dist=%.2f" % [state_id, float(best.distance)])
+			return
 	if state_id == "ClimbUp" and "climb_to" in actor:
 		var cto: Vector3 = actor.climb_to
 		if cto.y > actor3.global_position.y + 0.35:
@@ -225,23 +253,7 @@ func _try_dock_obstacle(actor, state_id: String) -> void:
 			set_var(actor, "DockingActive", true)
 			log_script(actor, "Grand: ClimbUp docked to %s" % str(cto))
 			return
-	var fwd := -actor3.global_basis.z
-	var y_off := 0.85 if state_id == "ClimbUp" else 0.50
-	var hits := probe_surface_fan(actor, Vector3(0.0, y_off, 0.0), fwd, 2.5, [-30.0, -15.0, 0.0, 15.0, 30.0])
-	if hits.is_empty():
-		set_var(actor, "DockingActive", false)
-		return
-	var best: Dictionary = hits[0]
-	var hn := Vector3(best.normal.x, 0.0, best.normal.z)
-	if hn.length_squared() < 0.0001:
-		set_var(actor, "DockingActive", false)
-		return
-	hn = hn.normalized()
-	var pos := Vector3(best.position.x, actor3.global_position.y, best.position.z) + hn * 0.52
-	var yaw := atan2(hn.x, hn.z)
-	set_dock_target(actor, Transform3D(Basis(Vector3.UP, yaw), pos))
-	set_var(actor, "DockingActive", true)
-	log_script(actor, "Grand: %s docked dist=%.2f" % [state_id, float(best.distance)])
+	set_var(actor, "DockingActive", false)
 
 func _sync_arm_injury_gain(actor) -> void:
 	if not ("physical" in actor) or actor.physical == null or actor.physical.bodies.is_empty():
@@ -250,20 +262,50 @@ func _sync_arm_injury_gain(actor) -> void:
 		if not is_equal_approx(float(actor.physical.bone_gains.get("RightArmUpperarm", 1.0)), 0.15):
 			actor.physical.set_chain_gain("RightArmUpperarm", 0.15)
 
+func _compute_attack_direction(actor) -> int:
+	var opp := _find_opponent(actor)
+	if not is_instance_valid(opp):
+		return 0
+	var actor3 := actor as Node3D
+	var to_opp := opp.global_position - actor3.global_position
+	to_opp.y = 0.0
+	if to_opp.length() < 0.05:
+		return 0
+	var loc: Vector3 = actor3.global_basis.inverse() * to_opp.normalized()
+	var rel_deg := rad_to_deg(atan2(loc.x, -loc.z))
+	if absf(rel_deg) <= 50.0:
+		return 0
+	elif rel_deg > 50.0 and rel_deg <= 135.0:
+		return 1
+	elif rel_deg < -50.0 and rel_deg >= -135.0:
+		return 3
+	return 2
+
 func _find_closest_hit_bone(attacker, opp, state_id: String) -> String:
 	var a_skel := _find_skeleton(attacker)
 	var v_skel := _find_skeleton(opp)
 	var opp3 := opp as Node3D
+	var opp_torso: Vector3 = opp3.global_position + Vector3.UP * 1.0
 	var strike_pos: Vector3 = opp3.global_position + Vector3.UP * 1.15
 	if is_instance_valid(a_skel):
-		var sname := "RightLegFoot" if state_id == "MeleeKick" else "RightArmPalm"
-		var sidx := a_skel.find_bone(sname)
-		if sidx >= 0:
-			strike_pos = a_skel.to_global(a_skel.get_bone_global_pose(sidx).origin)
+		if state_id == "MeleeKick":
+			var best_fdist := INF
+			for fname in ["LeftLegFoot", "RightLegFoot"]:
+				var fidx := a_skel.find_bone(fname)
+				if fidx >= 0:
+					var fpos := a_skel.to_global(a_skel.get_bone_global_pose(fidx).origin)
+					var fd := fpos.distance_to(opp_torso)
+					if fd < best_fdist:
+						best_fdist = fd
+						strike_pos = fpos
+		else:
+			var sidx := a_skel.find_bone("RightArmPalm")
+			if sidx >= 0:
+				strike_pos = a_skel.to_global(a_skel.get_bone_global_pose(sidx).origin)
 	var best_bone := "Ribcage"
 	var best_dist := INF
 	if is_instance_valid(v_skel):
-		for cand in ["Head", "Ribcage", "Spine2", "LeftArmUpperarm", "RightArmUpperarm", "Pelvis"]:
+		for cand in ["Head", "Ribcage", "Spine2", "LeftArmUpperarm", "RightArmUpperarm"]:
 			var bi := v_skel.find_bone(cand)
 			if bi < 0:
 				continue
@@ -310,6 +352,10 @@ func _check_melee_hit(actor, state_id: String) -> void:
 			return
 	elif phase != 1:
 		return
+	elif state_id == "MeleeKick":
+		var ku := clampf(float(actor.state_time) / _get_clip_length(actor, state_id), 0.0, 1.0)
+		if ku < 0.30:
+			return
 	var opp := _find_opponent(actor)
 	if not is_instance_valid(opp):
 		return
@@ -425,8 +471,8 @@ func _release_carried_body(actor, throw_now: bool) -> void:
 			to_w.y = 0.0
 			if to_w.length() > 0.3 and to_w.length() < 6.8 and launch_dir.dot(to_w.normalized()) > 0.35:
 				launch_dir = to_w.normalized()
-		var launch_v: Vector3 = launch_dir * 7.8 + Vector3.UP * 4.6
-		var tumble: Vector3 = actor3.global_basis.x * 3.8
+		var launch_v: Vector3 = launch_dir * 8.4 + Vector3.UP * 4.8
+		var tumble: Vector3 = actor3.global_basis.x * 4.2
 		for bk in opp.physical.bodies:
 			var rb: RigidBody3D = opp.physical.bodies[bk]
 			if is_instance_valid(rb):
@@ -444,21 +490,42 @@ func _step_overhead_carry(actor, state_id: String) -> void:
 	if not is_instance_valid(opp) or str(opp.state) != "Ragdoll" or opp.physical == null or opp.physical.bodies.is_empty():
 		_release_carried_body(actor, false)
 		return
-	var lift_t := 1.0
-	if state_id == "PickupBody":
-		lift_t = clampf(float(actor.state_time) / 0.50, 0.0, 1.0)
-	elif state_id == "ThrowBody":
+	var actor3 := actor as CharacterBody3D
+	var rig := _find_skeleton(actor)
+	if state_id == "ThrowBody":
+		# Let Mixamo-reference OverheadThrow animation drive arms cleanly without Hand IK override
+		set_var(actor, "HandIkOn", false)
+		set_var(actor, "HandIkWeight", 0.0)
 		var u := clampf(float(actor.state_time) / _get_clip_length(actor, state_id), 0.0, 1.0)
-		if u >= 0.32 and not bool(_carry_thrown.get(id, false)):
+		if u >= 0.54 and not bool(_carry_thrown.get(id, false)):
 			_carry_thrown[id] = true
 			_release_carried_body(actor, true)
 			return
-		lift_t = 1.0
-	var actor3 := actor as CharacterBody3D
+		var l_goal: Vector3 = actor3.global_position + Vector3.UP * 2.15 - actor3.global_basis.x * 0.24
+		var r_goal: Vector3 = actor3.global_position + Vector3.UP * 2.15 + actor3.global_basis.x * 0.24
+		if is_instance_valid(rig):
+			var li := rig.find_bone("LeftArmPalm")
+			var ri := rig.find_bone("RightArmPalm")
+			if li >= 0 and ri >= 0:
+				l_goal = rig.to_global(rig.get_bone_global_pose(li).origin) + Vector3.UP * 0.14
+				r_goal = rig.to_global(rig.get_bone_global_pose(ri).origin) + Vector3.UP * 0.14
+		if opp.physical.bodies.has("Pelvis"):
+			var prb: RigidBody3D = opp.physical.bodies["Pelvis"]
+			if is_instance_valid(prb):
+				prb.linear_velocity = actor3.velocity + (l_goal - prb.global_position).limit_length(1.8) * 18.0 + Vector3.UP * 0.6
+				prb.angular_velocity *= 0.78
+		if opp.physical.bodies.has("Ribcage"):
+			var rrb: RigidBody3D = opp.physical.bodies["Ribcage"]
+			if is_instance_valid(rrb):
+				rrb.linear_velocity = actor3.velocity + (r_goal - rrb.global_position).limit_length(1.8) * 18.0 + Vector3.UP * 0.6
+				rrb.angular_velocity *= 0.78
+		return
+	var lift_t := 1.0
+	if state_id == "PickupBody":
+		lift_t = clampf(float(actor.state_time) / 0.55, 0.0, 1.0)
 	var s := smoothstep(0.0, 1.0, lift_t)
 	var fwd: Vector3 = -actor3.global_basis.z
-	var wind_back := -0.14 if state_id == "ThrowBody" else 0.0
-	var overhead_center: Vector3 = actor3.global_position + Vector3.UP * lerpf(0.75, 2.22, s) + fwd * lerpf(0.45, 0.12 + wind_back, s)
+	var overhead_center: Vector3 = actor3.global_position + Vector3.UP * lerpf(0.75, 2.22, s) + fwd * lerpf(0.45, 0.10, s)
 	var side: Vector3 = actor3.global_basis.x
 	var pelvis_goal: Vector3 = overhead_center - side * 0.24
 	var rib_goal: Vector3 = overhead_center + side * 0.24
@@ -472,7 +539,6 @@ func _step_overhead_carry(actor, state_id: String) -> void:
 		if is_instance_valid(rrb):
 			rrb.linear_velocity = actor3.velocity + (rib_goal - rrb.global_position).limit_length(1.6) * 14.0 + Vector3.UP * 0.8
 			rrb.angular_velocity *= 0.80
-	var rig := _find_skeleton(actor)
 	if is_instance_valid(rig):
 		var l_loc := rig.to_local(pelvis_goal - Vector3.UP * 0.14)
 		var r_loc := rig.to_local(rib_goal - Vector3.UP * 0.14)
@@ -679,10 +745,12 @@ func on_activate(actor, state_id: String) -> void:
 	if state_id in MELEE_STATES:
 		_swing_hit_done[id] = false
 	if state_id == "MeleeKick":
+		set_var(actor, "AttackDirection", _compute_attack_direction(actor))
 		_adjust_stamina(actor, -10.0)
 		_apply_torso_impulse(actor, 2.2)
 		set_var(actor, "CancelPhase", 0)
 	elif state_id == "SwordAttack":
+		set_var(actor, "AttackDirection", _compute_attack_direction(actor))
 		set_var(actor, "WeaponDrawn", true)
 		set_var(actor, "WeaponType", 1)
 		_adjust_stamina(actor, -14.0)
@@ -767,6 +835,10 @@ func on_pre_update(actor, state_id: String, dt: float) -> void:
 	elif state_id == "Ragdoll":
 		_sync_arm_injury_gain(actor)
 		_apply_pending_ragdoll_impulse(actor)
+		# ALS-inspired speed-modulated active drive: brace while falling fast, settle softly on floor
+		if ("physical" in actor) and actor.physical != null and is_instance_valid(actor.physical.anchor) and not bool(get_var(actor, "IsBeingCarried", false)):
+			var rspd: float = actor.physical.anchor.linear_velocity.length()
+			actor.physical.drive_strength = clampf(remap(rspd, 0.25, 6.0, 0.25, 1.35), 0.25, 1.35)
 	elif state_id in CARRY_STATES:
 		_step_overhead_carry(actor, state_id)
 	_check_melee_hit(actor, state_id)
@@ -819,7 +891,7 @@ func on_handle_event(actor, state_id: String, event_name: String) -> bool:
 			log_script(actor, "Grand: ToggleCover -> crouched=%s" % str(crouched))
 			return true
 		"LightAttack", "HeavyAttack":
-			var dir_idx := (int(get_var(actor, "AttackDirection", 0)) + 1) % 4
+			var dir_idx := _compute_attack_direction(actor)
 			set_var(actor, "AttackDirection", dir_idx)
 			log_script(actor, "Grand: %s dir=%d (%s)" % [event_name, dir_idx, state_id])
 			return true

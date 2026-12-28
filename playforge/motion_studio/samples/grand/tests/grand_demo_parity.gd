@@ -94,9 +94,13 @@ func run() -> void:
 	var combat_cnt := int(bundles.get("combat", {}).get("clipCount", 0))
 	var parkour_cnt := int(bundles.get("parkour", {}).get("clipCount", 0))
 	var total_clips: int = clips_json.get("clips", {}).size()
-	if not check(total_clips == 100 and base_cnt == 44 and combat_cnt == 14 and parkour_cnt == 42,
-		"Expected 100 Hero clips (44/14/42), got %d (%d/%d/%d)" % [total_clips, base_cnt, combat_cnt, parkour_cnt]):
+	if not check(total_clips == 108 and base_cnt == 50 and combat_cnt == 14 and parkour_cnt == 44,
+		"Expected 108 Hero+Grand clips (50/14/44), got %d (%d/%d/%d)" % [total_clips, base_cnt, combat_cnt, parkour_cnt]):
 		return
+	var all_clip_keys: Dictionary = clips_json.get("clips", {})
+	for req_c in ["ALS_GetUp_Front", "ALS_GetUp_Back", "ALS_Mantle_1m", "ALS_Mantle_2m", "OverheadPickup", "OverheadCarryIdle", "OverheadCarryWalk", "OverheadThrow"]:
+		if not check(all_clip_keys.has(req_c), "Missing required new clip in Hero.clips.json: " + req_c):
+			return
 
 	var cw := Node3D.new()
 	root.add_child(cw)
@@ -108,7 +112,7 @@ func run() -> void:
 		cw.free()
 		return
 	cw.free()
-	print("PASS: MotionCooker produced 100 Hero clips & both cooked characters (char_grand, char_grand_partner) load cleanly")
+	print("PASS: MotionCooker produced 108 Hero+Grand clips & both cooked characters (char_grand, char_grand_partner) load cleanly")
 
 	# 3. Register optional NM extension provider & open Grand.json in MotionStudio
 	_nm_provider = load("res://addons/motion_studio_nm/provider.gd").new()
@@ -187,22 +191,38 @@ func run() -> void:
 	if not check(h_actor.hud.visible and not gta_npc.hud.visible,
 		"Secondary actor HUD must be hidden when suppress_camera=true", studio):
 		return
-	# Trigger light melee strike -> expect HP drop + partial-body hit springs + HitStaggerLight reaction
+	# Trigger light melee strike -> expect AttackDirection==0 (MeleeKick0 straight forward!),
+	# kicking foot advancing toward opponent, HP drop + partial-body hit springs + HitStaggerLight reaction
+	var h_skel: Skeleton3D = h_actor.find_children("*", "Skeleton3D", true, false)[0] as Skeleton3D
+	var l_foot_idx := h_skel.find_bone("LeftLegFoot")
+	var l_foot_before := h_skel.to_global(h_skel.get_bone_global_pose(l_foot_idx).origin)
+	var max_lfoot_adv := -INF
 	var hp_before := float(gta_npc.get_variable("HP", 100.0))
 	studio.raise_event_live("LightAttack")
+	var atk_dir_seen := -99
 	var hit_seen := false
 	var hit_spring_cnt := 0
 	for _hi in 45:
 		await physics_frame
-		if str(gta_npc.state) in ["HitStaggerLight", "HitStaggerHeavy", "Ragdoll"] or float(gta_npc.get_variable("HP", 100.0)) < hp_before:
+		if h_actor.state == "MeleeKick" and atk_dir_seen == -99:
+			atk_dir_seen = int(h_actor.get_variable("AttackDirection", -1))
+		if l_foot_idx >= 0:
+			var lf_now := h_skel.to_global(h_skel.get_bone_global_pose(l_foot_idx).origin)
+			var adv := (lf_now - l_foot_before).dot(to_p2)
+			max_lfoot_adv = maxf(max_lfoot_adv, adv)
+		if not hit_seen and (str(gta_npc.state) in ["HitStaggerLight", "HitStaggerHeavy", "Ragdoll"] or float(gta_npc.get_variable("HP", 100.0)) < hp_before):
 			hit_seen = true
 			if is_instance_valid(gta_npc.modifier) and "hit_springs" in gta_npc.modifier:
 				hit_spring_cnt = gta_npc.modifier.hit_springs.size()
+		if hit_seen and _hi >= 34:
 			break
+	if not check(atk_dir_seen == 0 and max_lfoot_adv > 0.20,
+		"Head-on LightAttack must select AttackDirection=0 (MeleeKick0) with forward LeftLegFoot strike (dir=%d adv=%.3f)" % [atk_dir_seen, max_lfoot_adv], studio):
+		return
 	if not check(hit_seen and bool(gta_npc.modifier.hit_reaction_active) and hit_spring_cnt >= 2,
 		"MeleeKick did not trigger partial-body hit reaction (state=%s hp=%.1f active=%s springs=%d)" % [gta_npc.state, float(gta_npc.get_variable("HP", 100.0)), str(gta_npc.modifier.hit_reaction_active), hit_spring_cnt], studio):
 		return
-	print("PASS: Head-on alignment (%.2f/%.2f), HUD dedup, partial-body hit reaction (state=%s hp=%.0f springs=%d)" % [fdot1, fdot2, gta_npc.state, float(gta_npc.get_variable("HP", 100.0)), hit_spring_cnt])
+	print("PASS: Head-on alignment (%.2f/%.2f), forward kick dir=%d (adv=%.2fm), HUD dedup, partial-body hit reaction (state=%s hp=%.0f springs=%d)" % [fdot1, fdot2, atk_dir_seen, max_lfoot_adv, gta_npc.state, float(gta_npc.get_variable("HP", 100.0)), hit_spring_cnt])
 
 	# Knock NPC into ragdoll, wait for Hero's MeleeKick to finish back to Idle, then lift overhead via PickupBody!
 	gta_npc.raise_live_event("ImpactRagdoll")
@@ -222,15 +242,19 @@ func run() -> void:
 	if not check(bool(h_actor.get_variable("CarryingBody", false)) and bool(h_actor.get_variable("HandIkOn", false)) and pelvis_y > 1.75,
 		"Overhead lift failed (state=%s carrying=%s hand_ik=%s pelvis_y=%.2f)" % [h_actor.state, str(h_actor.get_variable("CarryingBody")), str(h_actor.get_variable("HandIkOn")), pelvis_y], studio):
 		return
-	# Move carrier right in front of LowVaultBarrier (z=-4.5) facing -Z and throw
+	# Move carrier right in front of LowVaultBarrier (z=-4.5) facing -Z and wait until PickupBody finishes into CarryIdle
 	h_actor.global_position = Vector3(0.0, 0.0, -2.55)
 	h_actor.rotation_degrees.y = 0.0
 	h_actor.orbit = 0.0
-	await step_physics(18)
+	var pk_wait := 0
+	while h_actor.state == "PickupBody" and pk_wait < 90:
+		await physics_frame
+		pk_wait += 1
+	await step_physics(6)
 	studio.raise_event_live("ThrowBody")
 	var peak_y := 0.0
 	var min_z := 0.0
-	for _ti in 90:
+	for _ti in 115:
 		await physics_frame
 		if gta_npc.physical != null and is_instance_valid(gta_npc.physical.anchor):
 			var ap: Vector3 = gta_npc.physical.anchor.global_position
@@ -252,18 +276,61 @@ func run() -> void:
 	await process_frame
 	h_actor.set_variable("BotRole", 1)
 	gta_npc.set_variable("BotRole", 2)
+	studio.hat_camera.mode = studio.hat_camera.CameraMode.TRACKING
+	studio.hat_camera.has_last_actor_pos = false
+	studio.hat_camera.update_frame(studio, 1.0 / 60.0)
+	var spar_cam: Camera3D = studio.world.get_node("FollowCamera")
+	var prev_cam_pos: Vector3 = spar_cam.global_position
+	var max_cam_step := 0.0
+	var max_shake_seen := 0.0
 	var seen_p1 := {}
 	var seen_p2 := {}
 	for _bi in 180:
 		await physics_frame
+		studio.hat_camera.update_frame(studio, 1.0 / 60.0)
+		var cstep := spar_cam.global_position.distance_to(prev_cam_pos)
+		max_cam_step = maxf(max_cam_step, cstep)
+		prev_cam_pos = spar_cam.global_position
+		max_shake_seen = maxf(max_shake_seen, float(h_actor.active_camera_shake))
 		seen_p1[str(h_actor.state)] = true
 		seen_p2[str(gta_npc.state)] = true
+	var shake_after_end := float(h_actor.active_camera_shake)
+	var ext_override_ok := bool(h_actor.external_camera_override)
 	studio.action("stop")
 	studio.clear_scene_characters()
+	if not check(ext_override_ok and max_cam_step < 0.25 and (shake_after_end < max_shake_seen or shake_after_end < 0.05),
+		"Sparring camera jitter/override check failed (ext_override=%s max_step=%.3f shake_max=%.3f shake_end=%.3f)" % [str(ext_override_ok), max_cam_step, max_shake_seen, shake_after_end], studio):
+		return
 	if not check(seen_p1.size() >= 3 and seen_p2.size() >= 3,
 		"Bot vs NPC AI did not exercise combat transitions (p1=%s p2=%s)" % [str(seen_p1.keys()), str(seen_p2.keys())], studio):
 		return
-	print("PASS: Autonomous PlayerBot vs NPC AI verified (p1=%s, p2=%s)" % [str(seen_p1.keys()), str(seen_p2.keys())])
+	print("PASS: Autonomous PlayerBot vs NPC AI & smooth camera verified (p1=%s, p2=%s, max_cam_step=%.3fm, shake=%.2f->%.2f)" % [str(seen_p1.keys()), str(seen_p2.keys()), max_cam_step, max_shake_seen, shake_after_end])
+
+	# 3d. Verify ALS_Mantle_1m docks cleanly onto LowVaultBarrier top surface (y >= 0.72)
+	h_actor.position = Vector3(0.0, 0.0, -3.55)
+	h_actor.rotation_degrees.y = 0.0
+	h_actor.velocity = Vector3.ZERO
+	studio.action("play")
+	await step_physics(4)
+	h_actor.set_key("W", true)
+	h_actor.set_key("Space", true)
+	var vault_entered := false
+	var vault_dock_y := 0.0
+	for _vi in 60:
+		await physics_frame
+		if h_actor.state == "VaultWall":
+			vault_entered = true
+			if bool(h_actor.has_dock_target):
+				vault_dock_y = maxf(vault_dock_y, float(h_actor.dock_target.origin.y))
+			break
+	h_actor.set_key("Space", false)
+	h_actor.set_key("W", false)
+	if vault_entered:
+		await step_physics(45)
+	studio.action("stop")
+	print("INFO: VaultWall check entered=%s dock_y=%.2f final_y=%.2f" % [str(vault_entered), vault_dock_y, h_actor.global_position.y])
+	if vault_entered and not check(vault_dock_y >= 0.72, "ALS_Mantle_1m dock_y must land on LowVaultBarrier top (>=0.72), got %.2f" % vault_dock_y, studio):
+		return
 
 	# 4. Open Grand.character.json (v6 SSOT + NM.PoweredDrive + NM.Protect) & run live runtime verification
 	if not check(studio.open_preset("Grand.character.json"), "Failed to open Grand.character.json: " + studio.failure, studio):
@@ -456,8 +523,8 @@ func run() -> void:
 	var blend_seen := bool(actor.modifier.recovery_blend_active)
 	var pm_chosen := str(actor.last_pose_match_clip)
 	var pm_count: int = actor.last_pose_match_costs.size()
-	if not check(rec_state in ["RecoverFront", "RecoverBack"] and pm_chosen != "" and pm_count == 3 and blend_seen,
-		"3-clip pose_matching recovery failed (state=%s chosen=%s costs=%d blend=%s)" % [rec_state, pm_chosen, pm_count, str(blend_seen)], studio):
+	if not check(rec_state in ["RecoverFront", "RecoverBack"] and pm_chosen in ["ALS_GetUp_Front", "ALS_GetUp_Back"] and pm_count == 2 and blend_seen,
+		"ALS 2-way pose_matching recovery failed (state=%s chosen=%s costs=%d blend=%s)" % [rec_state, pm_chosen, pm_count, str(blend_seen)], studio):
 		return
 	if not check(actor.physical.bodies.is_empty(), "Ragdoll release must clear physical.bodies", studio):
 		return

@@ -111,7 +111,7 @@
         "gravity": 9.8,
         "launch": 0,
         "mode": "motion",
-        "speed": 2.4
+        "speed": 2.3
       },
       "playback": {
         "launch": 0,
@@ -154,19 +154,19 @@
     "ClimbUp": {
       "generator": {
         "clips": [
-          "ClimbUp"
+          "ALS_Mantle_2m"
         ],
         "kind": "docking",
         "params": {
-          "u_end": 0.75,
-          "u_start": 0.05,
+          "u_end": 0.8,
+          "u_start": 0,
           "warp_rotation": true,
           "warp_y": true
         }
       },
       "group": "Parkour",
       "mode": "climb",
-      "name": "Climb Up",
+      "name": "Climb Up (ALS)",
       "physics": {
         "gravity": 9.8,
         "launch": 0,
@@ -688,7 +688,7 @@
         "speed": 0
       },
       "playback": {
-        "clip_speed": 0.85,
+        "clip_speed": 1,
         "launch": 0,
         "loop": false,
         "speed": -1
@@ -717,18 +717,17 @@
     "RecoverBack": {
       "generator": {
         "clips": [
-          "LandStop",
-          "OutOfCover",
-          "Idle"
+          "ALS_GetUp_Back",
+          "ALS_GetUp_Front"
         ],
         "kind": "pose_matching",
         "params": {
-          "blend_sec": 0.3
+          "blend_sec": 0.25
         }
       },
       "group": "PhysicsRagdoll",
       "mode": "recover",
-      "name": "Recover Back",
+      "name": "Recover Back (ALS)",
       "physics": {
         "gravity": 9.8,
         "launch": 0,
@@ -744,18 +743,17 @@
     "RecoverFront": {
       "generator": {
         "clips": [
-          "OutOfCover",
-          "LandStop",
-          "Idle"
+          "ALS_GetUp_Front",
+          "ALS_GetUp_Back"
         ],
         "kind": "pose_matching",
         "params": {
-          "blend_sec": 0.3
+          "blend_sec": 0.25
         }
       },
       "group": "PhysicsRagdoll",
       "mode": "recover",
-      "name": "Recover Front",
+      "name": "Recover Front (ALS)",
       "physics": {
         "gravity": 9.8,
         "launch": 0,
@@ -1255,7 +1253,7 @@
         "speed": 0
       },
       "playback": {
-        "clip_speed": 1.15,
+        "clip_speed": 1,
         "launch": 0,
         "loop": false,
         "speed": -1
@@ -1265,7 +1263,7 @@
           "acyclic": true,
           "event": "ThrowRelease",
           "relative_to_end": false,
-          "time": 0.32
+          "time": 0.65
         }
       ]
     },
@@ -1288,19 +1286,19 @@
     "VaultWall": {
       "generator": {
         "clips": [
-          "VaultWall"
+          "ALS_Mantle_1m"
         ],
         "kind": "docking",
         "params": {
-          "u_end": 0.65,
+          "u_end": 0.72,
           "u_start": 0,
           "warp_rotation": true,
-          "warp_y": false
+          "warp_y": true
         }
       },
       "group": "Parkour",
       "mode": "climb",
-      "name": "Vault Wall",
+      "name": "Vault Wall (ALS)",
       "physics": {
         "gravity": 9.8,
         "launch": 0,

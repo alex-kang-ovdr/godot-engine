@@ -444,7 +444,7 @@ func _build_grand_history_and_v6() -> bool:
 	var anim_bundles := {
 		"BaseExploration": ["Idle", "Walk", "Run", "RunSprint", "Turn180", "StrafeForward", "StrafeRight", "StrafeBack", "StrafeLeft"],
 		"CombatSword": ["IdleSword", "SwordDraw", "SwordSheath", "SwordRun", "SwordAttack0", "SwordAttack90", "SwordAttack180", "SwordAttack270", "SwordExtend"],
-		"ParkourTraversal": ["JumpSpot", "RunJump", "RunDiveRoll", "VaultWall", "ClimbJumpUp", "ClimbHang", "ClimbUp", "DropDown"],
+		"ParkourTraversal": ["JumpSpot", "RunJump", "RunDiveRoll", "ALS_Mantle_1m", "ClimbJumpUp", "ClimbHang", "ALS_Mantle_2m", "DropDown"],
 	}
 	ok = ok and _g(b, h, w, {"op": "anim_set", "sets": anim_sets, "active_set": "StreetBrawler"})
 	ok = ok and _g(b, h, w, {"op": "anim_bundle", "bundles": anim_bundles, "active_bundle": "BaseExploration"})
@@ -494,10 +494,10 @@ func _build_grand_history_and_v6() -> bool:
 	ok = ok and _add_state(b, h, w, "LandRun", "Land Run", "LandRun", 1320, 280, "Parkour", false, "once", 4.5, 0.0)
 	ok = ok and _add_state(b, h, w, "LandHard", "Land Hard", "InAirToLandHard", 1520, 280, "Parkour", false, "once", 0.0, 0.0)
 	ok = ok and _add_state(b, h, w, "RunDiveRoll", "Dive Roll", "RunDiveRoll", 1120, 400, "Parkour", false, "roll", 4.8, 0.0)
-	ok = ok and _add_state(b, h, w, "VaultWall", "Vault Wall", "VaultWall", 1320, 400, "Parkour", false, "climb", 0.0, 0.0, {"mirror": true})
+	ok = ok and _add_state(b, h, w, "VaultWall", "Vault Wall (ALS)", "ALS_Mantle_1m", 1320, 400, "Parkour", false, "climb", 0.0, 0.0, {"mirror": true})
 	ok = ok and _add_state(b, h, w, "ClimbJumpUp", "Climb Jump Up", "ClimbJumpUp", 1120, 520, "Parkour", false, "once", 0.0, 0.0)
 	ok = ok and _add_state(b, h, w, "ClimbHang", "Climb Hang", "ClimbHang", 1320, 520, "Parkour", true, "motion", 0.0, 0.0)
-	ok = ok and _add_state(b, h, w, "ClimbUp", "Climb Up", "ClimbUp", 1520, 520, "Parkour", false, "climb", 0.0, 0.0)
+	ok = ok and _add_state(b, h, w, "ClimbUp", "Climb Up (ALS)", "ALS_Mantle_2m", 1520, 520, "Parkour", false, "climb", 0.0, 0.0)
 	ok = ok and _add_state(b, h, w, "DropDown", "Drop Down", "DropDown", 1520, 400, "Parkour", false, "once", 0.0, 0.0)
 
 	# 4. MeleeCombat (4-phase cancel window hosts + clip slots)
@@ -520,18 +520,18 @@ func _build_grand_history_and_v6() -> bool:
 	ok = ok and _add_state(b, h, w, "WallPush", "Shove / Wall Push", "WallPush", 1130, 820, "MeleeCombat", false, "once", 0.0, 0.0)
 	ok = ok and _add_state(b, h, w, "HitStaggerLight", "Hit Stagger Light", "LandStop", 1320, 820, "MeleeCombat", false, "once", 0.0, 0.0, {"clip_speed": 1.5})
 	ok = ok and _add_state(b, h, w, "HitStaggerHeavy", "Hit Stagger Heavy", "InAirToLandHard", 1320, 940, "MeleeCombat", false, "once", 0.0, 0.0, {"clip_speed": 1.25})
-	ok = ok and _add_state(b, h, w, "PickupBody", "Pickup Body", "OutOfCover", 1130, 940, "MeleeCombat", false, "once", 0.0, 0.0, {"clip_speed": 0.85})
-	ok = ok and _add_state(b, h, w, "CarryIdle", "Carry Idle", "Idle", 1130, 1060, "MeleeCombat", true, "motion", 0.0, 0.0)
-	ok = ok and _add_state(b, h, w, "CarryWalk", "Carry Walk", "Walk", 1320, 1060, "MeleeCombat", true, "motion", 2.4, 0.0)
-	ok = ok and _add_state(b, h, w, "ThrowBody", "Throw Body", "WallPush", 1520, 1060, "MeleeCombat", false, "once", 0.0, 0.0, {"clip_speed": 1.15})
+	ok = ok and _add_state(b, h, w, "PickupBody", "Pickup Body", "OverheadPickup", 1130, 940, "MeleeCombat", false, "once", 0.0, 0.0, {"clip_speed": 1.0})
+	ok = ok and _add_state(b, h, w, "CarryIdle", "Carry Idle", "OverheadCarryIdle", 1130, 1060, "MeleeCombat", true, "motion", 0.0, 0.0)
+	ok = ok and _add_state(b, h, w, "CarryWalk", "Carry Walk", "OverheadCarryWalk", 1320, 1060, "MeleeCombat", true, "motion", 2.3, 0.0)
+	ok = ok and _add_state(b, h, w, "ThrowBody", "Throw Body", "OverheadThrow", 1520, 1060, "MeleeCombat", false, "once", 0.0, 0.0, {"clip_speed": 1.0})
 	ok = ok and _g(b, h, w, {"op": "triggers", "id": "ThrowBody", "items": [
-		{"time": 0.32, "event": "ThrowRelease", "relative_to_end": false, "acyclic": true},
+		{"time": 0.65, "event": "ThrowRelease", "relative_to_end": false, "acyclic": true},
 	]})
 
 	# 5. PhysicsRagdoll (name="Ragdoll" matches Grand.modifiers.json NM.Protect scope!)
 	ok = ok and _add_state(b, h, w, "Ragdoll", "Ragdoll", "Falling", 1520, 740, "PhysicsRagdoll", true, "ragdoll", 0.0, 0.0, {}, {"friction": 0.7, "drive": 1.0, "damping": 2.0, "ccd": true})
-	ok = ok and _add_state(b, h, w, "RecoverFront", "Recover Front", "OutOfCover", 1420, 900, "PhysicsRagdoll", false, "recover", 0.0, 0.0)
-	ok = ok and _add_state(b, h, w, "RecoverBack", "Recover Back", "LandStop", 1620, 900, "PhysicsRagdoll", false, "recover", 0.0, 0.0)
+	ok = ok and _add_state(b, h, w, "RecoverFront", "Recover Front (ALS)", "ALS_GetUp_Front", 1420, 900, "PhysicsRagdoll", false, "recover", 0.0, 0.0)
+	ok = ok and _add_state(b, h, w, "RecoverBack", "Recover Back (ALS)", "ALS_GetUp_Back", 1620, 900, "PhysicsRagdoll", false, "recover", 0.0, 0.0)
 
 	# Blends, Selectors, Upper-Body Layers (Ribcage excl. Neck1 preserves Head/LookAt!)
 	ok = ok and _g(b, h, w, {"op": "blend", "id": "Walk", "mode": "speed", "clips": ["Walk", "Run"]})
@@ -708,10 +708,10 @@ func _build_grand_history_and_v6() -> bool:
 
 	# HAT-native Generators: Docking warp (Cover / Vault / Climb) & N-clip Pose Matching recovery
 	ok = ok and _g(b, h, w, {"op": "generator", "id": "IntoCover", "kind": "docking", "clips": ["IntoCover"], "params": {"u_start": 0.0, "u_end": 0.55, "warp_y": false, "warp_rotation": true}})
-	ok = ok and _g(b, h, w, {"op": "generator", "id": "VaultWall", "kind": "docking", "clips": ["VaultWall"], "params": {"u_start": 0.0, "u_end": 0.65, "warp_y": false, "warp_rotation": true}})
-	ok = ok and _g(b, h, w, {"op": "generator", "id": "ClimbUp", "kind": "docking", "clips": ["ClimbUp"], "params": {"u_start": 0.05, "u_end": 0.75, "warp_y": true, "warp_rotation": true}})
-	ok = ok and _g(b, h, w, {"op": "generator", "id": "RecoverFront", "kind": "pose_matching", "clips": ["OutOfCover", "LandStop", "Idle"], "params": {"blend_sec": 0.30}})
-	ok = ok and _g(b, h, w, {"op": "generator", "id": "RecoverBack", "kind": "pose_matching", "clips": ["LandStop", "OutOfCover", "Idle"], "params": {"blend_sec": 0.30}})
+	ok = ok and _g(b, h, w, {"op": "generator", "id": "VaultWall", "kind": "docking", "clips": ["ALS_Mantle_1m"], "params": {"u_start": 0.0, "u_end": 0.72, "warp_y": true, "warp_rotation": true}})
+	ok = ok and _g(b, h, w, {"op": "generator", "id": "ClimbUp", "kind": "docking", "clips": ["ALS_Mantle_2m"], "params": {"u_start": 0.0, "u_end": 0.80, "warp_y": true, "warp_rotation": true}})
+	ok = ok and _g(b, h, w, {"op": "generator", "id": "RecoverFront", "kind": "pose_matching", "clips": ["ALS_GetUp_Front", "ALS_GetUp_Back"], "params": {"blend_sec": 0.25}})
+	ok = ok and _g(b, h, w, {"op": "generator", "id": "RecoverBack", "kind": "pose_matching", "clips": ["ALS_GetUp_Back", "ALS_GetUp_Front"], "params": {"blend_sec": 0.25}})
 
 	# Physics Ragdoll & 2-Way Recover (highest priority 95 so it overrides Active lock!)
 	ok = ok and _link(b, h, w, "CollapseSensor", "*", "Ragdoll", "sensor:collapse", 95, 0.08)
@@ -786,7 +786,7 @@ func _build_grand_history_and_v6() -> bool:
 	for slot in b.bindings:
 		var cname := str(b.bindings[slot])
 		clips_map[cname] = cname
-	for c_all in ["WalkStrafeBack", "WalkStrafeLeft", "WalkStrafeRight", "SwordRun", "InAirToLandHard", "MeleeKick0", "MeleeKick90", "MeleeKick180", "MeleeKick270", "SwordAttack0", "SwordAttack90", "SwordAttack180", "SwordAttack270", "SwordExtend", "SwordExtend01", "SwordExtend02"]:
+	for c_all in ["WalkStrafeBack", "WalkStrafeLeft", "WalkStrafeRight", "SwordRun", "InAirToLandHard", "MeleeKick0", "MeleeKick90", "MeleeKick180", "MeleeKick270", "SwordAttack0", "SwordAttack90", "SwordAttack180", "SwordAttack270", "SwordExtend", "SwordExtend01", "SwordExtend02", "ALS_GetUp_Front", "ALS_GetUp_Back", "ALS_Mantle_1m", "ALS_Mantle_2m", "OverheadPickup", "OverheadCarryIdle", "OverheadCarryWalk", "OverheadThrow"]:
 		clips_map[c_all] = c_all
 
 	var char_doc := {

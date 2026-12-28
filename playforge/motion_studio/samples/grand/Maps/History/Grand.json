@@ -692,10 +692,10 @@
             "JumpSpot",
             "RunJump",
             "RunDiveRoll",
-            "VaultWall",
+            "ALS_Mantle_1m",
             "ClimbJumpUp",
             "ClimbHang",
-            "ClimbUp",
+            "ALS_Mantle_2m",
             "DropDown"
           ]
         },
@@ -2444,7 +2444,7 @@
       "arguments": {
         "op": "state",
         "id": "VaultWall",
-        "name": "Vault Wall",
+        "name": "Vault Wall (ALS)",
         "x": 1320.0,
         "y": 400.0
       },
@@ -2481,7 +2481,7 @@
       "tool": "map_bind",
       "arguments": {
         "slot": "VaultWall",
-        "clip": "VaultWall"
+        "clip": "ALS_Mantle_1m"
       },
       "source": "MCP",
       "delay": 0.0
@@ -2613,7 +2613,7 @@
       "arguments": {
         "op": "state",
         "id": "ClimbUp",
-        "name": "Climb Up",
+        "name": "Climb Up (ALS)",
         "x": 1520.0,
         "y": 520.0
       },
@@ -2649,7 +2649,7 @@
       "tool": "map_bind",
       "arguments": {
         "slot": "ClimbUp",
-        "clip": "ClimbUp"
+        "clip": "ALS_Mantle_2m"
       },
       "source": "MCP",
       "delay": 0.0
@@ -3812,7 +3812,7 @@
         "loop": false,
         "speed": -1.0,
         "launch": 0.0,
-        "clip_speed": 0.85
+        "clip_speed": 1.0
       },
       "source": "MCP",
       "delay": 0.0
@@ -3834,7 +3834,7 @@
       "tool": "map_bind",
       "arguments": {
         "slot": "PickupBody",
-        "clip": "OutOfCover"
+        "clip": "OverheadPickup"
       },
       "source": "MCP",
       "delay": 0.0
@@ -3890,7 +3890,7 @@
       "tool": "map_bind",
       "arguments": {
         "slot": "CarryIdle",
-        "clip": "Idle"
+        "clip": "OverheadCarryIdle"
       },
       "source": "MCP",
       "delay": 0.0
@@ -3935,7 +3935,7 @@
         "op": "physics",
         "id": "CarryWalk",
         "mode": "motion",
-        "speed": 2.4,
+        "speed": 2.3,
         "launch": 0.0,
         "gravity": 9.8
       },
@@ -3946,7 +3946,7 @@
       "tool": "map_bind",
       "arguments": {
         "slot": "CarryWalk",
-        "clip": "Walk"
+        "clip": "OverheadCarryWalk"
       },
       "source": "MCP",
       "delay": 0.0
@@ -3981,7 +3981,7 @@
         "loop": false,
         "speed": -1.0,
         "launch": 0.0,
-        "clip_speed": 1.15
+        "clip_speed": 1.0
       },
       "source": "MCP",
       "delay": 0.0
@@ -4003,7 +4003,7 @@
       "tool": "map_bind",
       "arguments": {
         "slot": "ThrowBody",
-        "clip": "WallPush"
+        "clip": "OverheadThrow"
       },
       "source": "MCP",
       "delay": 0.0
@@ -4025,7 +4025,7 @@
         "id": "ThrowBody",
         "items": [
           {
-            "time": 0.32,
+            "time": 0.65,
             "event": "ThrowRelease",
             "relative_to_end": false,
             "acyclic": true
@@ -4100,7 +4100,7 @@
       "arguments": {
         "op": "state",
         "id": "RecoverFront",
-        "name": "Recover Front",
+        "name": "Recover Front (ALS)",
         "x": 1420.0,
         "y": 900.0
       },
@@ -4136,7 +4136,7 @@
       "tool": "map_bind",
       "arguments": {
         "slot": "RecoverFront",
-        "clip": "OutOfCover"
+        "clip": "ALS_GetUp_Front"
       },
       "source": "MCP",
       "delay": 0.0
@@ -4156,7 +4156,7 @@
       "arguments": {
         "op": "state",
         "id": "RecoverBack",
-        "name": "Recover Back",
+        "name": "Recover Back (ALS)",
         "x": 1620.0,
         "y": 900.0
       },
@@ -4192,7 +4192,7 @@
       "tool": "map_bind",
       "arguments": {
         "slot": "RecoverBack",
-        "clip": "LandStop"
+        "clip": "ALS_GetUp_Back"
       },
       "source": "MCP",
       "delay": 0.0
@@ -7148,12 +7148,12 @@
         "id": "VaultWall",
         "kind": "docking",
         "clips": [
-          "VaultWall"
+          "ALS_Mantle_1m"
         ],
         "params": {
           "u_start": 0.0,
-          "u_end": 0.65,
-          "warp_y": false,
+          "u_end": 0.72,
+          "warp_y": true,
           "warp_rotation": true
         }
       },
@@ -7167,11 +7167,11 @@
         "id": "ClimbUp",
         "kind": "docking",
         "clips": [
-          "ClimbUp"
+          "ALS_Mantle_2m"
         ],
         "params": {
-          "u_start": 0.05,
-          "u_end": 0.75,
+          "u_start": 0.0,
+          "u_end": 0.8,
           "warp_y": true,
           "warp_rotation": true
         }
@@ -7186,12 +7186,11 @@
         "id": "RecoverFront",
         "kind": "pose_matching",
         "clips": [
-          "OutOfCover",
-          "LandStop",
-          "Idle"
+          "ALS_GetUp_Front",
+          "ALS_GetUp_Back"
         ],
         "params": {
-          "blend_sec": 0.3
+          "blend_sec": 0.25
         }
       },
       "source": "MCP",
@@ -7204,12 +7203,11 @@
         "id": "RecoverBack",
         "kind": "pose_matching",
         "clips": [
-          "LandStop",
-          "OutOfCover",
-          "Idle"
+          "ALS_GetUp_Back",
+          "ALS_GetUp_Front"
         ],
         "params": {
-          "blend_sec": 0.3
+          "blend_sec": 0.25
         }
       },
       "source": "MCP",
