@@ -82,12 +82,26 @@ func run() -> void:
 	if not check(bool(trans.get("MeleeKick_ChainHeavy", {}).get("triggerNormalized", false)) and bool(trans.get("SwordAttack_ChainExtend", {}).get("triggerNormalized", false)),
 		"Melee 4-phase cancel transitions must use triggerNormalized=true"):
 		return
+	var any_scoped_cnt := 0
+	for tid_k in trans:
+		var td_v: Dictionary = trans[tid_k]
+		if str(td_v.get("from", "")) == "*" and td_v.has("fromGroups"):
+			any_scoped_cnt += 1
+	if not check(trans.size() <= 160 and any_scoped_cnt >= 18,
+		"Grand.st.json must use scoped AnyState cleanup (trans=%d scoped_any=%d)" % [trans.size(), any_scoped_cnt]):
+		return
 	var st_states: Dictionary = st_r.data.get("states", {})
+	var seen_groups := {}
+	for sid_k in st_states:
+		seen_groups[str(st_states[sid_k].get("group", ""))] = true
+	for req_g in ["Locomotion/Strafe", "Parkour/Hang", "Parkour/Ladder", "MeleeCombat/Carry"]:
+		if not check(seen_groups.has(req_g), "Missing required hierarchical Nested SM group: " + req_g):
+			return
 	var st_vars: Dictionary = st_r.data.get("variables", {})
 	if not check(not st_states.has("SwordGuard") and not st_states.has("GuardClash") and not st_vars.has("BotRole") and st_states.has("NMStagger"),
 		"Grand.st.json must exclude SwordGuard/GuardClash/BotRole and include NMStagger"):
 		return
-	print("PASS: project.godot, graph.behavior.json, v6 SSOT (Grand+GrandPartner), normalized transitions, ragdoll, modifiers valid")
+	print("PASS: project.godot, graph.behavior.json, v6 SSOT (Grand+GrandPartner, trans=%d, scoped_any=%d), hierarchical Nested SMs, ragdoll, modifiers valid" % [trans.size(), any_scoped_cnt])
 
 	# 2. MotionCooker & Hero 100-clip library + Cooked binary load
 	var ck := Cooker.cook_changed(false)
@@ -145,6 +159,40 @@ func run() -> void:
 	if not check(h_actor.uses_physics() and h_actor.physics_asset != "", "Grand.json must enable physics mode with Hero ragdoll", studio):
 		return
 	print("PASS: Grand.json opens in MotionStudio with GrandCourse stage, 0 unreachable states, physics enabled")
+
+	# 3a. Verify GraphPanel auto-collapsed Nested SMs, AnyState hub, live mini-map & tooltip, and Parkour expand
+	var gpanel = studio.graph_panel
+	gpanel.sync_graph(true)
+	await process_frame
+	var collapsed_cards := 0
+	var has_any := false
+	for ch_g in gpanel.canvas.get_children():
+		if str(ch_g.name).begins_with(gpanel.SUBSM_PREFIX):
+			collapsed_cards += 1
+		if str(ch_g.name) == gpanel.ANY_STATE_NODE:
+			has_any = true
+	if not check(collapsed_cards == 5 and has_any and gpanel._minimap_controls.size() == 5,
+		"Expected 5 collapsed top-level Nested SM cards + AnyState hub (cards=%d any=%s mm=%d)" % [collapsed_cards, str(has_any), gpanel._minimap_controls.size()], studio):
+		return
+	gpanel.set_active_state_display("Strafe", "")
+	var loco_mm = null
+	for mm_c in gpanel._minimap_controls:
+		if str(mm_c.group_path) == "Locomotion":
+			loco_mm = mm_c
+			break
+	var loco_tip := str(loco_mm._get_tooltip(loco_mm.mini_rects["Strafe"].get_center())) if loco_mm != null and loco_mm.mini_rects.has("Strafe") else ""
+	if not check(loco_mm != null and str(loco_mm.active_state_id) == "Strafe" and loco_tip.contains("Strafe (2D)") and loco_tip.contains("Clip:"),
+		"Locomotion collapsed mini-map live state/tooltip check failed (tip=%s)" % loco_tip, studio):
+		return
+	gpanel.set_group_collapsed("Parkour", false)
+	await process_frame
+	var pk_frame_name := str(gpanel._group_to_frame_node.get("Parkour", ""))
+	if not check(pk_frame_name != "" and gpanel.canvas.has_node(NodePath(pk_frame_name)),
+		"Expanding Parkour must create GraphFrame", studio):
+		return
+	gpanel.set_group_collapsed("Parkour", true)
+	await process_frame
+	print("PASS: GraphPanel Nested SM (5 collapsed cards + AnyState hub, live mini-map tooltip, Parkour expand/collapse) verified")
 
 	# 3b. Verify back-to-wall cover docking retains outward facing through IntoCover AND InCover
 	studio.action("play")

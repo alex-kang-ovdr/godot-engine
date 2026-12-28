@@ -717,95 +717,95 @@ func _build_grand_history_and_v6() -> bool:
 	ok = ok and _g(b, h, w, {"op": "event_payload", "event": "HitImpact", "kind": "camera_shake", "intensity": 0.45, "duration": 0.2})
 	ok = ok and _g(b, h, w, {"op": "event_payload", "event": "HardLand", "kind": "camera_shake", "intensity": 0.65, "duration": 0.3})
 
-	# --- States across 5 groups (all Hero clips) ---
-	# 1. Locomotion
+	# --- States across 10 hierarchical Nested SM groups (5 top-level roots, all Hero clips) ---
+	# 1. Locomotion & Locomotion/Strafe
 	ok = ok and _add_state(b, h, w, "Idle", "Idle", "Idle", 80, 180, "Locomotion", true, "motion", 0.0, 0.0)
-	ok = ok and _add_state(b, h, w, "IdleSword", "Idle Sword", "IdleSword", 80, 320, "Locomotion", true, "motion", 0.0, 0.0)
+	ok = ok and _add_state(b, h, w, "IdleSword", "Idle Sword", "IdleSword", 80, 300, "Locomotion", true, "motion", 0.0, 0.0)
 	ok = ok and _add_state(b, h, w, "LookAround", "Look Around", "LookAround", 80, 40, "Locomotion", false, "once", 0.0, 0.0)
 	ok = ok and _add_state(b, h, w, "IdleToWalk", "Idle To Walk", "IdleToWalk", 290, 60, "Locomotion", false, "once", 1.5, 0.0)
 	ok = ok and _add_state(b, h, w, "IdleToRun", "Idle To Run", "IdleToRun", 290, 180, "Locomotion", false, "once", 3.8, 0.0)
 	ok = ok and _add_state(b, h, w, "Walk", "Walk (Blend)", "Walk", 500, 60, "Locomotion", true, "motion", 2.0, 0.0)
 	ok = ok and _add_state(b, h, w, "Run", "Run", "Run", 500, 180, "Locomotion", true, "motion", 5.5, 0.0)
 	ok = ok and _add_state(b, h, w, "RunSprint", "Run Sprint", "RunSprint", 710, 180, "Locomotion", true, "motion", 7.2, 0.0, {"clip_speed": 1.0, "speed_var": "FatigueSpeedScale"})
-	ok = ok and _add_state(b, h, w, "RunToIdle", "Run To Idle", "RunToIdle", 500, 300, "Locomotion", false, "once", 1.5, 0.0)
+	ok = ok and _add_state(b, h, w, "RunToIdle", "Run To Idle", "RunToIdle", 500, 290, "Locomotion", false, "once", 1.5, 0.0)
 	ok = ok and _add_state(b, h, w, "Turn180", "Turn 180", "Turn180", 710, 60, "Locomotion", false, "once", 1.2, 0.0)
-	ok = ok and _add_state(b, h, w, "Strafe", "Strafe (2D)", "WalkStrafeForward", 500, 430, "Locomotion", true, "motion", 2.8, 0.0, {"clip_speed": 1.35})
-	ok = ok and _add_state(b, h, w, "StrafeSwordDraw", "Strafe Draw (Upper)", "WalkStrafeForward", 500, 350, "Locomotion", true, "motion", 2.8, 0.0, {"clip_speed": 1.35})
-	ok = ok and _add_state(b, h, w, "StrafeSwordSheath", "Strafe Sheath (Upper)", "WalkStrafeForward", 500, 270, "Locomotion", true, "motion", 2.8, 0.0, {"clip_speed": 1.35})
-	ok = ok and _add_state(b, h, w, "StrafeSwordAttack", "Strafe Attack (Upper)", "WalkStrafeForward", 710, 310, "Locomotion", true, "motion", 2.7, 0.0, {"clip_speed": 1.35})
-	ok = ok and _add_state(b, h, w, "StrafeForward", "Strafe Fwd", "WalkStrafeForward", 710, 400, "Locomotion", true, "motion", 2.8, 0.0, {"phase_offset": 0.0})
-	ok = ok and _add_state(b, h, w, "StrafeRight", "Strafe Right", "WalkStrafeRight", 900, 400, "Locomotion", true, "motion", 2.8, 0.0, {"phase_offset": 0.5})
-	ok = ok and _add_state(b, h, w, "StrafeBack", "Strafe Back", "WalkStrafeBack", 710, 500, "Locomotion", true, "motion", 2.8, 0.0, {"phase_offset": 0.5})
-	ok = ok and _add_state(b, h, w, "StrafeLeft", "Strafe Left", "WalkStrafeLeft", 900, 500, "Locomotion", true, "motion", 2.8, 0.0, {"phase_offset": 0.0})
+	ok = ok and _add_state(b, h, w, "Strafe", "Strafe (2D)", "WalkStrafeForward", 340, 450, "Locomotion/Strafe", true, "motion", 2.8, 0.0, {"clip_speed": 1.35})
+	ok = ok and _add_state(b, h, w, "StrafeSwordDraw", "Strafe Draw (Upper)", "WalkStrafeForward", 340, 365, "Locomotion/Strafe", true, "motion", 2.8, 0.0, {"clip_speed": 1.35})
+	ok = ok and _add_state(b, h, w, "StrafeSwordSheath", "Strafe Sheath (Upper)", "WalkStrafeForward", 540, 365, "Locomotion/Strafe", true, "motion", 2.8, 0.0, {"clip_speed": 1.35})
+	ok = ok and _add_state(b, h, w, "StrafeSwordAttack", "Strafe Attack (Upper)", "WalkStrafeForward", 740, 365, "Locomotion/Strafe", true, "motion", 2.7, 0.0, {"clip_speed": 1.35})
+	ok = ok and _add_state(b, h, w, "StrafeForward", "Strafe Fwd", "WalkStrafeForward", 540, 450, "Locomotion/Strafe", true, "motion", 2.8, 0.0, {"phase_offset": 0.0})
+	ok = ok and _add_state(b, h, w, "StrafeRight", "Strafe Right", "WalkStrafeRight", 740, 450, "Locomotion/Strafe", true, "motion", 2.8, 0.0, {"phase_offset": 0.5})
+	ok = ok and _add_state(b, h, w, "StrafeBack", "Strafe Back", "WalkStrafeBack", 540, 535, "Locomotion/Strafe", true, "motion", 2.8, 0.0, {"phase_offset": 0.5})
+	ok = ok and _add_state(b, h, w, "StrafeLeft", "Strafe Left", "WalkStrafeLeft", 740, 535, "Locomotion/Strafe", true, "motion", 2.8, 0.0, {"phase_offset": 0.0})
 
 	# 2. Cover
-	ok = ok and _add_state(b, h, w, "IntoCover", "Into Cover", "IntoCover", 80, 560, "Cover", false, "once", 0.0, 0.0, {"clip_speed": 0.72})
-	ok = ok and _add_state(b, h, w, "InCover", "In Cover (Crouch)", "InCoverIdle", 290, 560, "Cover", true, "motion", 1.4, 0.0)
-	ok = ok and _add_state(b, h, w, "InCoverIdle", "In Cover Idle", "InCoverIdle", 290, 670, "Cover", true, "motion", 0.0, 0.0)
-	ok = ok and _add_state(b, h, w, "InCoverWalk", "In Cover Walk", "InCoverWalk", 500, 670, "Cover", true, "motion", 1.4, 0.0)
-	ok = ok and _add_state(b, h, w, "CoverStanding", "Cover Standing", "CoverStandingIdle", 500, 560, "Cover", true, "motion", 1.4, 0.0)
-	ok = ok and _add_state(b, h, w, "CoverStandingIdle", "Cover Stand Idle", "CoverStandingIdle", 710, 670, "Cover", true, "motion", 0.0, 0.0)
-	ok = ok and _add_state(b, h, w, "CoverStandingWalk", "Cover Stand Walk", "CoverStandingWalk", 900, 670, "Cover", true, "motion", 1.4, 0.0)
-	ok = ok and _add_state(b, h, w, "OutOfCover", "Out Of Cover", "OutOfCover", 710, 560, "Cover", false, "once", 0.0, 0.0)
+	ok = ok and _add_state(b, h, w, "IntoCover", "Into Cover", "IntoCover", 80, 640, "Cover", false, "once", 0.0, 0.0, {"clip_speed": 0.72})
+	ok = ok and _add_state(b, h, w, "InCover", "In Cover (Crouch)", "InCoverIdle", 290, 640, "Cover", true, "motion", 1.4, 0.0)
+	ok = ok and _add_state(b, h, w, "InCoverIdle", "In Cover Idle", "InCoverIdle", 290, 745, "Cover", true, "motion", 0.0, 0.0)
+	ok = ok and _add_state(b, h, w, "InCoverWalk", "In Cover Walk", "InCoverWalk", 500, 745, "Cover", true, "motion", 1.4, 0.0)
+	ok = ok and _add_state(b, h, w, "CoverStanding", "Cover Standing", "CoverStandingIdle", 500, 640, "Cover", true, "motion", 1.4, 0.0)
+	ok = ok and _add_state(b, h, w, "CoverStandingIdle", "Cover Stand Idle", "CoverStandingIdle", 710, 745, "Cover", true, "motion", 0.0, 0.0)
+	ok = ok and _add_state(b, h, w, "CoverStandingWalk", "Cover Stand Walk", "CoverStandingWalk", 900, 745, "Cover", true, "motion", 1.4, 0.0)
+	ok = ok and _add_state(b, h, w, "OutOfCover", "Out Of Cover", "OutOfCover", 710, 640, "Cover", false, "once", 0.0, 0.0)
 
-	# 3. Parkour
-	ok = ok and _add_state(b, h, w, "JumpSpot", "Jump Spot", "JumpSpot", 1120, 40, "Parkour", false, "launch", 2.0, 6.2)
-	ok = ok and _add_state(b, h, w, "RunJump", "Run Jump", "RunJump", 1320, 40, "Parkour", false, "launch", 5.2, 6.8)
-	ok = ok and _add_state(b, h, w, "Falling", "Falling", "Falling", 1220, 160, "Parkour", true, "fall", 3.5, 0.0)
-	ok = ok and _add_state(b, h, w, "LandStop", "Land Stop", "LandStop", 1120, 280, "Parkour", false, "once", 0.0, 0.0)
-	ok = ok and _add_state(b, h, w, "LandRun", "Land Run", "LandRun", 1320, 280, "Parkour", false, "once", 4.5, 0.0)
-	ok = ok and _add_state(b, h, w, "LandHard", "Land Hard", "InAirToLandHard", 1520, 280, "Parkour", false, "once", 0.0, 0.0)
-	ok = ok and _add_state(b, h, w, "RunDiveRoll", "Dive Roll", "RunDiveRoll", 1120, 400, "Parkour", false, "roll", 4.8, 0.0)
-	ok = ok and _add_state(b, h, w, "VaultWall", "Vault Wall (ALS)", "ALS_Mantle_1m", 1320, 400, "Parkour", false, "climb", 0.0, 0.0)
-	ok = ok and _add_state(b, h, w, "VaultOver", "Vault Over", "VaultLowWallIdle", 1320, 310, "Parkour", false, "climb", 0.0, 0.0)
-	ok = ok and _add_state(b, h, w, "ClimbJumpUp", "Climb Jump Up", "ClimbJumpUp", 1120, 520, "Parkour", false, "climb", 0.0, 0.0)
-	ok = ok and _add_state(b, h, w, "ClimbHang", "Climb Hang", "ClimbHang", 1320, 520, "Parkour", true, "hang", 0.0, 0.0)
-	ok = ok and _add_state(b, h, w, "HangShimmyLeft", "Hang Shimmy L", "WallHangShuffleLeft", 1120, 620, "Parkour", true, "hang", 0.0, 0.0)
-	ok = ok and _add_state(b, h, w, "HangShimmyRight", "Hang Shimmy R", "WallHangShuffleLeft", 1320, 620, "Parkour", true, "hang", 0.0, 0.0, {"mirror": true})
-	ok = ok and _add_state(b, h, w, "ClimbFromHang", "Climb From Hang", "ClimbUp", 1520, 620, "Parkour", false, "climb", 0.0, 0.0)
-	ok = ok and _add_state(b, h, w, "LadderMount", "Ladder Mount", "ClimbJumpUp", 1120, 720, "Parkour", false, "climb", 0.0, 0.0, {"clip_speed": 0.9})
-	ok = ok and _add_state(b, h, w, "LadderIdle", "Ladder Idle", "ClimbHang", 1320, 720, "Parkour", true, "hang", 0.0, 0.0)
-	ok = ok and _add_state(b, h, w, "LadderClimbUp", "Ladder Climb Up", "WallClimbUp", 1520, 720, "Parkour", true, "hang", 0.0, 0.0, {"clip_speed": 1.25})
-	ok = ok and _add_state(b, h, w, "LadderTopOut", "Ladder Top Out", "ClimbUp", 1720, 720, "Parkour", false, "climb", 0.0, 0.0)
-	ok = ok and _add_state(b, h, w, "ClimbUp", "Climb Up (ALS)", "ALS_Mantle_2m", 1520, 520, "Parkour", false, "climb", 0.0, 0.0)
-	ok = ok and _add_state(b, h, w, "DropDown", "Drop Down", "DropDown", 1520, 400, "Parkour", false, "climb", 0.0, 0.0)
-	ok = ok and _add_state(b, h, w, "WebSwing", "Web Swing", "InAirFromBigJump", 1720, 520, "Parkour", true, "custom", 0.0, 0.0)
-	ok = ok and _add_state(b, h, w, "SlopeSlide", "Slope Slide", "InCoverIdle", 1720, 400, "Parkour", true, "custom", 0.0, 0.0)
-	ok = ok and _add_state(b, h, w, "SlopeSlideExit", "Slope Slide Exit", "OutOfCover", 1720, 280, "Parkour", false, "once", 1.5, 0.0)
+	# 3. Parkour (Air / Vault / Hang / Ladder)
+	ok = ok and _add_state(b, h, w, "JumpSpot", "Jump Spot", "JumpSpot", 1140, 40, "Parkour/Air", false, "launch", 2.0, 6.2)
+	ok = ok and _add_state(b, h, w, "RunJump", "Run Jump", "RunJump", 1340, 40, "Parkour/Air", false, "launch", 5.2, 6.8)
+	ok = ok and _add_state(b, h, w, "Falling", "Falling", "Falling", 1240, 150, "Parkour/Air", true, "fall", 3.5, 0.0)
+	ok = ok and _add_state(b, h, w, "LandStop", "Land Stop", "LandStop", 1140, 260, "Parkour/Air", false, "once", 0.0, 0.0)
+	ok = ok and _add_state(b, h, w, "LandRun", "Land Run", "LandRun", 1340, 260, "Parkour/Air", false, "once", 4.5, 0.0)
+	ok = ok and _add_state(b, h, w, "LandHard", "Land Hard", "InAirToLandHard", 1540, 260, "Parkour/Air", false, "once", 0.0, 0.0)
+	ok = ok and _add_state(b, h, w, "RunDiveRoll", "Dive Roll", "RunDiveRoll", 1740, 40, "Parkour/Air", false, "roll", 4.8, 0.0)
+	ok = ok and _add_state(b, h, w, "WebSwing", "Web Swing", "InAirFromBigJump", 1740, 150, "Parkour/Air", true, "custom", 0.0, 0.0)
+	ok = ok and _add_state(b, h, w, "SlopeSlide", "Slope Slide", "InCoverIdle", 1740, 260, "Parkour/Air", true, "custom", 0.0, 0.0)
+	ok = ok and _add_state(b, h, w, "SlopeSlideExit", "Slope Slide Exit", "OutOfCover", 1920, 260, "Parkour/Air", false, "once", 1.5, 0.0)
+	ok = ok and _add_state(b, h, w, "VaultWall", "Vault Wall (ALS)", "ALS_Mantle_1m", 1140, 420, "Parkour/Vault", false, "climb", 0.0, 0.0)
+	ok = ok and _add_state(b, h, w, "VaultOver", "Vault Over", "VaultLowWallIdle", 1340, 420, "Parkour/Vault", false, "climb", 0.0, 0.0)
+	ok = ok and _add_state(b, h, w, "ClimbUp", "Climb Up (ALS)", "ALS_Mantle_2m", 1540, 420, "Parkour/Vault", false, "climb", 0.0, 0.0)
+	ok = ok and _add_state(b, h, w, "DropDown", "Drop Down", "DropDown", 1740, 420, "Parkour/Vault", false, "climb", 0.0, 0.0)
+	ok = ok and _add_state(b, h, w, "ClimbJumpUp", "Climb Jump Up", "ClimbJumpUp", 1140, 580, "Parkour/Hang", false, "climb", 0.0, 0.0)
+	ok = ok and _add_state(b, h, w, "ClimbHang", "Climb Hang", "ClimbHang", 1340, 580, "Parkour/Hang", true, "hang", 0.0, 0.0)
+	ok = ok and _add_state(b, h, w, "HangShimmyLeft", "Hang Shimmy L", "WallHangShuffleLeft", 1140, 680, "Parkour/Hang", true, "hang", 0.0, 0.0)
+	ok = ok and _add_state(b, h, w, "HangShimmyRight", "Hang Shimmy R", "WallHangShuffleLeft", 1340, 680, "Parkour/Hang", true, "hang", 0.0, 0.0, {"mirror": true})
+	ok = ok and _add_state(b, h, w, "ClimbFromHang", "Climb From Hang", "ClimbUp", 1540, 580, "Parkour/Hang", false, "climb", 0.0, 0.0)
+	ok = ok and _add_state(b, h, w, "LadderMount", "Ladder Mount", "ClimbJumpUp", 1140, 780, "Parkour/Ladder", false, "climb", 0.0, 0.0, {"clip_speed": 0.9})
+	ok = ok and _add_state(b, h, w, "LadderIdle", "Ladder Idle", "ClimbHang", 1340, 780, "Parkour/Ladder", true, "hang", 0.0, 0.0)
+	ok = ok and _add_state(b, h, w, "LadderClimbUp", "Ladder Climb Up", "WallClimbUp", 1540, 780, "Parkour/Ladder", true, "hang", 0.0, 0.0, {"clip_speed": 1.25})
+	ok = ok and _add_state(b, h, w, "LadderTopOut", "Ladder Top Out", "ClimbUp", 1740, 780, "Parkour/Ladder", false, "climb", 0.0, 0.0)
 
-	# 4. MeleeCombat (4-phase cancel window hosts + clip slots)
-	ok = ok and _add_state(b, h, w, "SwordDraw", "Sword Draw", "SwordDraw", 80, 820, "MeleeCombat", false, "once", 0.0, 0.0)
-	ok = ok and _add_state(b, h, w, "SwordSheath", "Sword Sheath", "SwordSheath", 290, 820, "MeleeCombat", false, "once", 0.0, 0.0)
-	ok = ok and _add_state(b, h, w, "MeleeKick", "Melee Kick (Sel)", "MeleeKick0", 500, 820, "MeleeCombat", false, "once", 1.2, 0.0, {"clip_speed": 1.0, "speed_var": "FatigueSpeedScale"})
-	ok = ok and _add_state(b, h, w, "MeleeKick0", "Kick 0", "MeleeKick0", 500, 940, "MeleeCombat", false, "once", 1.2, 0.0)
-	ok = ok and _add_state(b, h, w, "MeleeKick90", "Kick 90", "MeleeKick90", 690, 940, "MeleeCombat", false, "once", 1.2, 0.0)
-	ok = ok and _add_state(b, h, w, "MeleeKick180", "Kick 180", "MeleeKick180", 880, 940, "MeleeCombat", false, "once", 1.2, 0.0)
-	ok = ok and _add_state(b, h, w, "MeleeKick270", "Kick 270", "MeleeKick270", 1070, 940, "MeleeCombat", false, "once", 1.2, 0.0)
-	ok = ok and _add_state(b, h, w, "SwordAttack", "Sword Attack (Sel)", "SwordAttack0", 710, 820, "MeleeCombat", false, "once", 0.8, 0.0, {"clip_speed": 1.0, "speed_var": "FatigueSpeedScale"})
-	ok = ok and _add_state(b, h, w, "SwordAttack0", "Slash 0", "SwordAttack0", 500, 1050, "MeleeCombat", false, "once", 0.8, 0.0)
-	ok = ok and _add_state(b, h, w, "SwordAttack90", "Slash 90", "SwordAttack90", 690, 1050, "MeleeCombat", false, "once", 0.8, 0.0)
-	ok = ok and _add_state(b, h, w, "SwordAttack180", "Slash 180", "SwordAttack180", 880, 1050, "MeleeCombat", false, "once", 0.8, 0.0)
-	ok = ok and _add_state(b, h, w, "SwordAttack270", "Slash 270", "SwordAttack270", 1070, 1050, "MeleeCombat", false, "once", 0.8, 0.0)
-	ok = ok and _add_state(b, h, w, "SwordExtend", "Sword Extend (Sel)", "SwordExtend", 920, 820, "MeleeCombat", false, "once", 1.0, 0.0, {"clip_speed": 1.0, "speed_var": "FatigueSpeedScale"})
-	ok = ok and _add_state(b, h, w, "SwordExtend0", "Extend 0", "SwordExtend", 500, 1160, "MeleeCombat", false, "once", 1.0, 0.0)
-	ok = ok and _add_state(b, h, w, "SwordExtend01", "Extend 01", "SwordExtend01", 690, 1160, "MeleeCombat", false, "once", 1.0, 0.0)
-	ok = ok and _add_state(b, h, w, "SwordExtend02", "Extend 02", "SwordExtend02", 880, 1160, "MeleeCombat", false, "once", 1.0, 0.0)
-	ok = ok and _add_state(b, h, w, "WallPush", "Shove / Wall Push", "WallPush", 1130, 820, "MeleeCombat", false, "once", 0.0, 0.0)
-	ok = ok and _add_state(b, h, w, "HitStaggerLight", "Hit Stagger Light", "LandStop", 1320, 820, "MeleeCombat", false, "once", 0.0, 0.0, {"clip_speed": 1.5})
-	ok = ok and _add_state(b, h, w, "HitStaggerHeavy", "Hit Stagger Heavy", "InAirToLandHard", 1320, 940, "MeleeCombat", false, "once", 0.0, 0.0, {"clip_speed": 1.25})
-	ok = ok and _add_state(b, h, w, "PickupBody", "Pickup Body", "OverheadPickup", 1130, 940, "MeleeCombat", false, "once", 0.0, 0.0, {"clip_speed": 1.0})
-	ok = ok and _add_state(b, h, w, "CarryIdle", "Carry Idle", "OverheadCarryIdle", 1130, 1060, "MeleeCombat", true, "motion", 0.0, 0.0)
-	ok = ok and _add_state(b, h, w, "CarryWalk", "Carry Walk", "OverheadCarryWalk", 1320, 1060, "MeleeCombat", true, "motion", 2.3, 0.0)
-	ok = ok and _add_state(b, h, w, "ThrowBody", "Throw Body", "OverheadThrow", 1520, 1060, "MeleeCombat", false, "once", 0.0, 0.0, {"clip_speed": 1.0})
+	# 4. MeleeCombat & MeleeCombat/Carry
+	ok = ok and _add_state(b, h, w, "SwordDraw", "Sword Draw", "SwordDraw", 80, 900, "MeleeCombat", false, "once", 0.0, 0.0)
+	ok = ok and _add_state(b, h, w, "SwordSheath", "Sword Sheath", "SwordSheath", 280, 900, "MeleeCombat", false, "once", 0.0, 0.0)
+	ok = ok and _add_state(b, h, w, "MeleeKick", "Melee Kick (Sel)", "MeleeKick0", 480, 900, "MeleeCombat", false, "once", 1.2, 0.0, {"clip_speed": 1.0, "speed_var": "FatigueSpeedScale"})
+	ok = ok and _add_state(b, h, w, "MeleeKick0", "Kick 0", "MeleeKick0", 480, 1005, "MeleeCombat", false, "once", 1.2, 0.0)
+	ok = ok and _add_state(b, h, w, "MeleeKick90", "Kick 90", "MeleeKick90", 670, 1005, "MeleeCombat", false, "once", 1.2, 0.0)
+	ok = ok and _add_state(b, h, w, "MeleeKick180", "Kick 180", "MeleeKick180", 860, 1005, "MeleeCombat", false, "once", 1.2, 0.0)
+	ok = ok and _add_state(b, h, w, "MeleeKick270", "Kick 270", "MeleeKick270", 1050, 1005, "MeleeCombat", false, "once", 1.2, 0.0)
+	ok = ok and _add_state(b, h, w, "SwordAttack", "Sword Attack (Sel)", "SwordAttack0", 680, 900, "MeleeCombat", false, "once", 0.8, 0.0, {"clip_speed": 1.0, "speed_var": "FatigueSpeedScale"})
+	ok = ok and _add_state(b, h, w, "SwordAttack0", "Slash 0", "SwordAttack0", 480, 1105, "MeleeCombat", false, "once", 0.8, 0.0)
+	ok = ok and _add_state(b, h, w, "SwordAttack90", "Slash 90", "SwordAttack90", 670, 1105, "MeleeCombat", false, "once", 0.8, 0.0)
+	ok = ok and _add_state(b, h, w, "SwordAttack180", "Slash 180", "SwordAttack180", 860, 1105, "MeleeCombat", false, "once", 0.8, 0.0)
+	ok = ok and _add_state(b, h, w, "SwordAttack270", "Slash 270", "SwordAttack270", 1050, 1105, "MeleeCombat", false, "once", 0.8, 0.0)
+	ok = ok and _add_state(b, h, w, "SwordExtend", "Sword Extend (Sel)", "SwordExtend", 880, 900, "MeleeCombat", false, "once", 1.0, 0.0, {"clip_speed": 1.0, "speed_var": "FatigueSpeedScale"})
+	ok = ok and _add_state(b, h, w, "SwordExtend0", "Extend 0", "SwordExtend", 480, 1205, "MeleeCombat", false, "once", 1.0, 0.0)
+	ok = ok and _add_state(b, h, w, "SwordExtend01", "Extend 01", "SwordExtend01", 670, 1205, "MeleeCombat", false, "once", 1.0, 0.0)
+	ok = ok and _add_state(b, h, w, "SwordExtend02", "Extend 02", "SwordExtend02", 860, 1205, "MeleeCombat", false, "once", 1.0, 0.0)
+	ok = ok and _add_state(b, h, w, "WallPush", "Shove / Wall Push", "WallPush", 1080, 900, "MeleeCombat", false, "once", 0.0, 0.0)
+	ok = ok and _add_state(b, h, w, "HitStaggerLight", "Hit Stagger Light", "LandStop", 1240, 900, "MeleeCombat", false, "once", 0.0, 0.0, {"clip_speed": 1.5})
+	ok = ok and _add_state(b, h, w, "HitStaggerHeavy", "Hit Stagger Heavy", "InAirToLandHard", 1240, 1005, "MeleeCombat", false, "once", 0.0, 0.0, {"clip_speed": 1.25})
+	ok = ok and _add_state(b, h, w, "PickupBody", "Pickup Body", "OverheadPickup", 80, 1340, "MeleeCombat/Carry", false, "once", 0.0, 0.0, {"clip_speed": 1.0})
+	ok = ok and _add_state(b, h, w, "CarryIdle", "Carry Idle", "OverheadCarryIdle", 280, 1340, "MeleeCombat/Carry", true, "motion", 0.0, 0.0)
+	ok = ok and _add_state(b, h, w, "CarryWalk", "Carry Walk", "OverheadCarryWalk", 480, 1340, "MeleeCombat/Carry", true, "motion", 2.3, 0.0)
+	ok = ok and _add_state(b, h, w, "ThrowBody", "Throw Body", "OverheadThrow", 680, 1340, "MeleeCombat/Carry", false, "once", 0.0, 0.0, {"clip_speed": 1.0})
 	ok = ok and _g(b, h, w, {"op": "triggers", "id": "ThrowBody", "items": [
 		{"time": 0.65, "event": "ThrowRelease", "relative_to_end": false, "acyclic": true},
 	]})
 
 	# 5. PhysicsRagdoll (name="NMStagger" matches NM.ActiveBalance, name="Ragdoll" matches NM.PoweredDrive + NM.Protect!)
-	ok = ok and _add_state(b, h, w, "NMStagger", "NMStagger", "Idle", 1520, 620, "PhysicsRagdoll", true, "ragdoll", 0.0, 0.0, {}, {"friction": 0.25, "drive": 1.0, "damping": 3.2, "ccd": true, "keep_attachments": true})
-	ok = ok and _add_state(b, h, w, "Ragdoll", "Ragdoll", "Falling", 1520, 740, "PhysicsRagdoll", true, "ragdoll", 0.0, 0.0, {}, {"friction": 0.78, "drive": 1.0, "damping": 4.5, "ccd": true})
-	ok = ok and _add_state(b, h, w, "RecoverFront", "Recover Front (ALS)", "ALS_GetUp_Front", 1420, 900, "PhysicsRagdoll", false, "recover", 0.0, 0.0)
-	ok = ok and _add_state(b, h, w, "RecoverBack", "Recover Back (ALS)", "ALS_GetUp_Back", 1620, 900, "PhysicsRagdoll", false, "recover", 0.0, 0.0)
+	ok = ok and _add_state(b, h, w, "NMStagger", "NMStagger", "Idle", 1500, 980, "PhysicsRagdoll", true, "ragdoll", 0.0, 0.0, {}, {"friction": 0.25, "drive": 1.0, "damping": 3.2, "ccd": true, "keep_attachments": true})
+	ok = ok and _add_state(b, h, w, "Ragdoll", "Ragdoll", "Falling", 1500, 1085, "PhysicsRagdoll", true, "ragdoll", 0.0, 0.0, {}, {"friction": 0.78, "drive": 1.0, "damping": 4.5, "ccd": true})
+	ok = ok and _add_state(b, h, w, "RecoverFront", "Recover Front (ALS)", "ALS_GetUp_Front", 1420, 1205, "PhysicsRagdoll", false, "recover", 0.0, 0.0)
+	ok = ok and _add_state(b, h, w, "RecoverBack", "Recover Back (ALS)", "ALS_GetUp_Back", 1620, 1205, "PhysicsRagdoll", false, "recover", 0.0, 0.0)
 
 	# Blends, Selectors, Upper-Body Layers (Ribcage excl. Neck1 preserves Head/LookAt!)
 	ok = ok and _g(b, h, w, {"op": "blend", "id": "Walk", "mode": "speed", "clips": ["Walk", "Run"]})
@@ -865,14 +865,21 @@ func _build_grand_history_and_v6() -> bool:
 			{"time": snappedf(clen * 0.65, 0.001), "event": "PhaseRecovery", "relative_to_end": false, "acyclic": true},
 		]})
 
-	# --- Transitions (Explicit sources on locomotion so Active Lock is NEVER broken!) ---
-	var loco_sources := ["Idle", "IdleSword", "LookAround", "Walk", "Run", "RunSprint", "Strafe", "RunToIdle"]
+	# --- Scoped AnyState exclusion sets (exact match to prior explicit fan-out, Active Lock preserved!) ---
+	var strafe_aux := ["StrafeSwordDraw", "StrafeSwordSheath", "StrafeSwordAttack", "StrafeForward", "StrafeRight", "StrafeBack", "StrafeLeft"]
+	var loco_non_sources := ["IdleToWalk", "IdleToRun", "Turn180"] + strafe_aux
+	var parkour_entry_excl := ["LookAround", "RunToIdle"] + loco_non_sources
+	var strafe_4_excl := ["LookAround", "RunSprint", "RunToIdle", "Strafe"] + loco_non_sources
+	var cover_5_excl := ["LookAround", "RunToIdle", "Strafe"] + loco_non_sources
+	var sprint_4_excl := ["IdleSword", "LookAround", "RunSprint", "RunToIdle"] + loco_non_sources
+	var web_excl := ["IdleSword", "LookAround", "IdleToWalk", "IdleToRun", "Walk", "RunToIdle", "Turn180", "Strafe"] + strafe_aux + ["LandStop", "LandRun", "LandHard", "RunDiveRoll", "WebSwing", "SlopeSlide", "SlopeSlideExit"]
+	var slide_excl := ["IdleSword", "LookAround", "IdleToWalk", "IdleToRun", "RunToIdle", "Turn180"] + strafe_aux + ["JumpSpot", "RunJump", "LandStop", "LandRun", "LandHard", "RunDiveRoll", "WebSwing", "SlopeSlide", "SlopeSlideExit"]
+	var hit_excl := ["IdleToWalk", "IdleToRun", "Turn180", "StrafeForward", "StrafeRight", "StrafeBack", "StrafeLeft", "InCoverIdle", "InCoverWalk", "CoverStandingIdle", "CoverStandingWalk", "OutOfCover", "MeleeKick0", "MeleeKick90", "MeleeKick180", "MeleeKick270", "SwordAttack0", "SwordAttack90", "SwordAttack180", "SwordAttack270", "SwordExtend0", "SwordExtend01", "SwordExtend02", "HitStaggerLight", "HitStaggerHeavy", "ThrowBody"]
+	var melee_non_hosts := ["SwordDraw", "SwordSheath", "MeleeKick0", "MeleeKick90", "MeleeKick180", "MeleeKick270", "SwordAttack0", "SwordAttack90", "SwordAttack180", "SwordAttack270", "SwordExtend0", "SwordExtend01", "SwordExtend02", "WallPush", "HitStaggerLight", "HitStaggerHeavy", "PickupBody", "CarryIdle", "CarryWalk", "ThrowBody"]
 
-	# Locomotion
-	ok = ok and _link(b, h, w, "IdleWalk", "Idle", "Walk", "walking", 12, 0.16)
-	ok = ok and _link(b, h, w, "IdleRun", "Idle", "Run", "running", 14, 0.14)
-	ok = ok and _link(b, h, w, "IdleSwordWalk", "IdleSword", "Walk", "walking", 12, 0.16)
-	ok = ok and _link(b, h, w, "IdleSwordRun", "IdleSword", "Run", "running", 14, 0.14)
+	# Locomotion (explicit transitions + scoped AnyState fan-in)
+	ok = ok and _link(b, h, w, "Any_IdleToWalk", "*", "Walk", "walking", 12, 0.16, 0.0, {"from_groups": ["Locomotion"], "exclude_from": ["LookAround", "IdleToWalk", "IdleToRun", "Walk", "Run", "RunSprint", "RunToIdle", "Turn180", "Strafe"] + strafe_aux})
+	ok = ok and _link(b, h, w, "Any_IdleToRun", "*", "Run", "running", 14, 0.14, 0.0, {"from_groups": ["Locomotion"], "exclude_from": ["LookAround", "IdleToWalk", "IdleToRun", "Walk", "Run", "RunSprint", "RunToIdle", "Turn180", "Strafe"] + strafe_aux})
 	ok = ok and _link(b, h, w, "IdleToWalkEv", "Idle", "IdleToWalk", "event", 28, 0.14, 0.0, {"event_name": "StartWalking"})
 	ok = ok and _link(b, h, w, "IdleToWalkDone", "IdleToWalk", "Walk", "finished", 25, 0.14)
 	ok = ok and _link(b, h, w, "IdleToRunEv", "Idle", "IdleToRun", "event", 29, 0.14, 0.0, {"event_name": "ToRunning"})
@@ -884,24 +891,15 @@ func _build_grand_history_and_v6() -> bool:
 	ok = ok and _link(b, h, w, "RunBrakeStopEv", "Run", "RunToIdle", "event", 30, 0.16, 0.0, {"event_name": "BrakeStop"})
 	ok = ok and _link(b, h, w, "RunToIdleDone", "RunToIdle", "Idle", "finished", 20, 0.18)
 	ok = ok and _link(b, h, w, "RunToIdleMove", "RunToIdle", "Run", "running", 18, 0.14)
-	ok = ok and _link(b, h, w, "RunToSprint", "Run", "RunSprint", "sensor:sprint", 20, 0.16)
-	ok = ok and _link(b, h, w, "WalkToSprint", "Walk", "RunSprint", "sensor:sprint", 20, 0.16)
-	ok = ok and _link(b, h, w, "IdleToSprint", "Idle", "RunSprint", "sensor:sprint", 20, 0.16)
+	ok = ok and _link(b, h, w, "Any_ToSprint", "*", "RunSprint", "sensor:sprint", 20, 0.16, 0.0, {"from_groups": ["Locomotion"], "exclude_from": sprint_4_excl})
 	ok = ok and _link(b, h, w, "SprintToRun", "RunSprint", "Run", "running", 14, 0.18)
 	ok = ok and _link(b, h, w, "SprintToIdle", "RunSprint", "Idle", "idle", 10, 0.22)
 	ok = ok and _link(b, h, w, "StrafeToIdle", "Strafe", "Idle", "idle", 10, 0.18)
 	ok = ok and _link(b, h, w, "StrafeToIdleSword", "Strafe", "IdleSword", "event", 14, 0.18, 0.0, {"event_name": "StrafeIdleSword"})
-	ok = ok and _link(b, h, w, "IdleEnterStrafe", "Idle", "Strafe", "event", 24, 0.14, 0.0, {"event_name": "EnterStrafe"})
-	ok = ok and _link(b, h, w, "IdleSwordEnterStrafe", "IdleSword", "Strafe", "event", 24, 0.14, 0.0, {"event_name": "EnterStrafe"})
-	ok = ok and _link(b, h, w, "WalkEnterStrafe", "Walk", "Strafe", "event", 24, 0.14, 0.0, {"event_name": "EnterStrafe"})
-	ok = ok and _link(b, h, w, "RunEnterStrafe", "Run", "Strafe", "event", 24, 0.14, 0.0, {"event_name": "EnterStrafe"})
-	ok = ok and _link(b, h, w, "StrafeToSprint", "Strafe", "RunSprint", "sensor:sprint", 20, 0.16)
+	ok = ok and _link(b, h, w, "Any_EnterStrafe", "*", "Strafe", "event", 24, 0.14, 0.0, {"event_name": "EnterStrafe", "from_groups": ["Locomotion"], "exclude_from": strafe_4_excl})
 	for s_dir in ["sensor:walkback", "sensor:walkleft", "sensor:walkright", "sensor:runback", "sensor:runleft", "sensor:runright"]:
 		var tag: String = str(s_dir).replace("sensor:", "")
-		ok = ok and _link(b, h, w, "Idle_" + tag, "Idle", "Strafe", s_dir, 16, 0.15)
-		ok = ok and _link(b, h, w, "IdleSword_" + tag, "IdleSword", "Strafe", s_dir, 16, 0.15)
-		ok = ok and _link(b, h, w, "Walk_" + tag, "Walk", "Strafe", s_dir, 16, 0.15)
-		ok = ok and _link(b, h, w, "Run_" + tag, "Run", "Strafe", s_dir, 16, 0.15)
+		ok = ok and _link(b, h, w, "Any_Strafe_" + tag, "*", "Strafe", s_dir, 16, 0.15, 0.0, {"from_groups": ["Locomotion"], "exclude_from": strafe_4_excl})
 
 	# Utility events (hotkeys non-overlapping Graph.ADVANCED!)
 	ok = ok and _link(b, h, w, "LookAroundEv", "Idle", "LookAround", "event", 30, 0.16, 0.0, {"event_name": "LookAround", "key": "G"})
@@ -921,9 +919,7 @@ func _build_grand_history_and_v6() -> bool:
 	ok = ok and _link(b, h, w, "StrafeDrawEv", "Strafe", "StrafeSwordDraw", "event", 70, 0.12, 0.0, {"event_name": "StrafeDraw"})
 	ok = ok and _link(b, h, w, "StrafeSheathEv", "Strafe", "StrafeSwordSheath", "event", 70, 0.12, 0.0, {"event_name": "StrafeSheath"})
 	ok = ok and _link(b, h, w, "StrafeAttackEv", "Strafe", "StrafeSwordAttack", "event", 70, 0.10, 0.0, {"event_name": "HeavyAttack"})
-	ok = ok and _link(b, h, w, "StrafeDrawDone", "StrafeSwordDraw", "Strafe", "event", 30, 0.15, 0.0, {"event_name": "StrafeActionDone"})
-	ok = ok and _link(b, h, w, "StrafeSheathDone", "StrafeSwordSheath", "Strafe", "event", 30, 0.15, 0.0, {"event_name": "StrafeActionDone"})
-	ok = ok and _link(b, h, w, "StrafeAttackDone", "StrafeSwordAttack", "Strafe", "event", 30, 0.15, 0.0, {"event_name": "StrafeActionDone"})
+	ok = ok and _link(b, h, w, "Any_StrafeActionDone", "*", "Strafe", "event", 30, 0.15, 0.0, {"event_name": "StrafeActionDone", "from_groups": ["Locomotion/Strafe"], "exclude_from": ["Strafe", "StrafeForward", "StrafeRight", "StrafeBack", "StrafeLeft"]})
 
 	# Weapon Draw / Sheath (E)
 	ok = ok and _link(b, h, w, "DrawSwordEv", "Idle", "SwordDraw", "event", 60, 0.12, 0.0, {"event_name": "WeaponToggle", "key": "E"})
@@ -933,31 +929,26 @@ func _build_grand_history_and_v6() -> bool:
 	ok = ok and _link(b, h, w, "IdleSwordToIdle", "IdleSword", "Idle", "var_eq:WeaponDrawn", 15, 0.18, 0.0)
 
 	# Cover (Q / sensor:crouch / sensor:sneak)
-	for csrc in ["Idle", "Walk", "Run", "RunSprint", "IdleSword"]:
-		ok = ok and _link(b, h, w, "Cover_" + csrc, csrc, "IntoCover", "event", 52, 0.15, 0.0, {"event_name": "ToggleCover", "key": "Q"} if csrc == "Idle" else {"event_name": "ToggleCover"})
+	ok = ok and _link(b, h, w, "Any_ToggleCover", "*", "IntoCover", "event", 52, 0.15, 0.0, {"event_name": "ToggleCover", "key": "Q", "from_groups": ["Locomotion"], "exclude_from": cover_5_excl})
 	ok = ok and _link(b, h, w, "IdleCrouch", "Idle", "InCover", "sensor:crouch", 22, 0.16)
 	ok = ok and _link(b, h, w, "IdleSneak", "Idle", "InCover", "sensor:sneak", 22, 0.16)
 	ok = ok and _link(b, h, w, "IntoCoverDoneCrouch", "IntoCover", "InCover", "finished", 25, 0.14)
 	ok = ok and _link(b, h, w, "CoverToStand", "InCover", "CoverStanding", "var_eq:CoverCrouched", 30, 0.16, 0.0)
 	ok = ok and _link(b, h, w, "StandToCover", "CoverStanding", "InCover", "var_eq:CoverCrouched", 30, 0.16, 1.0)
-	ok = ok and _link(b, h, w, "OutCoverEv", "InCover", "OutOfCover", "event", 52, 0.18, 0.0, {"event_name": "ToggleCover"})
-	ok = ok and _link(b, h, w, "OutCoverStandEv", "CoverStanding", "OutOfCover", "event", 52, 0.18, 0.0, {"event_name": "ToggleCover"})
+	ok = ok and _link(b, h, w, "Any_OutCover", "*", "OutOfCover", "event", 52, 0.18, 0.0, {"event_name": "ToggleCover", "from_groups": ["Cover"], "exclude_from": ["IntoCover", "InCoverIdle", "InCoverWalk", "CoverStandingIdle", "CoverStandingWalk", "OutOfCover"]})
 	ok = ok and _link(b, h, w, "OutCoverRun", "InCover", "OutOfCover", "sensor:sprint", 24, 0.18)
 	ok = ok and _link(b, h, w, "OutCoverDone", "OutOfCover", "Idle", "finished", 25, 0.20)
 
-	# Parkour (Vault / Climb / Jump / Fall / HardLand / DiveRoll)
-	for psrc in ["Idle", "Walk", "Run", "RunSprint", "Strafe", "IdleSword"]:
-		ok = ok and _link(b, h, w, "LowLedge_" + psrc, psrc, "VaultWall", "sensor:low_ledge", 72, 0.10)
-		ok = ok and _link(b, h, w, "HighLedge_" + psrc, psrc, "ClimbUp", "sensor:high_ledge", 72, 0.10)
-		ok = ok and _link(b, h, w, "Jump_" + psrc, psrc, "JumpSpot" if psrc in ["Idle", "IdleSword"] else "RunJump", "jumping", 50, 0.08)
-		ok = ok and _link(b, h, w, "Roll_" + psrc, psrc, "RunDiveRoll", "sensor:roll", 68, 0.08)
-	ok = ok and _link(b, h, w, "DodgeEv", "Idle", "RunDiveRoll", "event", 64, 0.08, 0.0, {"event_name": "Dodge", "key": "F"})
-	for dsrc in ["Walk", "Run", "RunSprint", "Strafe", "IdleSword"]:
-		ok = ok and _link(b, h, w, "Dodge_" + dsrc, dsrc, "RunDiveRoll", "event", 64, 0.08, 0.0, {"event_name": "Dodge"})
+	# Parkour (Vault / Climb / Jump / Fall / HardLand / DiveRoll / WebSwing / SlopeSlide)
+	ok = ok and _link(b, h, w, "Any_LowLedge", "*", "VaultWall", "sensor:low_ledge", 72, 0.10, 0.0, {"from_groups": ["Locomotion"], "exclude_from": parkour_entry_excl})
+	ok = ok and _link(b, h, w, "Any_HighLedge", "*", "ClimbUp", "sensor:high_ledge", 72, 0.10, 0.0, {"from_groups": ["Locomotion"], "exclude_from": parkour_entry_excl})
+	ok = ok and _link(b, h, w, "Any_IdleToJumpSpot", "*", "JumpSpot", "jumping", 50, 0.08, 0.0, {"from_groups": ["Locomotion"], "exclude_from": ["LookAround", "IdleToWalk", "IdleToRun", "Walk", "Run", "RunSprint", "RunToIdle", "Turn180", "Strafe"] + strafe_aux})
+	ok = ok and _link(b, h, w, "Any_RunJump", "*", "RunJump", "jumping", 50, 0.08, 0.0, {"from_groups": ["Locomotion"], "exclude_from": ["Idle", "IdleSword"] + parkour_entry_excl})
+	ok = ok and _link(b, h, w, "Any_Roll", "*", "RunDiveRoll", "sensor:roll", 68, 0.08, 0.0, {"from_groups": ["Locomotion"], "exclude_from": parkour_entry_excl})
+	ok = ok and _link(b, h, w, "Any_Dodge", "*", "RunDiveRoll", "event", 64, 0.08, 0.0, {"event_name": "Dodge", "key": "F", "from_groups": ["Locomotion"], "exclude_from": parkour_entry_excl})
 	ok = ok and _link(b, h, w, "VaultDone", "VaultWall", "Idle", "finished", 25, 0.15)
-	for vsrc in ["Idle", "Walk", "Run", "RunSprint", "Strafe", "IdleSword"]:
-		ok = ok and _link(b, h, w, "VaultOver_" + vsrc, vsrc, "VaultOver", "event", 70, 0.10, 0.0, {"event_name": "VaultOver", "key": "O"} if vsrc == "Idle" else {"event_name": "VaultOver"})
-		ok = ok and _link(b, h, w, "LadderMount_" + vsrc, vsrc, "LadderMount", "event", 66, 0.10, 0.0, {"event_name": "LadderMount", "key": "N"} if vsrc == "Idle" else {"event_name": "LadderMount"})
+	ok = ok and _link(b, h, w, "Any_VaultOver", "*", "VaultOver", "event", 70, 0.10, 0.0, {"event_name": "VaultOver", "key": "O", "from_groups": ["Locomotion"], "exclude_from": parkour_entry_excl})
+	ok = ok and _link(b, h, w, "Any_LadderMount", "*", "LadderMount", "event", 66, 0.10, 0.0, {"event_name": "LadderMount", "key": "N", "from_groups": ["Locomotion"], "exclude_from": parkour_entry_excl})
 	ok = ok and _link(b, h, w, "VaultOverDone", "VaultOver", "Idle", "finished", 25, 0.15)
 	ok = ok and _link(b, h, w, "ClimbEv", "Idle", "ClimbJumpUp", "event", 60, 0.08, 0.0, {"event_name": "Climb", "key": "P"})
 	ok = ok and _link(b, h, w, "ClimbGrab", "ClimbJumpUp", "ClimbHang", "finished", 25, 0.08)
@@ -974,28 +965,21 @@ func _build_grand_history_and_v6() -> bool:
 	ok = ok and _link(b, h, w, "ShimmyLStopRel", "HangShimmyLeft", "ClimbHang", "released:left", 24, 0.10)
 	ok = ok and _link(b, h, w, "ShimmyRStopEv", "HangShimmyRight", "ClimbHang", "event", 32, 0.10, 0.0, {"event_name": "ShimmyStop"})
 	ok = ok and _link(b, h, w, "ShimmyRStopRel", "HangShimmyRight", "ClimbHang", "released:right", 24, 0.10)
-	for hsid in ["ClimbHang", "HangShimmyLeft", "HangShimmyRight"]:
-		ok = ok and _link(b, h, w, hsid + "_ClimbEv", hsid, "ClimbFromHang", "event", 36, 0.14, 0.0, {"event_name": "ClimbFromHang"})
-		ok = ok and _link(b, h, w, hsid + "_ClimbJump", hsid, "ClimbFromHang", "pressed:jump", 30, 0.14)
-		if hsid != "ClimbHang":
-			ok = ok and _link(b, h, w, hsid + "_DropEv", hsid, "DropDown", "event", 35, 0.12, 0.0, {"event_name": "DropDown"})
-		ok = ok and _link(b, h, w, hsid + "_DropCrouch", hsid, "DropDown", "pressed:crouch", 29, 0.12)
+	ok = ok and _link(b, h, w, "Any_ClimbFromHangEv", "*", "ClimbFromHang", "event", 36, 0.14, 0.0, {"event_name": "ClimbFromHang", "from_groups": ["Parkour/Hang"], "exclude_from": ["ClimbJumpUp", "ClimbFromHang"]})
+	ok = ok and _link(b, h, w, "Any_ClimbFromHangJump", "*", "ClimbFromHang", "pressed:jump", 30, 0.14, 0.0, {"from_groups": ["Parkour/Hang"], "exclude_from": ["ClimbJumpUp", "ClimbFromHang"]})
 	ok = ok and _link(b, h, w, "ClimbFromHangDone", "ClimbFromHang", "Idle", "finished", 25, 0.15)
 	ok = ok and _link(b, h, w, "LadderMountDone", "LadderMount", "LadderIdle", "finished", 25, 0.12)
 	ok = ok and _link(b, h, w, "LadderUpEv", "LadderIdle", "LadderClimbUp", "event", 34, 0.10, 0.0, {"event_name": "LadderUp"})
 	ok = ok and _link(b, h, w, "LadderUpHeld", "LadderIdle", "LadderClimbUp", "held:forward", 28, 0.10)
 	ok = ok and _link(b, h, w, "LadderPauseEv", "LadderClimbUp", "LadderIdle", "event", 32, 0.10, 0.0, {"event_name": "LadderPause"})
 	ok = ok and _link(b, h, w, "LadderPauseRel", "LadderClimbUp", "LadderIdle", "released:forward", 24, 0.10)
-	for lsid in ["LadderIdle", "LadderClimbUp"]:
-		ok = ok and _link(b, h, w, lsid + "_TopOut", lsid, "LadderTopOut", "event", 42, 0.14, 0.0, {"event_name": "LadderTopOut"})
-		ok = ok and _link(b, h, w, lsid + "_DropEv", lsid, "DropDown", "event", 35, 0.12, 0.0, {"event_name": "DropDown"})
-		ok = ok and _link(b, h, w, lsid + "_DropCrouch", lsid, "DropDown", "pressed:crouch", 29, 0.12)
+	ok = ok and _link(b, h, w, "Any_LadderTopOut", "*", "LadderTopOut", "event", 42, 0.14, 0.0, {"event_name": "LadderTopOut", "from_groups": ["Parkour/Ladder"], "exclude_from": ["LadderMount", "LadderTopOut"]})
+	ok = ok and _link(b, h, w, "Any_DropDownEv", "*", "DropDown", "event", 35, 0.12, 0.0, {"event_name": "DropDown", "from_groups": ["Parkour/Hang", "Parkour/Ladder"], "exclude_from": ["ClimbJumpUp", "ClimbFromHang", "LadderMount", "LadderTopOut"]})
+	ok = ok and _link(b, h, w, "Any_DropDownCrouch", "*", "DropDown", "pressed:crouch", 29, 0.12, 0.0, {"from_groups": ["Parkour/Hang", "Parkour/Ladder"], "exclude_from": ["ClimbJumpUp", "ClimbFromHang", "LadderMount", "LadderTopOut"]})
 	ok = ok and _link(b, h, w, "LadderTopOutDone", "LadderTopOut", "Idle", "finished", 25, 0.15)
-	ok = ok and _link(b, h, w, "DropDownEv", "ClimbHang", "DropDown", "event", 35, 0.12, 0.0, {"event_name": "DropDown"})
 	ok = ok and _link(b, h, w, "ClimbUpDone", "ClimbUp", "Idle", "finished", 25, 0.15)
 	ok = ok and _link(b, h, w, "DropDone", "DropDown", "Idle", "finished", 25, 0.15)
-	ok = ok and _link(b, h, w, "SpotToFall", "JumpSpot", "Falling", "airborne", 30, 0.12)
-	ok = ok and _link(b, h, w, "RunToFall", "RunJump", "Falling", "airborne", 30, 0.12)
+	ok = ok and _link(b, h, w, "Any_AirToFall", "*", "Falling", "airborne", 30, 0.12, 0.0, {"from_groups": ["Parkour/Air"], "exclude_from": ["Falling", "LandStop", "LandRun", "LandHard", "RunDiveRoll", "WebSwing", "SlopeSlide", "SlopeSlideExit"]})
 	ok = ok and _link(b, h, w, "FallHard", "Falling", "LandHard", "var_eq:HardLandReady", 50, 0.08, 1.0)
 	ok = ok and _link(b, h, w, "FallLandStop", "Falling", "LandStop", "landed", 42, 0.10)
 	ok = ok and _link(b, h, w, "FallLandRun", "Falling", "LandRun", "grounded", 36, 0.10)
@@ -1003,55 +987,42 @@ func _build_grand_history_and_v6() -> bool:
 	ok = ok and _link(b, h, w, "LandRunDone", "LandRun", "Run", "finished", 20, 0.15)
 	ok = ok and _link(b, h, w, "LandHardDone", "LandHard", "Idle", "finished", 20, 0.15)
 	ok = ok and _link(b, h, w, "RollDone", "RunDiveRoll", "Idle", "finished", 20, 0.14)
-	for wsrc in ["Idle", "Run", "RunSprint", "JumpSpot", "RunJump", "Falling"]:
-		ok = ok and _link(b, h, w, "WebSwing_" + wsrc, wsrc, "WebSwing", "event", 74, 0.10, 0.0, {"event_name": "WebSwing", "key": "Y"} if wsrc == "Idle" else {"event_name": "WebSwing"})
+	ok = ok and _link(b, h, w, "Any_WebSwing", "*", "WebSwing", "event", 74, 0.10, 0.0, {"event_name": "WebSwing", "key": "Y", "from_groups": ["Locomotion", "Parkour/Air"], "exclude_from": web_excl})
 	ok = ok and _link(b, h, w, "WebSwingNext", "WebSwing", "WebSwing", "event", 76, 0.06, 0.0, {"event_name": "NextSwing", "allow_self": true, "self_mode": "continue"})
 	ok = ok and _link(b, h, w, "WebSwingRelEv", "WebSwing", "Falling", "event", 78, 0.12, 0.0, {"event_name": "WebSwingRelease"})
 	ok = ok and _link(b, h, w, "WebSwingRelJump", "WebSwing", "Falling", "pressed:jump", 72, 0.12)
-	for slsrc in ["Idle", "Walk", "Run", "RunSprint", "Strafe", "Falling"]:
-		ok = ok and _link(b, h, w, "Slide_" + slsrc, slsrc, "SlopeSlide", "event", 74, 0.12, 0.0, {"event_name": "StartSlide", "key": "Z"} if slsrc == "Idle" else {"event_name": "StartSlide"})
+	ok = ok and _link(b, h, w, "Any_SlopeSlide", "*", "SlopeSlide", "event", 74, 0.12, 0.0, {"event_name": "StartSlide", "key": "Z", "from_groups": ["Locomotion", "Parkour/Air"], "exclude_from": slide_excl})
 	ok = ok and _link(b, h, w, "SlideDoneEv", "SlopeSlide", "SlopeSlideExit", "event", 40, 0.14, 0.0, {"event_name": "SlideDone"})
 	ok = ok and _link(b, h, w, "SlideJump", "SlopeSlide", "JumpSpot", "pressed:jump", 55, 0.10)
 	ok = ok and _link(b, h, w, "SlideExitDone", "SlopeSlideExit", "Idle", "finished", 25, 0.18)
 
-	# Melee Entry from Locomotion (J=LightAttack, K=HeavyAttack, L=ChainExtend, H=Shove)
-	for msrc in loco_sources:
-		var k_opts := {"event_name": "LightAttack", "key": "J"} if msrc == "Idle" else {"event_name": "LightAttack"}
-		var h_opts := {"event_name": "HeavyAttack", "key": "K"} if msrc == "Idle" else {"event_name": "HeavyAttack"}
-		var l_opts := {"event_name": "ChainExtend", "key": "L"} if msrc == "Idle" else {"event_name": "ChainExtend"}
-		var s_opts := {"event_name": "Shove", "key": "H"} if msrc == "Idle" else {"event_name": "Shove"}
-		ok = ok and _link(b, h, w, "Kick_" + msrc, msrc, "MeleeKick", "event", 66, 0.08, 0.0, k_opts)
-		if msrc != "Strafe":
-			ok = ok and _link(b, h, w, "Atk_" + msrc, msrc, "SwordAttack", "event", 68, 0.08, 0.0, h_opts)
-		if msrc in ["Idle", "IdleSword"]:
-			ok = ok and _link(b, h, w, "Ext_" + msrc, msrc, "SwordExtend", "event", 68, 0.08, 0.0, l_opts)
-			ok = ok and _link(b, h, w, "Shove_" + msrc, msrc, "WallPush", "event", 58, 0.10, 0.0, s_opts)
+	# Melee Entry from Locomotion via scoped AnyState (J=LightAttack, K=HeavyAttack, L=ChainExtend, H=Shove)
+	ok = ok and _link(b, h, w, "Any_LightAttack", "*", "MeleeKick", "event", 66, 0.08, 0.0, {"event_name": "LightAttack", "key": "J", "from_groups": ["Locomotion"], "exclude_from": loco_non_sources})
+	ok = ok and _link(b, h, w, "Any_HeavyAttack", "*", "SwordAttack", "event", 68, 0.08, 0.0, {"event_name": "HeavyAttack", "key": "K", "from_groups": ["Locomotion"], "exclude_from": loco_non_sources + ["Strafe"]})
+	ok = ok and _link(b, h, w, "Any_ChainExtend", "*", "SwordExtend", "event", 68, 0.08, 0.0, {"event_name": "ChainExtend", "key": "L", "from_groups": ["Locomotion"], "exclude_from": ["LookAround", "IdleToWalk", "IdleToRun", "Walk", "Run", "RunSprint", "RunToIdle", "Turn180", "Strafe"] + strafe_aux})
+	ok = ok and _link(b, h, w, "Any_Shove", "*", "WallPush", "event", 58, 0.10, 0.0, {"event_name": "Shove", "key": "H", "from_groups": ["Locomotion"], "exclude_from": ["LookAround", "IdleToWalk", "IdleToRun", "Walk", "Run", "RunSprint", "RunToIdle", "Turn180", "Strafe"] + strafe_aux})
 	ok = ok and _link(b, h, w, "WallPushDone", "WallPush", "Idle", "finished", 20, 0.15)
 
 	# 4-Phase Cancel Window Transitions (normalized u in [0,1], clip-length & FatigueSpeedScale independent!)
-	for triple in [["MeleeKick", "Idle"], ["SwordAttack", "IdleSword"], ["SwordExtend", "IdleSword"]]:
-		var mid: String = triple[0]
-		var fin_to: String = triple[1]
-		var u_start_end := 0.22
-		var u_chain_beg := 0.38
-		var u_chain_end := 0.65
-		# Phase 0: Startup cancel [0.00 .. 0.22] -> Dodge (RunDiveRoll)
-		ok = ok and _link(b, h, w, mid + "_StartupDodge", mid, "RunDiveRoll", "event", 80, 0.08, 0.0, {"event_name": "Dodge", "trigger_exit": u_start_end, "trigger_normalized": true})
-		# Phase 1: Active lock [0.22 .. 0.38] -> NO player attack/move cancels; only Ragdoll (95) interrupts!
-		# Phase 2: HitConfirm / Chain [0.38 .. 0.65]
-		if mid == "MeleeKick":
-			ok = ok and _link(b, h, w, mid + "_ChainKick", mid, "MeleeKick", "event", 78, 0.08, 0.0, {"event_name": "LightAttack", "trigger_enter": u_chain_beg, "trigger_exit": u_chain_end, "trigger_normalized": true, "allow_self": true, "self_mode": "reset"})
-			ok = ok and _link(b, h, w, mid + "_ChainHeavy", mid, "SwordAttack", "event", 79, 0.08, 0.0, {"event_name": "HeavyAttack", "trigger_enter": u_chain_beg, "trigger_exit": u_chain_end, "trigger_normalized": true})
-		elif mid == "SwordAttack":
-			ok = ok and _link(b, h, w, mid + "_ChainExtend", mid, "SwordExtend", "event", 79, 0.08, 0.0, {"event_name": "ChainExtend", "trigger_enter": u_chain_beg, "trigger_exit": u_chain_end, "trigger_normalized": true})
-		elif mid == "SwordExtend":
-			ok = ok and _link(b, h, w, mid + "_ChainLoop", mid, "SwordExtend", "event", 79, 0.08, 0.0, {"event_name": "ChainExtend", "trigger_enter": u_chain_beg, "trigger_exit": u_chain_end, "trigger_normalized": true, "allow_self": true, "self_mode": "reset"})
-		# Phase 3: Recovery cancel [0.65 .. 1.00]
-		ok = ok and _link(b, h, w, mid + "_RecSprint", mid, "RunSprint", "sensor:sprint", 74, 0.14, 0.0, {"trigger_enter": u_chain_end, "trigger_normalized": true})
-		ok = ok and _link(b, h, w, mid + "_RecRun", mid, "Run", "running", 72, 0.14, 0.0, {"trigger_enter": u_chain_end, "trigger_normalized": true})
-		ok = ok and _link(b, h, w, mid + "_RecWalk", mid, "Walk", "walking", 70, 0.14, 0.0, {"trigger_enter": u_chain_end, "trigger_normalized": true})
-		ok = ok and _link(b, h, w, mid + "_RecCover", mid, "IntoCover", "event", 75, 0.12, 0.0, {"event_name": "ToggleCover", "trigger_enter": u_chain_end, "trigger_normalized": true})
-		ok = ok and _link(b, h, w, mid + "_Done", mid, fin_to, "finished", 25, 0.14)
+	var u_start_end := 0.22
+	var u_chain_beg := 0.38
+	var u_chain_end := 0.65
+	# Phase 0: Startup cancel [0.00 .. 0.22] -> Dodge (RunDiveRoll)
+	ok = ok and _link(b, h, w, "Any_MeleeStartupDodge", "*", "RunDiveRoll", "event", 80, 0.08, 0.0, {"event_name": "Dodge", "trigger_exit": u_start_end, "trigger_normalized": true, "from_groups": ["MeleeCombat"], "exclude_from": melee_non_hosts})
+	# Phase 1: Active lock [0.22 .. 0.38] -> NO player attack/move cancels; only Ragdoll (95) interrupts!
+	# Phase 2: HitConfirm / Chain [0.38 .. 0.65] (kept explicit per attack host)
+	ok = ok and _link(b, h, w, "MeleeKick_ChainKick", "MeleeKick", "MeleeKick", "event", 78, 0.08, 0.0, {"event_name": "LightAttack", "trigger_enter": u_chain_beg, "trigger_exit": u_chain_end, "trigger_normalized": true, "allow_self": true, "self_mode": "reset"})
+	ok = ok and _link(b, h, w, "MeleeKick_ChainHeavy", "MeleeKick", "SwordAttack", "event", 79, 0.08, 0.0, {"event_name": "HeavyAttack", "trigger_enter": u_chain_beg, "trigger_exit": u_chain_end, "trigger_normalized": true})
+	ok = ok and _link(b, h, w, "SwordAttack_ChainExtend", "SwordAttack", "SwordExtend", "event", 79, 0.08, 0.0, {"event_name": "ChainExtend", "trigger_enter": u_chain_beg, "trigger_exit": u_chain_end, "trigger_normalized": true})
+	ok = ok and _link(b, h, w, "SwordExtend_ChainLoop", "SwordExtend", "SwordExtend", "event", 79, 0.08, 0.0, {"event_name": "ChainExtend", "trigger_enter": u_chain_beg, "trigger_exit": u_chain_end, "trigger_normalized": true, "allow_self": true, "self_mode": "reset"})
+	# Phase 3: Recovery cancel [0.65 .. 1.00] (shared via scoped AnyState on MeleeCombat hosts)
+	ok = ok and _link(b, h, w, "Any_MeleeRecSprint", "*", "RunSprint", "sensor:sprint", 74, 0.14, 0.0, {"trigger_enter": u_chain_end, "trigger_normalized": true, "from_groups": ["MeleeCombat"], "exclude_from": melee_non_hosts})
+	ok = ok and _link(b, h, w, "Any_MeleeRecRun", "*", "Run", "running", 72, 0.14, 0.0, {"trigger_enter": u_chain_end, "trigger_normalized": true, "from_groups": ["MeleeCombat"], "exclude_from": melee_non_hosts})
+	ok = ok and _link(b, h, w, "Any_MeleeRecWalk", "*", "Walk", "walking", 70, 0.14, 0.0, {"trigger_enter": u_chain_end, "trigger_normalized": true, "from_groups": ["MeleeCombat"], "exclude_from": melee_non_hosts})
+	ok = ok and _link(b, h, w, "Any_MeleeRecCover", "*", "IntoCover", "event", 75, 0.12, 0.0, {"event_name": "ToggleCover", "trigger_enter": u_chain_end, "trigger_normalized": true, "from_groups": ["MeleeCombat"], "exclude_from": melee_non_hosts})
+	ok = ok and _link(b, h, w, "MeleeKick_Done", "MeleeKick", "Idle", "finished", 25, 0.14)
+	ok = ok and _link(b, h, w, "SwordAttack_Done", "SwordAttack", "IdleSword", "finished", 25, 0.14)
+	ok = ok and _link(b, h, w, "SwordExtend_Done", "SwordExtend", "IdleSword", "finished", 25, 0.14)
 
 	# HAT-native Generators: Docking warp (Cover / Vault / Climb) & N-clip Pose Matching recovery
 	ok = ok and _g(b, h, w, {"op": "generator", "id": "IntoCover", "kind": "docking", "clips": ["IntoCover"], "params": {"u_start": 0.0, "u_end": 0.92, "rot_end": 0.85, "warp_y": false, "warp_rotation": true}})
@@ -1070,12 +1041,10 @@ func _build_grand_history_and_v6() -> bool:
 	ok = ok and _link(b, h, w, "CollapseSensor", "*", "Ragdoll", "sensor:collapse", 95, 0.08)
 	ok = ok and _link(b, h, w, "ImpactRagdollEv", "*", "Ragdoll", "event", 95, 0.08, 0.0, {"event_name": "ImpactRagdoll"})
 
-	# Hit Reactions & NM Active-Balance Pushback (excluded from Ragdoll & RunDiveRoll so dodges evade cleanly)
-	var hit_sources := loco_sources + ["StrafeSwordDraw", "StrafeSwordSheath", "StrafeSwordAttack", "IntoCover", "InCover", "CoverStanding", "MeleeKick", "SwordAttack", "SwordExtend", "WallPush", "CarryIdle", "CarryWalk", "PickupBody", "SwordDraw", "SwordSheath"]
-	for hsrc in hit_sources:
-		ok = ok and _link(b, h, w, "HitL_" + hsrc, hsrc, "HitStaggerLight", "event", 86, 0.06, 0.0, {"event_name": "HitLight"})
-		ok = ok and _link(b, h, w, "HitH_" + hsrc, hsrc, "HitStaggerHeavy", "event", 88, 0.06, 0.0, {"event_name": "HitHeavy"})
-		ok = ok and _link(b, h, w, "HitNM_" + hsrc, hsrc, "NMStagger", "event", 89, 0.06, 0.0, {"event_name": "HitNMPush"})
+	# Hit Reactions & NM Active-Balance Pushback (69 fan-in edges -> 3 scoped AnyState edges!)
+	ok = ok and _link(b, h, w, "Any_HitLight", "*", "HitStaggerLight", "event", 86, 0.06, 0.0, {"event_name": "HitLight", "from_groups": ["Locomotion", "Cover", "MeleeCombat"], "exclude_from": hit_excl})
+	ok = ok and _link(b, h, w, "Any_HitHeavy", "*", "HitStaggerHeavy", "event", 88, 0.06, 0.0, {"event_name": "HitHeavy", "from_groups": ["Locomotion", "Cover", "MeleeCombat"], "exclude_from": hit_excl})
+	ok = ok and _link(b, h, w, "Any_HitNMPush", "*", "NMStagger", "event", 89, 0.06, 0.0, {"event_name": "HitNMPush", "from_groups": ["Locomotion", "Cover", "MeleeCombat"], "exclude_from": hit_excl})
 	ok = ok and _link(b, h, w, "HitL_EscalateH", "HitStaggerLight", "HitStaggerHeavy", "event", 88, 0.06, 0.0, {"event_name": "HitHeavy"})
 	ok = ok and _link(b, h, w, "HitLDone", "HitStaggerLight", "Idle", "finished", 25, 0.14)
 	ok = ok and _link(b, h, w, "HitHDone", "HitStaggerHeavy", "Idle", "finished", 25, 0.14)
@@ -1083,16 +1052,13 @@ func _build_grand_history_and_v6() -> bool:
 	ok = ok and _link(b, h, w, "NMStaggerRecoverIdle", "NMStagger", "Idle", "event", 38, 0.20, 0.0, {"event_name": "NMRecoverIdle"})
 
 	# Overhead Lift, Carry & Vault-Wall Throw (V=Pickup, B=Throw)
-	for pk_src in loco_sources:
-		var pk_opts := {"event_name": "PickupBody", "key": "V"} if pk_src == "Idle" else {"event_name": "PickupBody"}
-		ok = ok and _link(b, h, w, "Pick_" + pk_src, pk_src, "PickupBody", "event", 74, 0.12, 0.0, pk_opts)
+	ok = ok and _link(b, h, w, "Any_PickupBody", "*", "PickupBody", "event", 74, 0.12, 0.0, {"event_name": "PickupBody", "key": "V", "from_groups": ["Locomotion"], "exclude_from": loco_non_sources})
 	ok = ok and _link(b, h, w, "PickupToCarry", "PickupBody", "CarryIdle", "finished", 30, 0.14)
 	ok = ok and _link(b, h, w, "CarryIdleWalk", "CarryIdle", "CarryWalk", "walking", 20, 0.14)
 	ok = ok and _link(b, h, w, "CarryIdleRun", "CarryIdle", "CarryWalk", "running", 22, 0.14)
 	ok = ok and _link(b, h, w, "CarryIdleSprint", "CarryIdle", "CarryWalk", "sensor:sprint", 24, 0.14)
 	ok = ok and _link(b, h, w, "CarryWalkIdle", "CarryWalk", "CarryIdle", "idle", 20, 0.16)
-	ok = ok and _link(b, h, w, "CarryIdleThrow", "CarryIdle", "ThrowBody", "event", 85, 0.10, 0.0, {"event_name": "ThrowBody", "key": "B"})
-	ok = ok and _link(b, h, w, "CarryWalkThrow", "CarryWalk", "ThrowBody", "event", 85, 0.10, 0.0, {"event_name": "ThrowBody"})
+	ok = ok and _link(b, h, w, "Any_CarryThrow", "*", "ThrowBody", "event", 85, 0.10, 0.0, {"event_name": "ThrowBody", "key": "B", "from_groups": ["MeleeCombat/Carry"], "exclude_from": ["PickupBody", "ThrowBody"]})
 	ok = ok and _link(b, h, w, "ThrowDone", "ThrowBody", "Idle", "finished", 25, 0.16)
 	ok = ok and _link(b, h, w, "RiseFront", "Ragdoll", "RecoverFront", "sensor:rise_front", 90, 0.15)
 	ok = ok and _link(b, h, w, "RiseBack", "Ragdoll", "RecoverBack", "sensor:rise_back", 90, 0.15)
