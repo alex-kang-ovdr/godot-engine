@@ -344,14 +344,20 @@ func capture_rest_target_poses(actor_xf: Transform3D) -> Dictionary:
 		targets[bk] = root_xf * measured
 	return targets
 
-func apply_powered_drive(dt: float, target_poses: Dictionary, global_gain: float = 1.0, gravity_comp: bool = true) -> int:
+func apply_powered_drive(dt: float, target_poses: Dictionary, global_gain: float = 1.0, gravity_comp = 1.0) -> int:
 	if bodies.is_empty() or target_poses.is_empty() or dt <= 0.0:
 		return 0
+	var gc_scale: float = (1.0 if bool(gravity_comp) else 0.0) if gravity_comp is bool else clampf(float(gravity_comp), 0.0, 1.0)
+	var bal_err := compute_com_and_balance_error()
+	var py := anchor.global_position.y if is_instance_valid(anchor) else 0.0
+	var stand_alpha := clampf(1.0 - maxf(0.0, bal_err.length() - 0.10) / 0.35, 0.0, 1.0) * clampf((py - 0.62) / 0.32, 0.0, 1.0)
 	var driven := 0
 	for bk in bodies:
 		var body = bodies[bk]
 		if not (body is RigidBody3D) or not is_instance_valid(body) or not target_poses.has(bk):
 			continue
+		if body.angular_velocity.length() > 14.0:
+			body.angular_velocity = body.angular_velocity.limit_length(14.0)
 		var tgt: Transform3D = target_poses[bk]
 		if keyframe_bones.has(bk):
 			var p_err: Vector3 = tgt.origin - body.global_position
@@ -367,30 +373,56 @@ func apply_powered_drive(dt: float, target_poses: Dictionary, global_gain: float
 		var a_i: float = clampf(float(bone_gains.get(bk, 1.0)) * global_gain * drive_strength, 0.0, 1.0)
 		if a_i <= 0.005:
 			continue
-		var q_err: Quaternion = (tgt.basis.orthonormalized() * body.global_basis.orthonormalized().inverse()).orthonormalized().get_rotation_quaternion()
-		if q_err.w < 0.0:
-			q_err = Quaternion(-q_err.x, -q_err.y, -q_err.z, -q_err.w)
-		var angle: float = q_err.get_angle()
+		var jspec: Dictionary = _joint_by_child.get(bk, {})
 		var ks := 18.0
 		var kd := 2.5
-		var jspec: Dictionary = _joint_by_child.get(bk, {})
 		if not jspec.is_empty():
 			var ang_arr: Array = jspec.get("angular", [])
 			if not ang_arr.is_empty() and ang_arr[0] is Dictionary:
 				ks = maxf(1.0, float(ang_arr[0].get("stiffness", ks)))
 				kd = maxf(0.1, float(ang_arr[0].get("damping", kd)))
-		var tau := Vector3.ZERO
-		if angle > 0.0005:
-			tau += q_err.get_axis() * angle * (ks * a_i)
-		tau -= body.angular_velocity * (kd * sqrt(a_i))
-		var max_tau := max_drive_torque * a_i
-		if tau.length() > max_tau:
-			tau = tau.normalized() * max_tau
-		body.apply_torque(tau)
-		if gravity_comp and a_i > 0.2:
+		var pname: String = str(jspec.get("parent", "")) if not jspec.is_empty() else ""
+		var has_parent_joint: bool = pname != "" and bodies.has(pname) and target_poses.has(pname) and is_instance_valid(bodies[pname])
+		if has_parent_joint:
+			# Relative joint-space PD motor with Newton's 3rd Law action-reaction pair.
+			var pbody: RigidBody3D = bodies[pname]
+			var rel_target: Basis = ((target_poses[pname] as Transform3D).basis.orthonormalized().inverse() * tgt.basis.orthonormalized()).orthonormalized()
+			var desired_b: Basis = (pbody.global_basis.orthonormalized() * rel_target).orthonormalized()
+			var q_err: Quaternion = (desired_b * body.global_basis.orthonormalized().inverse()).orthonormalized().get_rotation_quaternion()
+			if q_err.w < 0.0:
+				q_err = Quaternion(-q_err.x, -q_err.y, -q_err.z, -q_err.w)
+			var angle: float = q_err.get_angle()
+			var eff_gain: float = a_i * lerpf(0.45, 1.0, stand_alpha)
+			var rel_omega: Vector3 = body.angular_velocity - pbody.angular_velocity
+			var tau := Vector3.ZERO
+			if angle > 0.0005:
+				tau += q_err.get_axis() * angle * (ks * eff_gain)
+			tau -= rel_omega * (kd * sqrt(maxf(0.05, eff_gain)))
+			var max_tau := max_drive_torque * eff_gain
+			if tau.length() > max_tau:
+				tau = tau.normalized() * max_tau
+			body.apply_torque(tau)
+			pbody.apply_torque(-tau * 0.65)
+		else:
+			# Root body upright balance stabilization scaled by stand_alpha so character yields once tipped.
+			var root_gain: float = a_i * stand_alpha
+			if root_gain > 0.01:
+				var q_root: Quaternion = (tgt.basis.orthonormalized() * body.global_basis.orthonormalized().inverse()).orthonormalized().get_rotation_quaternion()
+				if q_root.w < 0.0:
+					q_root = Quaternion(-q_root.x, -q_root.y, -q_root.z, -q_root.w)
+				var ang_r: float = q_root.get_angle()
+				var tau_r := Vector3.ZERO
+				if ang_r > 0.0005:
+					tau_r += q_root.get_axis() * ang_r * (ks * root_gain)
+				tau_r -= body.angular_velocity * (kd * sqrt(maxf(0.05, root_gain)))
+				var max_tau_r := max_drive_torque * root_gain
+				if tau_r.length() > max_tau_r:
+					tau_r = tau_r.normalized() * max_tau_r
+				body.apply_torque(tau_r)
+		if gc_scale > 0.01 and stand_alpha > 0.05 and a_i > 0.2:
 			var bl := str(bk).to_lower()
 			if not ("foot" in bl or "ankle" in bl):
-				body.apply_central_force(Vector3.UP * (body.mass * 9.8 * 0.35 * a_i))
+				body.apply_central_force(Vector3.UP * (body.mass * 9.8 * 0.45 * gc_scale * stand_alpha * a_i))
 		driven += 1
 	return driven
 

@@ -46,7 +46,7 @@ func before_physics(weight: float, dt: float, ctx: Dictionary) -> void:
 		return
 	rig.max_drive_torque = max_torque
 	var targets: Dictionary = rig.capture_rest_target_poses((actor as Node3D).global_transform)
-	last_driven_count = rig.apply_powered_drive(dt, targets, weight, gravity_comp > 0.5)
+	last_driven_count = rig.apply_powered_drive(dt, targets, weight, gravity_comp)
 	last_balance_error = rig.compute_com_and_balance_error()
 	active = last_driven_count > 0
 	if active:

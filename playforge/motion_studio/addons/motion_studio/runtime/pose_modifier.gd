@@ -48,6 +48,8 @@ var _blend_from_pose: Dictionary = {}
 var _blend_duration := 0.0
 var _blend_elapsed := 0.0
 var recovery_blend_active := false
+var hit_springs: Dictionary = {}
+var hit_reaction_active := false
 
 func configure(body: CharacterBody3D,settings: Dictionary):
 	actor = body
@@ -140,6 +142,70 @@ func clear_pose_blend() -> void:
 	_blend_duration = 0.0
 	_blend_elapsed = 0.0
 	recovery_blend_active = false
+	clear_hit_reactions()
+
+func clear_hit_reactions() -> void:
+	hit_springs.clear()
+	hit_reaction_active = false
+
+func apply_hit_reaction(hit_bone_name: String, world_impulse: Vector3, strength: float = 1.0) -> bool:
+	var rig := get_skeleton()
+	if not is_instance_valid(rig) or world_impulse.length_squared() < 0.0001:
+		return false
+	var hit_idx := rig.find_bone(hit_bone_name) if hit_bone_name != "" else torso
+	if hit_idx < 0:
+		hit_idx = torso
+	if hit_idx < 0:
+		return false
+	var mag := clampf(world_impulse.length() * strength, 0.6, 16.0)
+	var imp_dir := world_impulse.normalized()
+	# Build hierarchical reaction chain: struck bone (1.0), up to 2 parent torso/spine bones, plus child whiplash.
+	var chain: Array = [[hit_idx, 1.0, 14.0, 0.58]]
+	var p1 := rig.get_bone_parent(hit_idx)
+	if p1 >= 0:
+		var pn1 := rig.get_bone_name(p1).to_lower()
+		if not ("root" in pn1 or "pelvis" in pn1):
+			chain.append([p1, 0.55, 11.5, 0.52])
+			var p2 := rig.get_bone_parent(p1)
+			if p2 >= 0:
+				var pn2 := rig.get_bone_name(p2).to_lower()
+				if not ("root" in pn2 or "pelvis" in pn2):
+					chain.append([p2, 0.28, 10.0, 0.42])
+	for ci in rig.get_bone_count():
+		if rig.get_bone_parent(ci) == hit_idx:
+			var cn := rig.get_bone_name(ci).to_lower()
+			if "head" in cn or "neck" in cn:
+				chain.append([ci, -0.42, 16.0, 0.62])
+			elif "upperarm" in cn or "arm" in cn or "clavicle" in cn or "shoulder" in cn:
+				chain.append([ci, 0.42, 14.5, 0.56])
+	for entry in chain:
+		var bi: int = int(entry[0])
+		var wt: float = float(entry[1])
+		var freq: float = float(entry[2])
+		var max_rad: float = float(entry[3])
+		var g_basis: Basis = (rig.global_transform.basis * rig.get_bone_global_pose(bi).basis).orthonormalized()
+		var loc_imp: Vector3 = g_basis.inverse() * imp_dir
+		var bone_axis := Vector3.UP
+		var axis_vec := bone_axis.cross(loc_imp)
+		var twist_amt := loc_imp.x * 0.45
+		var torque_vec := axis_vec + Vector3(0.0, twist_amt, 0.0)
+		if torque_vec.length_squared() < 0.0001:
+			torque_vec = Vector3.RIGHT
+		var kick := torque_vec.normalized() * (mag * 0.85 * wt)
+		var cur: Dictionary = hit_springs.get(bi, {
+			"rot": Vector3.ZERO,
+			"vel": Vector3.ZERO,
+			"freq": freq,
+			"zeta": 0.68,
+			"max_rad": max_rad,
+		})
+		cur["vel"] = (cur["vel"] as Vector3 + kick).limit_length(18.0)
+		cur["freq"] = freq
+		cur["max_rad"] = max_rad
+		hit_springs[bi] = cur
+	hit_reaction_active = not hit_springs.is_empty()
+	active = true
+	return hit_reaction_active
 
 static func _mirror_companion_name(bname: String) -> String:
 	if "Left" in bname: return bname.replace("Left", "Right")
@@ -314,6 +380,33 @@ func _process_modification_with_delta(delta: float):
 		bend = clampf((bend+v*delta)*decay,-0.55,0.55)
 		angular_speed = (angular_speed-12.0*v*delta)*decay
 		rig.set_bone_pose_rotation(torso,rig.get_bone_pose_rotation(torso)*Quaternion(Vector3.RIGHT,bend))
+	# Multi-bone 3-axis partial-body hit-reaction damped harmonic springs
+	if not hit_springs.is_empty():
+		var hdt := minf(delta, 0.033)
+		var settled := []
+		for bi in hit_springs:
+			if bi < 0 or bi >= rig.get_bone_count():
+				settled.append(bi)
+				continue
+			var hs: Dictionary = hit_springs[bi]
+			var rot_v: Vector3 = hs["rot"]
+			var vel_v: Vector3 = hs["vel"]
+			var freq_h: float = float(hs["freq"])
+			var zeta_h: float = float(hs["zeta"])
+			var max_r: float = float(hs["max_rad"])
+			var acc_v: Vector3 = -(freq_h * freq_h) * rot_v - (2.0 * zeta_h * freq_h) * vel_v
+			vel_v += acc_v * hdt
+			rot_v = (rot_v + vel_v * hdt).limit_length(max_r)
+			hs["rot"] = rot_v
+			hs["vel"] = vel_v
+			var rlen := rot_v.length()
+			if rlen > 0.0005:
+				rig.set_bone_pose_rotation(bi, (rig.get_bone_pose_rotation(bi) * Quaternion(rot_v / rlen, rlen)).normalized())
+			if rlen < 0.002 and vel_v.length() < 0.01:
+				settled.append(bi)
+		for sbi in settled:
+			hit_springs.erase(sbi)
+		hit_reaction_active = not hit_springs.is_empty()
 	if look_bone >= 0 and aim_weight > 0.0 and "variables" in actor:
 		var vx: float = float(actor.variables.get(aim_x_var, 0.0)) if aim_x_var != "" else 0.0
 		var vy: float = float(actor.variables.get(aim_y_var, 0.0)) if aim_y_var != "" else 0.0

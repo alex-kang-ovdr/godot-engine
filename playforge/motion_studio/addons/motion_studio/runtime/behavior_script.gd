@@ -51,6 +51,11 @@ func clear_dock_target(actor) -> void:
 	if actor != null and actor.has_method("clear_dock_target"):
 		actor.clear_dock_target()
 
+func apply_hit_reaction(actor, hit_bone_name: String, world_impulse: Vector3, strength: float = 1.0) -> bool:
+	if actor != null and ("modifier" in actor) and is_instance_valid(actor.modifier) and actor.modifier.has_method("apply_hit_reaction"):
+		return actor.modifier.apply_hit_reaction(hit_bone_name, world_impulse, strength)
+	return false
+
 func raycast_world(actor, from_pos: Vector3, to_pos: Vector3, mask: int = 1) -> Dictionary:
 	var actor3 := actor as Node3D
 	if not is_instance_valid(actor3) or not actor3.is_inside_tree():

@@ -79,10 +79,13 @@ func start():
 			clip.loop_mode = Animation.LOOP_NONE
 	super.start()
 	options = parameters()
-	rotation.y = PI if pelvis_compensation != 0.0 else 0.0
+	var init_yaw := rotation.y
 	if pelvis_compensation != 0.0:
+		rotation.y = PI
 		$Model.rotation.y = PI
-	orbit = PI if pelvis_compensation != 0.0 else 0.0
+		orbit = PI
+	else:
+		orbit = init_yaw
 	distance = options.distance
 	elevation = 0.17
 	update_camera(1)
@@ -99,6 +102,7 @@ func start():
 	tree.active = true
 	playback.start(graph.start,true)
 	hud = CanvasLayer.new()
+	hud.visible = not suppress_camera
 	add_child(hud)
 	var caption := Label.new()
 	caption.name = "State"
@@ -285,6 +289,8 @@ func _physics_process(dt):
 			physical.apply_powered_drive(dt, physical.capture_rest_target_poses(global_transform), float(props.get("drive", 1.0)), true)
 	elif _dock_active and has_dock_target:
 		_step_docking_warp(length_sec)
+		orbit = rotation.y
+		heading = rotation.y
 		velocity = Vector3.ZERO
 	elif mode=="climb":
 		var duration: float = $AnimationPlayer.get_animation(state).length
@@ -317,7 +323,8 @@ func _physics_process(dt):
 			trace_head = (trace_head+1)%600
 	origin = ""
 	update_camera(dt)
-	hud.get_node("State").text = "%s     %.1f m/s    ·    %s\n%s"%[graph.nodes[state].name,Vector2(velocity.x,velocity.z).length(),"조준" if aiming else "시점" if face_view else "이동",hud_hints]
+	if is_instance_valid(hud) and hud.visible:
+		hud.get_node("State").text = "%s     %.1f m/s    ·    %s\n%s"%[graph.nodes[state].name,Vector2(velocity.x,velocity.z).length(),"조준" if aiming else "시점" if face_view else "이동",hud_hints]
 
 func update_camera(delta: float):
 	if suppress_camera:
