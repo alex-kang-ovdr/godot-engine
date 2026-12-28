@@ -338,12 +338,15 @@ const url=process.argv[2]||'http://127.0.0.1:8794/';
     // 쇼군 모션 전환(대기->질주->공격->대기) 및 솔리드 충돌체 뷰
     await tap('motion');await waitState('clip',1);
     await page.waitForTimeout(400);await shot('shogun-sprint');
-    await page.locator('#gizmo-collider-btn').tap();await waitState('collider',true);
+    assert(await page.locator('#gizmo-lod').isDisabled());
+    for (const mode of [1,3]) { await page.locator('#gizmo-view-mode').tap(); await waitState('view_mode',mode); }
+    await waitState('collider',true);
     await page.waitForTimeout(350);await shot('shogun-collider');
     const colStats=await page.evaluate(()=>window.lastState.col_stats);
     console.log('SHOGUN_MOBILE_COL_STATS',JSON.stringify(colStats));
     assert(colStats && colStats.disabled>0 && colStats.active>0,'shogun collider stats missing');
-    await page.locator('#gizmo-collider-btn').tap();await waitState('collider',false);
+    for (const mode of [2,0]) { await page.locator('#gizmo-view-mode').tap(); await waitState('view_mode',mode); }
+    await waitState('collider',false);
     await tap('motion');await waitState('clip',2);
     await tap('motion');await waitState('clip',0);
 

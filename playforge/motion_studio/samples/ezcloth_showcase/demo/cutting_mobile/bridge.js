@@ -130,21 +130,24 @@
           if (!res.ok) throw Error('asset '+res.status);
           // 다운로드 진행률을 스트리밍으로 보고해 캐릭터 전환 로딩 창에 실시간 %를 표시한다.
           const totalLen = Number(res.headers.get('content-length')) || 0;
-          if (res.body && res.body.getReader && totalLen > 0) {
+          if (res.body?.getReader && totalLen > 0 && totalLen <= 67108864 && !res.headers.get("content-encoding")) {
             const reader = res.body.getReader();
-            const chunks = [];
+            const bytes = new Uint8Array(totalLen);
+            let percent = 5;
             let received = 0;
             while (true) {
               const { done, value } = await reader.read();
               if (done) break;
-              chunks.push(value);
+              bytes.set(value, received);
               received += value.byteLength;
-              send({type:'cut-loading', progress: 0.05 + 0.90 * Math.min(1, received / totalLen)});
+              const next = 5 + Math.floor(90 * received / totalLen);
+              if (next > percent) {
+                percent = next;
+                send({type:'cut-loading', progress:percent/100});
+              }
             }
-            const merged = new Uint8Array(received);
-            let offset = 0;
-            for (const c of chunks) { merged.set(c, offset); offset += c.byteLength; }
-            body = merged.buffer;
+            if (received !== totalLen) throw Error('incomplete asset');
+            body = bytes.buffer;
           } else {
             body = await res.arrayBuffer();
           }
@@ -155,11 +158,13 @@
         // DEV_ONLY_BEGIN
         profile=await profileReady;
         // DEV_ONLY_END
+        // Present the preparation state before synchronous model import.
+        await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
         buffer=new Uint8Array(body);
       } catch(e) { console.error(e); fail('캐릭터를 불러올 수 없습니다. 연결을 확인해 주세요.') }
     }
   };
-  const actions = ['eve','tachy','shogun','suit','hair','cut','pull','water','press','camera','fringe','tie','home','full','motion','collider','view_mode','lod'];
+  const actions = ['eve','tachy','shogun','suit','hair','cut','pull','water','press','camera','fringe','tie','home','full','motion','view_mode','lod'];
   // DEV_ONLY_BEGIN
   actions.push('graph_open','graph_close','graph_view');
   // DEV_ONLY_END
@@ -243,7 +248,12 @@
       return;
     }
     e.preventDefault();
-    if(e.buttons===2){enqueue(['rotate',e.movementX,e.movementY]);return;}
+    if (e.buttons === 2) {
+      const prev = pointers.get(e.pointerId), next = pos(e);
+      pointers.set(e.pointerId, next);
+      enqueue(['orbit', next[0]-prev[0], next[1]-prev[1], 1]);
+      return;
+    }
     const old=pointers.size===2?pair():null;
     pointers.set(e.pointerId,pos(e));
     // DEV_ONLY_BEGIN

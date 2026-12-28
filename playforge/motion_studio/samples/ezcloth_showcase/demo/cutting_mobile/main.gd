@@ -2,6 +2,7 @@ extends "res://demo/cutting_lab.gd"
 
 var pending := ""
 var _first_draw := -1
+var _installing := false
 var graph_return_mode := -1
 var editor_view := 0
 const VIEW_CYCLE := [0, 1, 3, 2]
@@ -22,7 +23,6 @@ var live_input = preload("res://demo/cutting_mobile/live_input.gd").new()
 var live_tool := ""
 var _cut_draw_held := false
 var _cut_gpu_wait := false
-var _cut_present_pending := false
 
 func _cut_submitted() -> void:
 	bridge.cutSubmitted()
@@ -31,6 +31,7 @@ func _cut_submitted() -> void:
 # Reuse the last presented frame while the local blade holds the pose.
 # Resume after the first animation tick so no stationary skeleton is submitted.
 func _physics_process(dt: float) -> void:
+	if _installing or _first_draw >= 0: return
 	super._physics_process(dt)
 	if _cut_draw_held and not dragging: _resume_cut_draw()
 
@@ -74,6 +75,16 @@ func _ready() -> void:
 	get_viewport().size_changed.connect(_resume_cut_draw)
 	set_process_unhandled_input(false)
 	Engine.max_fps = 45
+	# Bound catch-up after driver stalls without changing the fixed timestep.
+	Engine.max_physics_steps_per_frame = 3
+	get_viewport().size_changed.connect(_limit_render_pixels)
+	_limit_render_pixels()
+
+func _limit_render_pixels() -> void:
+	var vp := get_viewport()
+	var size := vp.get_visible_rect().size
+	# Limit high-DPI shading cost without resizing input or HTML controls.
+	vp.scaling_3d_scale = clampf(sqrt(1000000.0 / maxf(1.0, size.x * size.y)), 0.5, 1.0)
 
 # DEV_ONLY_BEGIN
 var _experiment: Node2D
@@ -210,6 +221,7 @@ func load_actor(id:String) -> void:
 		bridge.request(id)
 
 func _install(data:PackedByteArray) -> void:
+	_installing = true
 	if actor:
 		_park_actor()
 		model_lod = preload("res://scripts/model_lod.gd").new()
@@ -218,35 +230,35 @@ func _install(data:PackedByteArray) -> void:
 	add_child(_stage)
 	role = pending
 	pending = ""
+	_stage.hide()
+	# Yield between transfer, unpacking and setup. Never step a half-bound rig.
+	await get_tree().process_frame
 	if role == "shogun":
-		_first_draw = Engine.get_frames_drawn()
 		bridge.preparing()
-		# 쇼군 PCK 마운트 후 LayeredSpring + 가죽 로인클로스 액터를 초기화한다.
+		if not ShogunActor.mount_pck(data):
+			bridge.fail("쇼군 캐릭터 파일을 열 수 없습니다.")
+			return
+		data = PackedByteArray()
+		await get_tree().process_frame
 		actor = ShogunActor.new()
 		_stage.add_child(actor)
-		if not actor.load_shogun(data):
+		if not actor.load_shogun():
 			bridge.fail("쇼군 캐릭터 파일을 열 수 없습니다.")
-			set_process(false)
 			return
-		_finish_actor()
-		sim_graphs.restore(self, bridge.loadGraphs(role))
-		# DEV_ONLY_BEGIN
-		if graph_return_mode >= 0 and editor_view != 0:
-			sim_graphs.part_view = editor_view
-			sim_graphs.overlay = true
-			_set_view_mode(1)
-		# DEV_ONLY_END
-		return
-	saved_walk = JSON.parse_string(bridge.loadWalk())
-	if bridge.locked and saved_walk is Dictionary:
-		if landing.apply_profile(saved_walk): walk_secondary_enabled = landing.parts != 0
-	actor = Avatar.new()
-	actor.numbered_tail = true
-	_stage.add_child(actor)
-	if not actor.load_skin_from_buffer(role,data) or not actor.hair:
-		bridge.fail("캐릭터 파일을 열 수 없습니다.")
-		set_process(false)
-		return
+	else:
+		saved_walk = JSON.parse_string(bridge.loadWalk())
+		if bridge.locked and saved_walk is Dictionary:
+			if landing.apply_profile(saved_walk): walk_secondary_enabled = landing.parts != 0
+		actor = Avatar.new()
+		actor.numbered_tail = true
+		_stage.add_child(actor)
+		if not actor.load_skin_from_buffer(role,data) or not actor.hair:
+			bridge.fail("캐릭터 파일을 열 수 없습니다.")
+			return
+		data = PackedByteArray()
+	await get_tree().process_frame
+	_first_draw = Engine.get_frames_drawn()
+	_stage.show()
 	_finish_actor()
 	sim_graphs.restore(self, bridge.loadGraphs(role))
 	# DEV_ONLY_BEGIN
@@ -255,25 +267,19 @@ func _install(data:PackedByteArray) -> void:
 		sim_graphs.overlay = true
 		_set_view_mode(1)
 	# DEV_ONLY_END
-	_publish()
+	_installing = false
 
 func stroke_at(tool: String, cam: Camera3D, first: Vector2, last: Vector2) -> bool:
 	if tool != "hair": return super.stroke_at(tool,cam,first,last)
 	if tie.available: tie.stroke(cam,first,last)
 	if not hair_cut.stroke_finished.is_connected(_on_cut_finished):
 		hair_cut.stroke_finished.connect(_on_cut_finished)
-		hair_cut.repair_revealed.connect(_on_repair_revealed)
 	hair_cut.enqueue_stroke(cam,first,last)
 	return true
-
-func _on_repair_revealed() -> void:
-	# The overlay first enters the WebGL pipeline at reveal, after the delay.
-	_cut_present_pending = true
 
 func _on_cut_finished(hit: bool) -> void:
 	if hit:
 		_damage_changed()
-		_cut_present_pending = true
 
 func update_camera() -> void:
 	super.update_camera()
@@ -339,7 +345,7 @@ func _publish(busy: bool = false) -> void:
 	payload["graph_overlay"] = sim_graphs.active if sim_graphs.overlay else ""
 	payload["range_count"] = cloth_view.range_count
 	# DEV_ONLY_END
-	payload["lod"] = lod_level
+	payload["lod"] = lod_level if supports_lod() else -1
 	payload["model_triangles"] = model_lod.triangles if role != "shogun" else 0
 	payload["chest_particles"] = dynamics.surface_rest.size() if dynamics else 0
 	payload["contact_mode"] = contact_mode
@@ -383,21 +389,19 @@ func _process(_dt:float) -> void:
 	if _cut_gpu_wait:
 		_cut_gpu_wait = bridge.cutPending(false)
 		RenderingServer.render_loop_enabled = not _cut_gpu_wait
-	# The repair overlay uploads after the main mesh. Fence its first draw too.
-	var uploading: bool = hair_cut != null and (hair_cut._running or hair_cut._preparing)
-	if (uploading or _cut_present_pending) and RenderingServer.render_loop_enabled:
-		_cut_present_pending = uploading
-		if not RenderingServer.frame_post_draw.is_connected(_cut_submitted):
-			RenderingServer.frame_post_draw.connect(_cut_submitted, CONNECT_ONE_SHOT)
+	# Keep input responsive during GPU backpressure, including the repair delay.
+	if RenderingServer.render_loop_enabled and not RenderingServer.frame_post_draw.is_connected(_cut_submitted):
+		RenderingServer.frame_post_draw.connect(_cut_submitted, CONNECT_ONE_SHOT)
+	if _installing: return
 	if not pending.is_empty():
 		if bridge.ready:
 			var data:PackedByteArray = JavaScriptBridge.js_buffer_to_packed_byte_array(bridge.take())
 			_install(data)
 		return
 	if not actor or not suit: return
-	# Do not unlock input until the first Shogun draw and a subsequent engine tick.
+	# Do not unlock input until the first character draw and a subsequent engine tick.
 	if _first_draw >= 0:
-		if Engine.get_frames_drawn() <= _first_draw: return
+		if _cut_gpu_wait or Engine.get_frames_drawn() <= _first_draw: return
 		_first_draw = -1
 		_publish()
 	state_time+=_dt
@@ -559,10 +563,9 @@ func _process(_dt:float) -> void:
 						tip=p
 						finish_stroke()
 					_publish()
-			"rotate": orbit(Vector2(e[1],e[2]))
 			"orbit":
 				cancel()
-				_orbit(Vector2(e[1],e[2])*get_viewport().get_visible_rect().size,float(e[3]))
+				turn_drag(Vector2(e[1],e[2]),float(e[3]))
 			"cancel":
 				cancel()
 				_publish()
@@ -579,14 +582,7 @@ func _process(_dt:float) -> void:
 					"fringe":
 						camera_mode=false
 						toggle_fringe()
-					"home","full","collider": gizmo(e[0])
+					"home","full": gizmo(e[0])
 					"motion": gizmo("motion")
 					"turn","light","backlight","yaw","azimuth","strength","spin": gizmo(e[0],e[1])
 				_publish()
-
-func _orbit(delta:Vector2,zoom:float) -> void:
-	var size := get_viewport().get_visible_rect().size
-	set_turn(turntable.rotation_degrees.y+delta.x/size.x*360.0)
-	height = clampf(height+delta.y*camera.size/size.y,0.12,1.87)
-	span = clampf(span*zoom,0.16,2.6)
-	update_camera()

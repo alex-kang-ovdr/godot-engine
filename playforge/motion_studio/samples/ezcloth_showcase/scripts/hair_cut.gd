@@ -193,7 +193,7 @@ func _warm_materials() -> void:
 	for s in _surfaces:
 		s.grow = s.group_cards or s.node.name == "M16_WaistCloth"
 		var source: ShaderMaterial = s.original.surface_get_material(s.slot)
-		s.fold_material = source.duplicate() if s.grow else Fold.material_for(source)
+		s.fold_material = _growth_material(source) if s.grow else Fold.material_for(source)
 		s.bind_arrays = s.arr.duplicate(true)
 		s.bind_mesh = s.original
 		if OS.has_feature("web") and s.grow:
@@ -201,6 +201,14 @@ func _warm_materials() -> void:
 			if not warmed.has(key):
 				warmed[key] = true
 				_warm_growth(s)
+
+# The translucent fringe also draws the entire card. Keep its clock private
+# to the overlay, without cloning shaders or textures from the intact hair.
+func _growth_material(source: ShaderMaterial) -> ShaderMaterial:
+	var copy := source.duplicate() as ShaderMaterial
+	if source.next_pass is ShaderMaterial:
+		copy.next_pass = _growth_material(source.next_pass)
+	return copy
 
 # Compile the skinned CUSTOM2 layout with the initial model draw. A degenerate
 # triangle exercises the real vertex layout without writing any pixels.
@@ -1585,7 +1593,13 @@ func _repair(dt: float) -> void:
 	var step := int(progress*Fold.STEPS)
 	for s in _surfaces:
 		if not s.has("fold"): continue
-		s.fold.mat.set_shader_parameter("growth_clock" if s.grow else "repair_clock",progress)
+		var mat := s.fold.mat as ShaderMaterial
+		if s.grow:
+			while mat:
+				mat.set_shader_parameter("growth_clock", progress)
+				mat = mat.next_pass as ShaderMaterial
+		else:
+			mat.set_shader_parameter("repair_clock", progress)
 		if not s.fold.node.visible: s.fold.node.show()
 		if step == _settled_step: continue
 		for pieces in s.repair.values():

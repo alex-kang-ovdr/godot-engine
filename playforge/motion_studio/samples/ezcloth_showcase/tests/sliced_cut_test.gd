@@ -48,14 +48,24 @@ func run():
 				var revealed := 0
 				for i in 460:
 					cut.advance(1.0/60)
-					if i != 150 and i != 210: continue
+					if i not in [150,210,315,420]: continue
 					for surface in cut._surfaces:
 						if not surface.has("fold"): continue
 						if i == 150:
 							prepared += 1
 							if surface.fold.node.visible: errors += 1
-						elif surface.fold.node.visible: revealed += 1
-				if prepared == 0 or revealed != prepared or starts.size() != 1: errors += 1
+						elif surface.fold.node.visible:
+							revealed += 1
+							var mat = surface.fold.mat
+							var src = surface.original.surface_get_material(surface.slot)
+							while mat:
+								var clock = mat.get_shader_parameter("growth_clock")
+								if mat == src or clock == null or absf(clock - (i + 1 - 180) / 270.0) > 0.001:
+									print("Growth pass mismatch ", role, " ", clock)
+									errors += 1
+								mat = mat.next_pass
+								src = src.next_pass
+				if prepared == 0 or revealed != 3 * prepared or starts.size() != 1: errors += 1
 				print("REPAIR ",role," hidden=",prepared," revealed=",revealed)
 				if cut.cuts!=0 or not cut.removed.is_empty(): errors+=1
 			cut.reset()

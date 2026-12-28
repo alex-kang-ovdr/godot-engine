@@ -405,8 +405,11 @@ func set_soft_mask(mask: int) -> bool:
 		sim_graphs._refresh()
 	return true
 
+func supports_lod() -> bool:
+	return role != "shogun" and chest_mode in ["C","D"]
+
 func set_lod_level(level: int) -> bool:
-	if level < 0 or level > 2 or role == "shogun" or chest_mode not in ["C","D"]: return false
+	if level < 0 or level > 2 or not supports_lod(): return false
 	if level == lod_level: return true
 	return _replace_chest(chest_mode,soft_mask,level)
 
@@ -942,11 +945,13 @@ func _unhandled_input(event: InputEvent) -> void:
 			if not event.button_mask & MOUSE_BUTTON_MASK_LEFT: cancel()
 			else: move_press(event.position)
 		elif event.button_mask & MOUSE_BUTTON_MASK_RIGHT:
-			if fly:
-				orbit(event.relative)
-				return
-			height = clampf(height+event.relative.y*span/get_viewport().size.y,0.12,1.87)
-			update_camera()
+			turn_drag(event.relative / Vector2(get_viewport().size))
+
+func turn_drag(delta: Vector2, zoom := 1.0) -> void:
+	set_turn(turntable.rotation_degrees.y + delta.x * 360.0)
+	height = clampf(height + delta.y * camera.size, 0.12, 1.87)
+	span = clampf(span * zoom, 0.16, 2.6)
+	update_camera()
 
 func _notification(what: int) -> void:
 	if what == NOTIFICATION_APPLICATION_FOCUS_OUT and suit:
