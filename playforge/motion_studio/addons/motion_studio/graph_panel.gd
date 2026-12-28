@@ -64,7 +64,9 @@ static func _format_edge_line(eid: String, e: Dictionary, tag: String) -> String
 	if str(e.get("key", "")) != "":
 		cond_txt += " [" + str(e.key) + "]"
 	var fsuf := (" {" + ",".join(fl) + "}") if not fl.is_empty() else ""
-	return "[%s] %s: %s→%s (%s, p=%d)%s" % [tag, eid, src_txt, str(e.get("to", "")), cond_txt, int(e.get("priority", 0)), fsuf]
+	var g_txt := str(e.get("guard", "")).strip_edges()
+	var gsuf := (" [if " + g_txt + "]") if g_txt != "" else ""
+	return "[%s] %s: %s→%s (%s, p=%d)%s%s" % [tag, eid, src_txt, str(e.get("to", "")), cond_txt, int(e.get("priority", 0)), fsuf, gsuf]
 
 static func _make_styled_tooltip(for_text: String) -> Control:
 	var panel := PanelContainer.new()
@@ -178,7 +180,7 @@ class SubSMMinimapControl extends Control:
 				var any_out_matches := false
 				for sid_all in doc.get("nodes", {}):
 					var s_str := str(sid_all)
-					if Graph.edge_matches_source(doc, e, s_str):
+					if Graph.edge_can_ever_match_source(doc, e, s_str):
 						if member_set.has(s_str):
 							any_in_matches = true
 						else:
@@ -302,6 +304,9 @@ class SubSMMinimapControl extends Control:
 		lines.append("Group: %s" % str(nd.get("group", "(Root)")))
 		var b_map: Dictionary = owner_panel.binding_cache if is_instance_valid(owner_panel) else {}
 		lines.append("Clip: %s" % str(b_map.get(sid, nd.get("clip", "미연결"))))
+		var n_tags = nd.get("tags", [])
+		if n_tags is Array and not n_tags.is_empty():
+			lines.append("Tags: " + ", ".join(n_tags))
 
 		var pb: Dictionary = nd.get("playback", {})
 		var ph: Dictionary = nd.get("physics", {})
@@ -323,23 +328,30 @@ class SubSMMinimapControl extends Control:
 		if not extras.is_empty():
 			lines.append("Details: " + " | ".join(extras))
 
-		var tr_lines := []
+		var exp_lines := []
+		var any_lines := []
 		for eid in doc.get("edges", {}):
 			var e: Dictionary = doc.edges[eid]
 			var ef := str(e.get("from", ""))
 			var et := str(e.get("to", ""))
 			if ef == sid:
-				tr_lines.append("  " + (owner_panel._format_edge_line(str(eid), e, "OUT") if is_instance_valid(owner_panel) else str(eid)))
+				exp_lines.append("  " + (owner_panel._format_edge_line(str(eid), e, "OUT") if is_instance_valid(owner_panel) else str(eid)))
 			elif et == sid:
-				tr_lines.append("  " + (owner_panel._format_edge_line(str(eid), e, "IN") if is_instance_valid(owner_panel) else str(eid)))
-			elif ef == "*" and Graph.edge_matches_source(doc, e, sid):
-				tr_lines.append("  " + (owner_panel._format_edge_line(str(eid), e, "ANY") if is_instance_valid(owner_panel) else str(eid)))
-		if not tr_lines.is_empty():
-			lines.append("Transitions (%d):" % tr_lines.size())
-			for ti in mini(6, tr_lines.size()):
-				lines.append(tr_lines[ti])
-			if tr_lines.size() > 6:
-				lines.append("  ... +%d more" % (tr_lines.size() - 6))
+				exp_lines.append("  " + (owner_panel._format_edge_line(str(eid), e, "IN") if is_instance_valid(owner_panel) else str(eid)))
+			elif ef == "*" and Graph.edge_can_ever_match_source(doc, e, sid):
+				any_lines.append("  " + (owner_panel._format_edge_line(str(eid), e, "ANY") if is_instance_valid(owner_panel) else str(eid)))
+		var total_tr := exp_lines.size() + any_lines.size()
+		if total_tr > 0:
+			lines.append("Transitions (%d):" % total_tr)
+			var exp_take := mini(exp_lines.size(), maxi(4, 8 - any_lines.size()))
+			var any_take := mini(any_lines.size(), 8 - exp_take)
+			for ti in exp_take:
+				lines.append(exp_lines[ti])
+			for ti in any_take:
+				lines.append(any_lines[ti])
+			var rem := total_tr - exp_take - any_take
+			if rem > 0:
+				lines.append("  ... +%d more" % rem)
 		return "\n".join(lines)
 
 	func build_group_tooltip() -> String:
@@ -917,6 +929,7 @@ var edge_trigger_enter := SpinBox.new()
 var edge_trigger_exit := SpinBox.new()
 var edge_trigger_norm := CheckBox.new()
 var edge_event_name := LineEdit.new()
+var edge_guard := LineEdit.new()
 var edge_transition_clip := LineEdit.new()
 var edge_from_groups := LineEdit.new()
 var edge_exclude_from := LineEdit.new()
@@ -924,6 +937,7 @@ var _anystate_scope_box: VBoxContainer
 var scratchpad_tabs: TabContainer
 var _gen_kind: OptionButton
 var _gen_clips: LineEdit
+var _state_tags_edit: LineEdit
 var _anim_set_summary: Label
 var _layers_list_lbl: Label
 var _layer_clip_edit: LineEdit
@@ -1445,6 +1459,19 @@ func _ready():
 		iv_row.add_child(sb)
 	edge_event_name.placeholder_text = "Event+Cond 이름 (선택)"
 	tab_trans.add_child(edge_event_name)
+	edge_guard.placeholder_text = "진입 조건식 (Guard) 예: tag('can_act') && !CarryingBody"
+	edge_guard.tooltip_text = "지원: && || ! == != < <= > >= ( ) tag('a') in_group('G') in_state('S') 변수명"
+	edge_guard.text_changed.connect(func(txt: String):
+		var g_err := Graph.validate_guard_expr(txt)
+		if g_err == "":
+			edge_guard.remove_theme_color_override("font_color")
+			if txt.strip_edges() != "":
+				edge_guard.add_theme_color_override("font_color", Color("#74f3d0"))
+			edge_guard.tooltip_text = "진입 조건식 문법 정상 (tag/in_group/in_state/변수/&&/||/!)"
+		else:
+			edge_guard.add_theme_color_override("font_color", Color("#ff7b7b"))
+			edge_guard.tooltip_text = "조건식 오류: " + g_err)
+	tab_trans.add_child(edge_guard)
 	edge_transition_clip.placeholder_text = "GeneratorTransition Clip (선택)"
 	tab_trans.add_child(edge_transition_clip)
 	var edge_btns := HBoxContainer.new()
@@ -1504,6 +1531,22 @@ func _ready():
 			if p != "":
 				cl.append(p)
 		edit({"op": "generator", "id": state_id, "kind": selected(_gen_kind), "clips": cl, "params": {}}))
+	control(tab_gen, Label.new()).text = "State Capability Tags (Guard 필터용)"
+	var tag_row := HBoxContainer.new()
+	tab_gen.add_child(tag_row)
+	_state_tags_edit = LineEdit.new()
+	_state_tags_edit.placeholder_text = "can_act, can_parkour, vulnerable"
+	_state_tags_edit.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	tag_row.add_child(_state_tags_edit)
+	button(tag_row, "Tags 적용", func():
+		if state_id == "":
+			return
+		var ts := []
+		for part in _state_tags_edit.text.split(","):
+			var p := part.strip_edges()
+			if p != "":
+				ts.append(p)
+		edit({"op": "state_tags", "id": state_id, "tags": ts}))
 	_anim_set_summary = Label.new()
 	_anim_set_summary.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	_anim_set_summary.text = "AnimSet / Bundle: -"
@@ -2029,7 +2072,7 @@ func organize_layout():
 		var cur: String = queue.pop_front()
 		var d: int = depth_map[cur]
 		for e in graph_cache.edges.values():
-			if not e.get("disabled", false) and Graph.edge_matches_source(graph_cache, e, cur) and nodes.has(e.to) and not depth_map.has(e.to):
+			if not e.get("disabled", false) and Graph.edge_can_ever_match_source(graph_cache, e, cur) and nodes.has(e.to) and not depth_map.has(e.to):
 				depth_map[e.to] = d + 1
 				queue.append(e.to)
 	var max_d := 0
@@ -2091,11 +2134,23 @@ func raise_event_for_state(target_state_id: String) -> String:
 			chosen_edge = eid
 			break
 	if chosen_edge == "":
+		var live_facts: Dictionary = current_actor.signals_now if (studio.running and "signals_now" in current_actor and current_actor.signals_now is Dictionary) else {}
+		var fallback_any := ""
 		for eid in graph_cache.edges:
 			var e: Dictionary = graph_cache.edges[eid]
-			if e.when == "event" and e.to == target_state_id and e.from == "*" and Graph.edge_matches_source(graph_cache, e, cur_state):
-				chosen_edge = eid
-				break
+			if e.when == "event" and e.to == target_state_id and e.from == "*" and Graph.edge_can_ever_match_source(graph_cache, e, cur_state):
+				var g_e := str(e.get("guard", "")).strip_edges()
+				if studio.running and g_e != "":
+					if Graph.eval_guard(graph_cache, cur_state, live_facts, g_e):
+						chosen_edge = eid
+						break
+					elif fallback_any == "":
+						fallback_any = eid
+				else:
+					chosen_edge = eid
+					break
+		if chosen_edge == "" and fallback_any != "":
+			chosen_edge = fallback_any
 	if chosen_edge == "":
 		report.text = "HAT Shift+LMB · '%s' 상태로 진입하는 이벤트 전이가 없습니다." % target_state_id
 		return ""
@@ -2228,7 +2283,7 @@ func _refresh_state_edges_list():
 		return
 	for eid in graph_cache.get("edges", {}):
 		var e: Dictionary = graph_cache.edges[eid]
-		if e.from == state_id or e.to == state_id or (e.from == "*" and Graph.edge_matches_source(graph_cache, e, state_id)):
+		if e.from == state_id or e.to == state_id or (e.from == "*" and Graph.edge_can_ever_match_source(graph_cache, e, state_id)):
 			var fgs = e.get("from_groups", [])
 			var dir_tag := "OUT" if e.from == state_id else (("ANY:" + str(fgs[0])) if (e.from == "*" and fgs is Array and fgs.size() == 1) else ("ANY" if e.from == "*" else "IN"))
 			var idx := state_edges_list.add_item(_format_edge_line(str(eid), e, dir_tag))
@@ -3173,6 +3228,7 @@ func write_edge():
 	if edge_trigger_exit.value > 0.0: args.trigger_exit = edge_trigger_exit.value
 	if edge_trigger_norm.button_pressed: args.trigger_normalized = true
 	if edge_event_name.text.strip_edges() != "": args.event_name = edge_event_name.text.strip_edges()
+	if edge_guard.text.strip_edges() != "": args.guard = edge_guard.text.strip_edges()
 	if edge_transition_clip.text.strip_edges() != "": args.transition_clip = edge_transition_clip.text.strip_edges()
 	if args.from == "*":
 		var fgs := []
@@ -3213,6 +3269,8 @@ func read_edge(i: int):
 		edge_trigger_enter.value = 0.0
 		edge_trigger_exit.value = 0.0
 		edge_event_name.text = ""
+		edge_guard.text = ""
+		edge_guard.remove_theme_color_override("font_color")
 		edge_transition_clip.text = ""
 		edge_from_groups.text = ""
 		edge_exclude_from.text = ""
@@ -3241,6 +3299,11 @@ func read_edge(i: int):
 	edge_trigger_enter.value = float(e.get("trigger_enter", 0.0))
 	edge_trigger_exit.value = float(e.get("trigger_exit", 0.0))
 	edge_event_name.text = str(e.get("event_name", ""))
+	edge_guard.text = str(e.get("guard", ""))
+	edge_guard.remove_theme_color_override("font_color")
+	if edge_guard.text.strip_edges() != "":
+		var g_err_r := Graph.validate_guard_expr(edge_guard.text)
+		edge_guard.add_theme_color_override("font_color", Color("#74f3d0") if g_err_r == "" else Color("#ff7b7b"))
 	edge_transition_clip.text = str(e.get("transition_clip", ""))
 	edge_from_groups.text = ", ".join(e.get("from_groups", []))
 	edge_exclude_from.text = ", ".join(e.get("exclude_from", []))
@@ -3256,6 +3319,9 @@ func _sync_scratchpad_tabs():
 	if is_instance_valid(_gen_clips):
 		var gclips: Array = nd.get("generator", {}).get("clips", [])
 		_gen_clips.text = ", ".join(gclips)
+	if is_instance_valid(_state_tags_edit):
+		var ntags: Array = nd.get("tags", []) if nd.get("tags") is Array else []
+		_state_tags_edit.text = ", ".join(ntags)
 	if is_instance_valid(_anim_set_summary):
 		_anim_set_summary.text = "AnimSet: %s (%d) | Bundle: %s (%d)" % [
 			str(graph_cache.get("active_anim_set", "-")), graph_cache.get("animation_sets", {}).size(),
@@ -3882,7 +3948,10 @@ func _process(_delta):
 	var lines := ["틱 %d  ·  %s  ·  수정 %d" % [f.tick, f.state, f.revision]]
 	for c in f.conditions:
 		var result := "선택" if c.id == f.winner else ("후순위" if c.passed else "실패")
-		lines.append("%s  %s  ·  우선순위 %d\n%s = %s / %s" % [result, c.id, c.priority, c.condition, str(c.actual) if c.actual != null else "미관측", str(c.expected)])
+		var c_line := "%s  %s  ·  우선순위 %d\n%s = %s / %s" % [result, c.id, c.priority, c.condition, str(c.actual) if c.actual != null else "미관측", str(c.expected)]
+		if c.has("guard") and str(c.guard) != "":
+			c_line += "\n  guard: %s (%s)" % [str(c.guard), "통과" if bool(c.get("guard_ok", false)) else "실패"]
+		lines.append(c_line)
 	if f.event:
 		lines.append("이벤트 · " + f.event)
 	if f.fallback:

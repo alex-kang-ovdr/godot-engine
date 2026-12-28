@@ -44,6 +44,420 @@ const SETTINGS = {
 }
 const PHYSICS_MODES = ["motion","launch","fall","ragdoll","recover","climb","roll","once","hang","custom"]
 const SCRIPT_HOOKS = ["on_activate", "on_pre_update", "on_generate", "on_handle_event", "on_deactivate"]
+static var _guard_ast_cache := {}
+
+static func _guard_tokenize(expr: String) -> Dictionary:
+	var tokens: Array = []
+	var n := expr.length()
+	var i := 0
+	while i < n:
+		var ch := expr[i]
+		if ch == " " or ch == "\t" or ch == "\r" or ch == "\n":
+			i += 1
+			continue
+		if ch == "(":
+			tokens.append({"t": "LPAREN", "v": "("})
+			i += 1
+			continue
+		if ch == ")":
+			tokens.append({"t": "RPAREN", "v": ")"})
+			i += 1
+			continue
+		if ch == ",":
+			tokens.append({"t": "COMMA", "v": ","})
+			i += 1
+			continue
+		if ch == "-" and i + 1 < n and expr[i + 1] >= "0" and expr[i + 1] <= "9":
+			tokens.append({"t": "MINUS", "v": "-"})
+			i += 1
+			continue
+		if i + 1 < n:
+			var two := expr.substr(i, 2)
+			if two in ["||", "&&", "==", "!=", "<=", ">="]:
+				tokens.append({"t": "OP", "v": two})
+				i += 2
+				continue
+		if ch in ["!", "<", ">"]:
+			tokens.append({"t": "OP", "v": ch})
+			i += 1
+			continue
+		if ch == "'" or ch == "\"":
+			var quote := ch
+			i += 1
+			var s := ""
+			var closed := false
+			while i < n:
+				var c := expr[i]
+				if c == "\\" and i + 1 < n:
+					i += 1
+					s += expr[i]
+				elif c == quote:
+					closed = true
+					i += 1
+					break
+				else:
+					s += c
+				i += 1
+			if not closed:
+				return {"ok": false, "error": "닫히지 않은 문자열 리터럴"}
+			tokens.append({"t": "STR", "v": s})
+			continue
+		if ch >= "0" and ch <= "9":
+			var start := i
+			var has_dot := false
+			while i < n:
+				var c2 := expr[i]
+				if c2 >= "0" and c2 <= "9":
+					i += 1
+				elif c2 == "." and not has_dot:
+					has_dot = true
+					i += 1
+				else:
+					break
+			var num_s := expr.substr(start, i - start)
+			tokens.append({"t": "NUM", "v": float(num_s)})
+			continue
+		if (ch >= "a" and ch <= "z") or (ch >= "A" and ch <= "Z") or ch == "_":
+			var start_id := i
+			while i < n:
+				var ci := expr[i]
+				if (ci >= "a" and ci <= "z") or (ci >= "A" and ci <= "Z") or (ci >= "0" and ci <= "9") or ci == "_" or ci == ".":
+					i += 1
+				else:
+					break
+			var ident := expr.substr(start_id, i - start_id)
+			match ident:
+				"and": tokens.append({"t": "OP", "v": "&&"})
+				"or": tokens.append({"t": "OP", "v": "||"})
+				"not": tokens.append({"t": "OP", "v": "!"})
+				"true": tokens.append({"t": "BOOL", "v": true})
+				"false": tokens.append({"t": "BOOL", "v": false})
+				_: tokens.append({"t": "IDENT", "v": ident})
+			continue
+		return {"ok": false, "error": "알 수 없는 문자: " + ch}
+	return {"ok": true, "tokens": tokens}
+
+static func _guard_peek(st: Dictionary) -> Dictionary:
+	var toks: Array = st.tokens
+	var p: int = int(st.pos)
+	if p >= toks.size():
+		return {}
+	return toks[p]
+
+static func _guard_parse_or(st: Dictionary) -> Dictionary:
+	var left := _guard_parse_and(st)
+	if left.has("err"):
+		return left
+	while true:
+		var tk := _guard_peek(st)
+		if tk.get("t", "") == "OP" and str(tk.get("v", "")) == "||":
+			st.pos = int(st.pos) + 1
+			var right := _guard_parse_and(st)
+			if right.has("err"):
+				return right
+			left = {"k": "or", "a": left, "b": right}
+		else:
+			break
+	return left
+
+static func _guard_parse_and(st: Dictionary) -> Dictionary:
+	var left := _guard_parse_not(st)
+	if left.has("err"):
+		return left
+	while true:
+		var tk := _guard_peek(st)
+		if tk.get("t", "") == "OP" and str(tk.get("v", "")) == "&&":
+			st.pos = int(st.pos) + 1
+			var right := _guard_parse_not(st)
+			if right.has("err"):
+				return right
+			left = {"k": "and", "a": left, "b": right}
+		else:
+			break
+	return left
+
+static func _guard_parse_not(st: Dictionary) -> Dictionary:
+	var tk := _guard_peek(st)
+	if tk.get("t", "") == "OP" and str(tk.get("v", "")) == "!":
+		st.pos = int(st.pos) + 1
+		var inner := _guard_parse_not(st)
+		if inner.has("err"):
+			return inner
+		return {"k": "not", "a": inner}
+	return _guard_parse_cmp(st)
+
+static func _guard_parse_cmp(st: Dictionary) -> Dictionary:
+	var left := _guard_parse_primary(st)
+	if left.has("err"):
+		return left
+	var tk := _guard_peek(st)
+	if tk.get("t", "") == "OP" and str(tk.get("v", "")) in ["==", "!=", "<=", ">=", "<", ">"]:
+		var op := str(tk.v)
+		st.pos = int(st.pos) + 1
+		var right := _guard_parse_primary(st)
+		if right.has("err"):
+			return right
+		return {"k": "cmp", "op": op, "a": left, "b": right}
+	return left
+
+static func _guard_parse_primary(st: Dictionary) -> Dictionary:
+	var tk := _guard_peek(st)
+	if tk.is_empty():
+		return {"err": "예상치 못한 조건식 끝"}
+	var tt := str(tk.t)
+	if tt == "LPAREN":
+		st.pos = int(st.pos) + 1
+		var inner := _guard_parse_or(st)
+		if inner.has("err"):
+			return inner
+		var end_tk := _guard_peek(st)
+		if end_tk.get("t", "") != "RPAREN":
+			return {"err": "닫는 괄호 ')'가 필요합니다."}
+		st.pos = int(st.pos) + 1
+		return inner
+	if tt == "MINUS":
+		st.pos = int(st.pos) + 1
+		var nt := _guard_peek(st)
+		if nt.get("t", "") != "NUM":
+			return {"err": "'-' 뒤에 숫자가 필요합니다."}
+		st.pos = int(st.pos) + 1
+		return {"k": "lit", "v": -float(nt.v)}
+	if tt == "NUM" or tt == "STR" or tt == "BOOL":
+		st.pos = int(st.pos) + 1
+		return {"k": "lit", "v": tk.v}
+	if tt == "IDENT":
+		var ident := str(tk.v)
+		st.pos = int(st.pos) + 1
+		var nxt := _guard_peek(st)
+		if nxt.get("t", "") == "LPAREN":
+			if ident not in ["tag", "has_tag", "in_group", "in_state"]:
+				return {"err": "지원하지 않는 함수: " + ident}
+			st.pos = int(st.pos) + 1
+			var args: Array = []
+			while true:
+				var arg_tk := _guard_peek(st)
+				if arg_tk.get("t", "") != "STR":
+					return {"err": "%s() 인자는 문자열이어야 합니다." % ident}
+				args.append(str(arg_tk.v))
+				st.pos = int(st.pos) + 1
+				var sep := _guard_peek(st)
+				if sep.get("t", "") == "COMMA":
+					st.pos = int(st.pos) + 1
+					continue
+				if sep.get("t", "") == "RPAREN":
+					st.pos = int(st.pos) + 1
+					break
+				return {"err": "%s()에서 ',' 또는 ')'가 필요합니다." % ident}
+			if args.is_empty():
+				return {"err": "%s()는 최소 1개의 인자가 필요합니다." % ident}
+			return {"k": "call", "fn": ident, "args": args}
+		return {"k": "var", "name": ident}
+	return {"err": "예상치 못한 토큰: " + str(tk.get("v", tt))}
+
+static func _guard_compile(expr: String) -> Dictionary:
+	var key := expr.strip_edges()
+	if key == "":
+		return {"ok": true, "ast": null}
+	if _guard_ast_cache.has(key):
+		return _guard_ast_cache[key]
+	var res: Dictionary
+	var tok_r := _guard_tokenize(key)
+	if not bool(tok_r.get("ok", false)):
+		res = {"ok": false, "error": str(tok_r.get("error", "토큰 오류"))}
+	else:
+		var st := {"tokens": tok_r.tokens, "pos": 0}
+		var ast := _guard_parse_or(st)
+		if ast.has("err"):
+			res = {"ok": false, "error": str(ast.err)}
+		elif int(st.pos) < (tok_r.tokens as Array).size():
+			res = {"ok": false, "error": "조건식 끝에 불필요한 토큰이 있습니다."}
+		else:
+			res = {"ok": true, "ast": ast}
+	if _guard_ast_cache.size() >= 512:
+		_guard_ast_cache.clear()
+	_guard_ast_cache[key] = res
+	return res
+
+static func validate_guard_expr(expr: String) -> String:
+	var s := expr.strip_edges()
+	if s == "":
+		return ""
+	if s.length() > 300 or "\n" in s:
+		return "조건식은 300자 이하 한 줄이어야 합니다."
+	var cr := _guard_compile(s)
+	return "" if bool(cr.get("ok", false)) else str(cr.get("error", "조건식 오류"))
+
+static func _guard_cmp_values(op: String, a, b) -> bool:
+	if a is String or b is String:
+		var sa := str(a)
+		var sb := str(b)
+		match op:
+			"==": return sa == sb
+			"!=": return sa != sb
+			"<": return sa < sb
+			"<=": return sa <= sb
+			">": return sa > sb
+			">=": return sa >= sb
+		return false
+	var fa := (1.0 if a else 0.0) if a is bool else float(a)
+	var fb := (1.0 if b else 0.0) if b is bool else float(b)
+	match op:
+		"==": return absf(fa - fb) < 0.0001
+		"!=": return absf(fa - fb) >= 0.0001
+		"<": return fa < fb
+		"<=": return fa <= fb
+		">": return fa > fb
+		">=": return fa >= fb
+	return false
+
+static func _guard_truthy(v) -> bool:
+	if v == null:
+		return false
+	if v is bool:
+		return v
+	if v is int or v is float:
+		return not is_zero_approx(float(v))
+	if v is String:
+		return v != ""
+	return bool(v)
+
+static func _guard_eval_call(doc: Dictionary, current: String, fn_name: String, args: Array) -> bool:
+	var nd: Dictionary = doc.get("nodes", {}).get(current, {})
+	match fn_name:
+		"tag", "has_tag":
+			var tags = nd.get("tags", [])
+			if not (tags is Array):
+				return false
+			for arg in args:
+				if str(arg) in tags:
+					return true
+			return false
+		"in_group":
+			var cur_g := str(nd.get("group", ""))
+			for arg in args:
+				if group_matches(cur_g, str(arg)):
+					return true
+			return false
+		"in_state":
+			for arg in args:
+				if current == str(arg):
+					return true
+			return false
+	return false
+
+static func _guard_resolve_val(doc: Dictionary, current: String, facts: Dictionary, name: String):
+	match name:
+		"state": return current
+		"group": return str(doc.get("nodes", {}).get(current, {}).get("group", ""))
+		"speed": return float(facts.get("speed_above", 0.0))
+		"state_time": return float(facts.get("__state_time", 0.0))
+		"norm_time": return float(facts.get("__norm_time", 0.0))
+	for pref: String in ["sensor", "held", "pressed", "released"]:
+		var dot_p: String = pref + "."
+		if name.begins_with(dot_p):
+			return facts.get(pref + ":" + name.substr(dot_p.length()), false)
+	if facts.has("var:" + name):
+		return facts["var:" + name]
+	if facts.has("flag:" + name):
+		return facts["flag:" + name]
+	return facts.get(name, false)
+
+static func _guard_eval_node(node: Dictionary, doc: Dictionary, current: String, facts: Dictionary):
+	match str(node.k):
+		"lit": return node.v
+		"var": return _guard_resolve_val(doc, current, facts, str(node.name))
+		"call": return _guard_eval_call(doc, current, str(node.fn), node.args)
+		"not": return not _guard_truthy(_guard_eval_node(node.a, doc, current, facts))
+		"and":
+			if not _guard_truthy(_guard_eval_node(node.a, doc, current, facts)):
+				return false
+			return _guard_truthy(_guard_eval_node(node.b, doc, current, facts))
+		"or":
+			if _guard_truthy(_guard_eval_node(node.a, doc, current, facts)):
+				return true
+			return _guard_truthy(_guard_eval_node(node.b, doc, current, facts))
+		"cmp":
+			var va = _guard_eval_node(node.a, doc, current, facts)
+			var vb = _guard_eval_node(node.b, doc, current, facts)
+			return _guard_cmp_values(str(node.op), va, vb)
+	return false
+
+static func eval_guard(doc: Dictionary, current: String, facts: Dictionary, expr: String) -> bool:
+	var s := expr.strip_edges()
+	if s == "":
+		return true
+	var cr := _guard_compile(s)
+	if not bool(cr.get("ok", false)) or cr.ast == null:
+		return false
+	return _guard_truthy(_guard_eval_node(cr.ast, doc, current, facts))
+
+static func _guard_static_val(node: Dictionary, doc: Dictionary, current: String) -> Dictionary:
+	match str(node.k):
+		"lit": return {"dyn": false, "v": node.v}
+		"var":
+			var nm := str(node.name)
+			if nm == "state":
+				return {"dyn": false, "v": current}
+			if nm == "group":
+				return {"dyn": false, "v": str(doc.get("nodes", {}).get(current, {}).get("group", ""))}
+			return {"dyn": true}
+		"call":
+			return {"dyn": false, "v": _guard_eval_call(doc, current, str(node.fn), node.args)}
+	return {"dyn": true}
+
+static func _guard_static_eval_node(node: Dictionary, doc: Dictionary, current: String) -> int:
+	match str(node.k):
+		"lit": return 1 if _guard_truthy(node.v) else 0
+		"var":
+			var sv := _guard_static_val(node, doc, current)
+			if bool(sv.dyn):
+				return -1
+			return 1 if _guard_truthy(sv.v) else 0
+		"call":
+			return 1 if _guard_eval_call(doc, current, str(node.fn), node.args) else 0
+		"not":
+			var r := _guard_static_eval_node(node.a, doc, current)
+			return -1 if r == -1 else (0 if r == 1 else 1)
+		"and":
+			var ra := _guard_static_eval_node(node.a, doc, current)
+			if ra == 0:
+				return 0
+			var rb := _guard_static_eval_node(node.b, doc, current)
+			if rb == 0:
+				return 0
+			return 1 if (ra == 1 and rb == 1) else -1
+		"or":
+			var ra := _guard_static_eval_node(node.a, doc, current)
+			if ra == 1:
+				return 1
+			var rb := _guard_static_eval_node(node.b, doc, current)
+			if rb == 1:
+				return 1
+			return 0 if (ra == 0 and rb == 0) else -1
+		"cmp":
+			var va := _guard_static_val(node.a, doc, current)
+			var vb := _guard_static_val(node.b, doc, current)
+			if bool(va.dyn) or bool(vb.dyn):
+				return -1
+			return 1 if _guard_cmp_values(str(node.op), va.v, vb.v) else 0
+	return -1
+
+static func static_eval_guard(doc: Dictionary, current: String, expr: String) -> int:
+	var s := expr.strip_edges()
+	if s == "":
+		return 1
+	var cr := _guard_compile(s)
+	if not bool(cr.get("ok", false)) or cr.ast == null:
+		return 0
+	return _guard_static_eval_node(cr.ast, doc, current)
+
+static func edge_can_ever_match_source(doc: Dictionary, e: Dictionary, state_id: String) -> bool:
+	if not edge_matches_source(doc, e, state_id):
+		return false
+	var g_expr := str(e.get("guard", "")).strip_edges()
+	if g_expr != "" and static_eval_guard(doc, state_id, g_expr) == 0:
+		return false
+	return true
 
 static func valid_script_path(path) -> bool:
 	if not path is String:
@@ -259,6 +673,11 @@ static func valid_edit(a: Dictionary) -> bool:
 			if a.has("behavior_ref") and not (a.behavior_ref is String and str(a.behavior_ref).length() <= 64 and not "\n" in str(a.behavior_ref)):
 				return false
 			return a.get("group", "") is String and str(a.get("group", "")).length() <= 60 and not "\n" in str(a.get("group", ""))
+		"state_tags":
+			if not (a.get("tags") is Array) or a.tags.size() > 16: return false
+			for tg in a.tags:
+				if not (tg is String) or tg.length() > 40 or not tg.is_valid_ascii_identifier(): return false
+			return true
 		"state_actions":
 			for field in ["on_enter_set", "on_exit_set"]:
 				if a.has(field):
@@ -310,6 +729,9 @@ static func valid_edit(a: Dictionary) -> bool:
 				if a.from != "*" or not (a.exclude_from is Array) or a.exclude_from.size() > 64: return false
 				for ex in a.exclude_from:
 					if not valid_id(ex): return false
+			if a.has("guard"):
+				if not (a.guard is String) or a.guard.length() > 300 or "\n" in a.guard: return false
+				if a.guard.strip_edges() != "" and validate_guard_expr(a.guard) != "": return false
 			return true
 	return false
 
@@ -507,6 +929,15 @@ static func edit(doc: Dictionary, a: Dictionary) -> String:
 				var bref: String = str(a.get("behavior_ref", "")).strip_edges()
 				if bref == "": nodes[id].erase("behavior_ref")
 				else: nodes[id].behavior_ref = bref
+		"state_tags":
+			if not nodes.has(id): return "지정한 상태가 없습니다."
+			var cleaned_tags := []
+			for tg_v in a.get("tags", []):
+				var tg := str(tg_v).strip_edges()
+				if tg != "" and tg not in cleaned_tags:
+					cleaned_tags.append(tg)
+			if cleaned_tags.is_empty(): nodes[id].erase("tags")
+			else: nodes[id].tags = cleaned_tags
 		"state_actions":
 			if not nodes.has(id): return "지정한 상태가 없습니다."
 			var ent: Dictionary = a.get("on_enter_set", {})
@@ -584,6 +1015,9 @@ static func edit(doc: Dictionary, a: Dictionary) -> String:
 						exs.append(ex)
 				if not exs.is_empty():
 					rec.exclude_from = exs
+			var g_str := str(a.get("guard", "")).strip_edges()
+			if g_str != "":
+				rec.guard = g_str
 			edges[id] = rec
 			if doc.has("transitionOrder") and doc.transitionOrder is Array:
 				if id not in doc.transitionOrder:
@@ -658,7 +1092,7 @@ static func unreachable(doc: Dictionary) -> Array:
 					mark_ref.call(str(gc))
 		for e in doc.edges.values():
 			if e.get("disabled", false): continue
-			if edge_matches_source(doc, e, str(id)) and not seen.has(e.to):
+			if edge_can_ever_match_source(doc, e, str(id)) and not seen.has(e.to):
 				seen[e.to] = true
 				queue.append(e.to)
 	return doc.nodes.keys().filter(func(id): return not seen.has(id))
@@ -744,9 +1178,20 @@ static func evaluate(doc: Dictionary, current: String, facts: Dictionary, trace:
 		if not in_interval:
 			passed = false
 
+		var guard_expr := str(e.get("guard", "")).strip_edges()
+		var guard_ok := true
+		if guard_expr != "":
+			guard_ok = eval_guard(doc, current, facts, guard_expr)
+			if not guard_ok:
+				passed = false
+
 		if trace != null:
 			var exp_val: Variant = e.value if (e.when == "speed_above" or pref in VAR_OPS) else (id if e.when == "event" else true)
-			trace.append({"id": id, "condition": e.when, "actual": actual, "expected": exp_val, "passed": passed, "priority": e.priority, "target": e.to})
+			var trec := {"id": id, "condition": e.when, "actual": actual, "expected": exp_val, "passed": passed, "priority": e.priority, "target": e.to}
+			if guard_expr != "":
+				trec["guard"] = guard_expr
+				trec["guard_ok"] = guard_ok
+			trace.append(trec)
 
 		if passed:
 			var candidate := {

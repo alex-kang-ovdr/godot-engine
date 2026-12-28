@@ -182,6 +182,70 @@ func _test_7_anystate_and_nested_sm(studio) -> bool:
 			"MotionStateBatch scoped AnyState mismatch (hang=%d vault=%d extra=%d)" % [hang_edges, vault_edges, extra_edges], studio):
 			return false
 
+	# 7a-2. Guard expression parser, eval_guard, Kleene 3-valued static_eval_guard, state tags & v6 round-trip
+	if not check(Graph.validate_guard_expr("tag('can_act') && !CarryingBody && Stamina >= 10") == ""
+		and Graph.validate_guard_expr("tag('a'") != ""
+		and Graph.validate_guard_expr("unknown_fn('x')") != "",
+		"validate_guard_expr acceptance/rejection failed", studio):
+		return false
+	var gdoc := {"version": 1, "revision": 0, "start": "Idle", "nodes": {}, "edges": {}, "variables": {}}
+	for gs in [
+		["Idle", "Locomotion", ["can_act", "idle_ok"]],
+		["CarryIdle", "Combat/Carry", ["carrying"]],
+		["Hang", "Parkour/Hang", ["hanging"]],
+		["Vault", "Parkour/Vault", []],
+		["Locked", "System", []],
+	]:
+		Graph.edit(gdoc, {"op": "state", "id": gs[0], "name": gs[0], "x": 100, "y": 100})
+		Graph.edit(gdoc, {"op": "state_group", "id": gs[0], "group": gs[1]})
+		if not (gs[2] as Array).is_empty():
+			Graph.edit(gdoc, {"op": "state_tags", "id": gs[0], "tags": gs[2]})
+	var ge1 := Graph.edit(gdoc, {
+		"op": "link", "id": "AnyAct", "from": "*", "to": "Vault", "when": "event",
+		"event_name": "DoAct", "priority": 10, "blend": 0.1, "value": 0.0,
+		"guard": "tag('can_act') && !CarryingBody && (Stamina >= -1 || in_group('Combat')) && sensor.ledge",
+	})
+	var ge2 := Graph.edit(gdoc, {
+		"op": "link", "id": "AnyTagOnly", "from": "*", "to": "Locked", "when": "event",
+		"event_name": "Drop", "priority": 10, "blend": 0.1, "value": 0.0,
+		"guard": "has_tag('hanging') && !in_state('Idle')",
+	})
+	if not check(ge1 == "" and ge2 == "", "Guarded link edits failed: %s %s" % [ge1, ge2], studio):
+		return false
+	var ev_ok := Graph.evaluate(gdoc, "Idle", {"event": "DoAct", "var:CarryingBody": false, "var:Stamina": 12.0, "sensor:ledge": true})
+	var ev_blk := Graph.evaluate(gdoc, "Idle", {"event": "DoAct", "var:CarryingBody": true, "var:Stamina": 12.0, "sensor:ledge": true})
+	var ev_tag_blk := Graph.evaluate(gdoc, "CarryIdle", {"event": "DoAct", "var:CarryingBody": false, "var:Stamina": 12.0, "sensor:ledge": true})
+	var ev_hang := Graph.evaluate(gdoc, "Hang", {"event": "Drop"})
+	var ev_flag := Graph.eval_guard(gdoc, "Idle", {"flag:ready": true, "speed_above": 3.5, "__norm_time": 0.5}, "ready && speed > 2.0 && norm_time <= 0.6 && state == 'Idle' && group != 'Other'")
+	if not check(str(ev_ok.get("id", "")) == "AnyAct" and ev_blk.is_empty() and ev_tag_blk.is_empty() and str(ev_hang.get("id", "")) == "AnyTagOnly" and ev_flag,
+		"eval_guard/evaluate mismatch (ok=%s blk=%s tag=%s hang=%s flag=%s)" % [str(ev_ok), str(ev_blk), str(ev_tag_blk), str(ev_hang), str(ev_flag)], studio):
+		return false
+	# Kleene 3-valued static evaluation: 1=TRUE, 0=FALSE, -1=UNKNOWN
+	var st_unk := Graph.static_eval_guard(gdoc, "Idle", "tag('can_act') && !CarryingBody")
+	var st_false := Graph.static_eval_guard(gdoc, "CarryIdle", "tag('can_act') && !CarryingBody")
+	var st_true := Graph.static_eval_guard(gdoc, "Idle", "tag('can_act') || CarryingBody")
+	var st_eq_f := Graph.static_eval_guard(gdoc, "Idle", "state == 'CarryIdle'")
+	var g_unreach := Graph.unreachable(gdoc)
+	if not check(st_unk == -1 and st_false == 0 and st_true == 1 and st_eq_f == 0
+		and not ("Vault" in g_unreach) and ("Locked" in g_unreach) and ("Hang" in g_unreach),
+		"static_eval_guard/unreachable mismatch (unk=%d f=%d t=%d eq=%d unreach=%s)" % [st_unk, st_false, st_true, st_eq_f, str(g_unreach)], studio):
+		return false
+	# v6 tags & guard round-trip + invalid guard rejection
+	var gv6 := Codec.graph_to_v6_st_and_layout(gdoc, "st_guard_test", "GuardTest")
+	var gvst_ok := Codec.validate_st(gv6.st)
+	var gbad_st: Dictionary = gv6.st.duplicate(true)
+	gbad_st.transitions["AnyAct"]["guard"] = "bad_fn('x')"
+	var gvst_bad := Codec.validate_st(gbad_st)
+	var gbad_tags_st: Dictionary = gv6.st.duplicate(true)
+	gbad_tags_st.states["Idle"]["tags"] = ["not valid!"]
+	var gvst_bad_tags := Codec.validate_st(gbad_tags_st)
+	var grt := Codec.v6_st_and_layout_to_graph(gv6.st, gv6.layout)
+	if not check(gvst_ok.ok and not gvst_bad.ok and not gvst_bad_tags.ok
+		and grt.nodes["Idle"].get("tags", []) == ["can_act", "idle_ok"]
+		and str(grt.edges["AnyAct"].get("guard", "")).begins_with("tag('can_act')"),
+		"v6 tags/guard round-trip or validation failed (ok=%s bad_g=%s bad_t=%s)" % [str(gvst_ok), str(gvst_bad), str(gvst_bad_tags)], studio):
+		return false
+
 	# 7b. GraphPanel Nested SM collapse/expand, mini-map live update & rich tooltip
 	var gp = studio.graph_panel
 	gp.reset_nested_sm_ui_state()
@@ -209,7 +273,7 @@ func _test_7_anystate_and_nested_sm(studio) -> bool:
 	var r_hang: Rect2 = parkour_mm.mini_rects["ClimbHang"]
 	var tip_txt: String = parkour_mm._get_tooltip(r_hang.get_center())
 	var grp_tip: String = parkour_mm._get_tooltip(Vector2(2.0, 2.0))
-	if not check(str(parkour_mm.active_state_id) == "ClimbHang" and tip_txt.contains("Climb Hang") and tip_txt.contains("Clip:") and tip_txt.contains("LIVE ACTIVE") and grp_tip.contains("[Sub-SM] Parkour"),
+	if not check(str(parkour_mm.active_state_id) == "ClimbHang" and tip_txt.contains("Climb Hang") and tip_txt.contains("Clip:") and tip_txt.contains("Tags: hanging") and tip_txt.contains("[if tag('hanging')]") and tip_txt.contains("LIVE ACTIVE") and grp_tip.contains("[Sub-SM] Parkour"),
 		"Mini-map live highlight or tooltip failed (active=%s tip=%s grp=%s)" % [str(parkour_mm.active_state_id), tip_txt, grp_tip], studio):
 		return false
 	gp.set_group_collapsed("Parkour", false)
@@ -239,7 +303,7 @@ func _test_7_anystate_and_nested_sm(studio) -> bool:
 	if not check(int(cres.get("removed", 0)) == 3 and int(cres.get("created", 0)) == 1 and after_edges == 1,
 		"consolidate_to_anystate failed (res=%s edges=%d)" % [str(cres), after_edges], studio):
 		return false
-	print("PASS [7/7]: Scoped AnyState, v6 round-trip, MotionStateBatch, Nested SM collapse/expand, mini-map tooltip & consolidate_to_anystate verified")
+	print("PASS [7/7]: Scoped AnyState, guard parser/Kleene 3-valued static analysis, state tags, v6 round-trip, Nested SM collapse/expand, mini-map tooltip & consolidate_to_anystate verified")
 	return true
 
 func run() -> void:

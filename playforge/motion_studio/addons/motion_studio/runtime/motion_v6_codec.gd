@@ -303,6 +303,26 @@ static func validate_st(doc: Variant, clips_available: Dictionary = {}) -> Dicti
 				var c := str(st.get("clip", ""))
 				if c != "" and not clips_available.has(c) and not st.has("blend") and not st.has("selector"):
 					sem.append("state '%s' clip '%s' not found in clips manifest" % [sid, c])
+		var guard_mod := preload("res://addons/motion_studio/runtime/motion_graph.gd")
+		for sid in states:
+			var st_d: Dictionary = states[sid]
+			if st_d.has("tags"):
+				if not (st_d.tags is Array) or st_d.tags.size() > 16:
+					syn.append("state '%s' tags must be Array (<=16)" % str(sid))
+				else:
+					for tg_v in st_d.tags:
+						var tg_s := str(tg_v)
+						if not (tg_v is String) or tg_s.length() > 40 or not tg_s.is_valid_ascii_identifier():
+							syn.append("state '%s' invalid tag '%s'" % [str(sid), tg_s])
+		for tid_k in trans:
+			var t_g: Dictionary = trans[tid_k]
+			if t_g.has("guard"):
+				if not (t_g.guard is String) or str(t_g.guard).length() > 300 or "\n" in str(t_g.guard):
+					syn.append("transition '%s' guard must be single-line string (<=300)" % str(tid_k))
+				else:
+					var g_err: String = guard_mod.validate_guard_expr(str(t_g.guard))
+					if g_err != "":
+						syn.append("transition '%s' invalid guard '%s': %s" % [str(tid_k), str(t_g.guard), g_err])
 	return {"ok": syn.is_empty() and sem.is_empty(), "syntax_errors": syn, "semantic_errors": sem}
 
 static func validate_character(doc: Variant, st_ids: Dictionary = {}, ragdoll_ids: Dictionary = {}) -> Dictionary:
@@ -509,6 +529,8 @@ static func graph_to_v6_st_and_layout(graph: Dictionary, doc_id: String, doc_nam
 		var o_hooks = nd.get("script_hooks", nd.get("scriptHooks", nd.get("script", {})))
 		if o_hooks is Dictionary and not o_hooks.is_empty(): st.scriptHooks = o_hooks.duplicate(true)
 		if str(nd.get("group", "")) != "": st.group = str(nd.get("group", ""))
+		var st_tags = nd.get("tags", [])
+		if st_tags is Array and not st_tags.is_empty(): st.tags = st_tags.duplicate()
 		if str(nd.get("behavior_ref", "")) != "": st.behaviorRef = str(nd.get("behavior_ref", ""))
 		# UE full-ragdoll EntrySpeed (cm/s along actor +Y), kept in UE units; omitted when 0.
 		if absf(float(nd.get("entry_speed", 0.0))) > 0.0: st.entrySpeed = _norm_float(float(nd.entry_speed))
@@ -553,6 +575,9 @@ static func graph_to_v6_st_and_layout(graph: Dictionary, doc_id: String, doc_nam
 		var exs = e.get("exclude_from", [])
 		if exs is Array and not exs.is_empty():
 			td.excludeFrom = exs.duplicate()
+		var g_expr := str(e.get("guard", "")).strip_edges()
+		if g_expr != "":
+			td.guard = g_expr
 		transitions[eid] = td
 
 	var inputs := {}
@@ -623,6 +648,7 @@ static func v6_st_and_layout_to_graph(st_doc: Dictionary, layout_doc: Dictionary
 		if s.has("onExitSet"): nd.on_exit_set = s.onExitSet.duplicate(true)
 		if s.has("scriptHooks"): nd.script_hooks = s.scriptHooks.duplicate(true)
 		if s.has("group"): nd.group = str(s.group)
+		if s.has("tags") and s.tags is Array and not s.tags.is_empty(): nd.tags = s.tags.duplicate()
 		if s.has("behaviorRef"): nd.behavior_ref = str(s.behaviorRef)
 		if absf(float(s.get("entrySpeed", 0.0))) > 0.0: nd.entry_speed = float(s.entrySpeed)
 		nodes[sid] = nd
@@ -663,6 +689,8 @@ static func v6_st_and_layout_to_graph(st_doc: Dictionary, layout_doc: Dictionary
 			ed.from_groups = td.fromGroups.duplicate()
 		if td.has("excludeFrom") and td.excludeFrom is Array and not td.excludeFrom.is_empty():
 			ed.exclude_from = td.excludeFrom.duplicate()
+		if td.has("guard") and str(td.guard).strip_edges() != "":
+			ed.guard = str(td.guard).strip_edges()
 		edges[eid] = ed
 
 	var graph := {

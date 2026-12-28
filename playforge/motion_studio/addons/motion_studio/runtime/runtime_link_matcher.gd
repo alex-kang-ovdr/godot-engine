@@ -238,6 +238,10 @@ static func resolve_transition(
 							if fg != "" and (sg == fg or sg.begins_with(fg + "/")):
 								src_ok = true
 								break
+				if src_ok and str(ed.get("guard", "")).strip_edges() != "":
+					var mg := preload("res://addons/motion_studio/runtime/motion_graph.gd")
+					if mg.static_eval_guard(local_graph, from_local_id, str(ed.guard)) == 0:
+						src_ok = false
 			if src_ok and et == to_local_id:
 				link_hits.append(str(eid))
 				var eev := str(ed.get("event_name", eid))
