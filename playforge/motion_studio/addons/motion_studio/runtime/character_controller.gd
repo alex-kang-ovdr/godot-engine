@@ -58,6 +58,7 @@ var _live_event_override: Callable
 var clip_pool := {}
 var attachment_nodes := {}
 var active_camera_shake: float = 0.0
+var external_camera_override: bool = false
 var active_particle_burst := {"name": "", "ttl": 0.0}
 var last_payload_event := {}
 var _modifier_timers := {}
@@ -1278,6 +1279,10 @@ func _physics_process(delta):
 		$Model.position.y = -minf(pelvis_compensation, maxf(0.0, (jump_time - jump_delay) * (launch_speed - 0.5 * gravity * (jump_time - jump_delay))))
 	else:
 		$Model.position.y = move_toward($Model.position.y, 0.0, delta * 4)
+	if active_camera_shake > 0.0:
+		active_camera_shake = maxf(0.0, active_camera_shake - delta * 2.8)
+	if float(active_particle_burst.get("ttl", 0.0)) > 0.0:
+		active_particle_burst.ttl = maxf(0.0, float(active_particle_burst.ttl) - delta)
 	update_camera(delta)
 	if trace_enabled:
 		last_result = [tick, graph, before, facts, state, choice.get("id", ""), inputs.keys() if inputs else NO_INPUTS, origin, position, state_time, weights,
@@ -1303,7 +1308,7 @@ func frame_camera():
 	camera.look_at(aim, Vector3.UP)
 
 func update_camera(delta: float):
-	if suppress_camera:
+	if suppress_camera or external_camera_override:
 		return
 	if bool(graph.get("first_person", false)) or bool(variables.get("FirstPerson", false)):
 		var camera: Camera3D = get_parent().get_node("FollowCamera")
@@ -1323,11 +1328,8 @@ func update_camera(delta: float):
 	if hit:
 		desired = hit.position + hit.normal * 0.12
 	camera.global_position = camera.global_position.lerp(desired, 1.0 - exp(-delta * 14))
-	if active_camera_shake > 0.001:
-		active_camera_shake = maxf(0.0, active_camera_shake - delta * 2.5)
-		camera.global_position += Vector3(sin(float(tick) * 1.9), cos(float(tick) * 2.3), 0.0) * active_camera_shake * 0.14
-	if active_particle_burst.ttl > 0.0:
-		active_particle_burst.ttl = maxf(0.0, float(active_particle_burst.ttl) - delta)
+	if active_camera_shake > 0.005:
+		camera.global_position += Vector3(sin(float(tick) * 1.9), cos(float(tick) * 2.3), 0.0) * minf(active_camera_shake, 1.0) * 0.08
 	if camera.global_position.distance_to(aim) > 0.001:
 		camera.look_at(aim, Vector3.UP)
 

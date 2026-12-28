@@ -661,6 +661,8 @@ func _ready():
 	hat_camera.mode_changed.connect(func(m):
 		if is_instance_valid(cam_mode_picker):
 			cam_mode_picker.select(m)
+		if is_instance_valid(builder.actor) and "external_camera_override" in builder.actor:
+			builder.actor.external_camera_override = running and (m != HatViewportCamera.CameraMode.INPUT_CONTROL)
 		mark_viewport_dirty())
 	hat_camera.overlay_changed.connect(func(_k, _v):
 		_sync_overlay_ui(_k, _v)
@@ -2668,6 +2670,8 @@ func apply_step(id: String, args: Dictionary, export_file := false) -> bool:
 				if is_instance_valid(cam_mode_picker):
 					cam_mode_picker.select(hat_camera.mode)
 			hat_camera.clear_trail()
+			if "external_camera_override" in actor:
+				actor.external_camera_override = (hat_camera.mode != HatViewportCamera.CameraMode.INPUT_CONTROL)
 			actor.start()
 			actor.trace_enabled = true
 			if is_instance_valid(cmp):
@@ -2696,6 +2700,8 @@ func apply_step(id: String, args: Dictionary, export_file := false) -> bool:
 		"zoom": actor.distance = clampf(actor.distance + args.direction * 0.35, 1.7, 9)
 		"stop":
 			running = false
+			if is_instance_valid(actor) and "external_camera_override" in actor:
+				actor.external_camera_override = false
 			actor.stop()
 			actor.transform = simulation.actor
 			var cmp_stop := get_compare_actor()

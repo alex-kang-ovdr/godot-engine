@@ -106,6 +106,7 @@ var pitch: float = 0.30
 var distance: float = 4.25
 var pivot: Vector3 = Vector3(0.0, 0.95, 0.0)
 var last_actor_pos: Vector3 = Vector3.ZERO
+var _track_smooth_pos: Vector3 = Vector3.ZERO
 var has_last_actor_pos: bool = false
 var bone_lock_offset: Vector3 = Vector3(0.0, 0.3, 2.8)
 var user_overriding_play_camera: bool = false
@@ -606,6 +607,8 @@ func update_frame(studio, delta: float) -> bool:
 	var cam := active_camera(studio)
 	if is_instance_valid(cam):
 		var let_actor_drive: bool = bool(studio.running) and mode == CameraMode.INPUT_CONTROL and cam.name == "FollowCamera"
+		if is_instance_valid(actor) and "external_camera_override" in actor:
+			actor.external_camera_override = bool(studio.running) and not let_actor_drive
 		if not let_actor_drive and mode != CameraMode.FREEZE:
 			if is_instance_valid(actor):
 				if mode == CameraMode.TRACKING:
@@ -626,9 +629,13 @@ func update_frame(studio, delta: float) -> bool:
 						if is_instance_valid(cmp):
 							track_pos = (actor.global_position + cmp.global_position) * 0.5
 					if has_last_actor_pos:
-						pivot += track_pos - last_actor_pos
+						var alpha := 1.0 - exp(-clampf(delta, 0.001, 0.05) * 9.0)
+						var next_smooth := _track_smooth_pos.lerp(track_pos, alpha)
+						pivot += next_smooth - _track_smooth_pos
+						_track_smooth_pos = next_smooth
 					else:
 						pivot = track_pos + Vector3(0.0, 0.95, 0.0)
+						_track_smooth_pos = track_pos
 					last_actor_pos = track_pos
 					has_last_actor_pos = true
 				elif mode == CameraMode.BONE_TRACKING and is_instance_valid(rig) and rig.get_bone_count() > 0:
@@ -651,9 +658,9 @@ func update_frame(studio, delta: float) -> bool:
 					return changed
 			var offset := Vector3(0.0, sin(pitch), cos(pitch)).rotated(Vector3.UP, yaw) * distance
 			var desired_pos := pivot + offset
-			if is_instance_valid(actor) and "active_camera_shake" in actor and float(actor.active_camera_shake) > 0.01:
-				var amp := float(actor.active_camera_shake) * 0.14
-				var ph := float(Time.get_ticks_msec()) * 0.045
+			if bool(studio.running) and is_instance_valid(actor) and "active_camera_shake" in actor and float(actor.active_camera_shake) > 0.01:
+				var amp := minf(float(actor.active_camera_shake), 1.0) * 0.055
+				var ph := float(Time.get_ticks_msec()) * 0.028
 				desired_pos += Vector3(sin(ph) * amp, cos(ph * 1.3) * amp * 0.7, sin(ph * 0.8) * amp * 0.5)
 				changed = true
 			if desired_pos.distance_squared_to(_last_cam_pos) > 0.00001 or pivot.distance_squared_to(_last_cam_pivot) > 0.00001:

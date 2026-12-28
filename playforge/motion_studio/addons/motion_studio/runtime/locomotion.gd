@@ -322,12 +322,16 @@ func _physics_process(dt):
 			trace[trace_head] = last_result
 			trace_head = (trace_head+1)%600
 	origin = ""
+	if active_camera_shake > 0.0:
+		active_camera_shake = maxf(0.0, active_camera_shake - dt * 2.8)
+	if float(active_particle_burst.get("ttl", 0.0)) > 0.0:
+		active_particle_burst.ttl = maxf(0.0, float(active_particle_burst.ttl) - dt)
 	update_camera(dt)
 	if is_instance_valid(hud) and hud.visible:
 		hud.get_node("State").text = "%s     %.1f m/s    ·    %s\n%s"%[graph.nodes[state].name,Vector2(velocity.x,velocity.z).length(),"조준" if aiming else "시점" if face_view else "이동",hud_hints]
 
 func update_camera(delta: float):
-	if suppress_camera:
+	if suppress_camera or external_camera_override:
 		return
 	if not advanced or options.is_empty():
 		super.update_camera(delta)
@@ -343,4 +347,6 @@ func update_camera(delta: float):
 		var hit := get_world_3d().direct_space_state.intersect_ray(PhysicsRayQueryParameters3D.create(pivot,desired,1,[get_rid()]))
 		if hit: desired = hit.position+hit.normal*0.12
 	camera.global_position = camera.global_position.lerp(desired,1.0-exp(-delta*18))
+	if active_camera_shake > 0.005:
+		camera.global_position += Vector3(sin(float(tick) * 1.6), cos(float(tick) * 2.0), 0.0) * minf(active_camera_shake, 1.0) * 0.06
 	camera.look_at(camera.global_position-back,Vector3.UP)
