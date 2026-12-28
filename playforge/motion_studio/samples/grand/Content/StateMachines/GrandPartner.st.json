@@ -71,13 +71,16 @@
     "RightHandTargetX": "float",
     "RightHandTargetY": "float",
     "RightHandTargetZ": "float",
+    "SlideSpeed": "float",
     "SpeedMode": "int",
     "Stamina": "float",
     "StrafeMode": "bool",
+    "SwingCount": "int",
     "WalkDirection": "float",
     "WalkSpeed": "float",
     "WeaponDrawn": "bool",
-    "WeaponType": "int"
+    "WeaponType": "int",
+    "WebSwingActive": "bool"
   },
   "kind": "ST",
   "name": "Grand Partner",
@@ -176,14 +179,14 @@
         "kind": "docking",
         "params": {
           "no_collision": true,
-          "u_end": 0.9,
-          "u_start": 0.1,
+          "u_end": 0.98,
+          "u_start": 0.25,
           "warp_rotation": true,
           "warp_y": true,
-          "xz_end": 0.85,
-          "xz_start": 0.15,
-          "y_end": 0.88,
-          "y_start": 0.12
+          "xz_end": 0.95,
+          "xz_start": 0.25,
+          "y_end": 0.98,
+          "y_start": 0.3
         }
       },
       "group": "Parkour",
@@ -549,7 +552,8 @@
         ],
         "kind": "docking",
         "params": {
-          "u_end": 0.55,
+          "rot_end": 0.85,
+          "u_end": 0.92,
           "u_start": 0,
           "warp_rotation": true,
           "warp_y": false
@@ -565,6 +569,7 @@
         "speed": 0
       },
       "playback": {
+        "clip_speed": 0.72,
         "launch": 0,
         "loop": false,
         "speed": -1
@@ -627,10 +632,14 @@
         "kind": "docking",
         "params": {
           "no_collision": true,
-          "u_end": 0.88,
-          "u_start": 0.08,
+          "u_end": 0.98,
+          "u_start": 0.25,
           "warp_rotation": true,
-          "warp_y": true
+          "warp_y": true,
+          "xz_end": 0.95,
+          "xz_start": 0.25,
+          "y_end": 0.98,
+          "y_start": 0.3
         }
       },
       "group": "Parkour",
@@ -1106,8 +1115,41 @@
         "speed": -1
       }
     },
+    "SlopeSlide": {
+      "group": "Parkour",
+      "mode": "custom",
+      "name": "Slope Slide",
+      "physics": {
+        "gravity": 9.8,
+        "launch": 0,
+        "mode": "custom",
+        "speed": 0
+      },
+      "playback": {
+        "launch": 0,
+        "loop": true,
+        "speed": -1
+      }
+    },
+    "SlopeSlideExit": {
+      "group": "Parkour",
+      "mode": "once",
+      "name": "Slope Slide Exit",
+      "physics": {
+        "gravity": 9.8,
+        "launch": 0,
+        "mode": "once",
+        "speed": 1.5
+      },
+      "playback": {
+        "launch": 0,
+        "loop": false,
+        "speed": -1
+      }
+    },
     "Strafe": {
       "blend": {
+        "center_clip": "Idle",
         "clips": [
           "StrafeForward",
           "StrafeRight",
@@ -1133,9 +1175,10 @@
         "gravity": 9.8,
         "launch": 0,
         "mode": "motion",
-        "speed": 3.2
+        "speed": 2.8
       },
       "playback": {
+        "clip_speed": 1.35,
         "launch": 0,
         "loop": true,
         "speed": -1
@@ -1154,6 +1197,7 @@
       "playback": {
         "launch": 0,
         "loop": true,
+        "phase_offset": 0.5,
         "speed": -1
       }
     },
@@ -1165,7 +1209,7 @@
         "gravity": 9.8,
         "launch": 0,
         "mode": "motion",
-        "speed": 3.2
+        "speed": 2.8
       },
       "playback": {
         "launch": 0,
@@ -1181,7 +1225,7 @@
         "gravity": 9.8,
         "launch": 0,
         "mode": "motion",
-        "speed": 3
+        "speed": 2.8
       },
       "playback": {
         "launch": 0,
@@ -1197,16 +1241,18 @@
         "gravity": 9.8,
         "launch": 0,
         "mode": "motion",
-        "speed": 3
+        "speed": 2.8
       },
       "playback": {
         "launch": 0,
         "loop": true,
+        "phase_offset": 0.5,
         "speed": -1
       }
     },
     "StrafeSwordAttack": {
       "blend": {
+        "center_clip": "Idle",
         "clips": [
           "StrafeForward",
           "StrafeRight",
@@ -1231,9 +1277,10 @@
         "gravity": 9.8,
         "launch": 0,
         "mode": "motion",
-        "speed": 2.9
+        "speed": 2.7
       },
       "playback": {
+        "clip_speed": 1.35,
         "launch": 0,
         "loop": true,
         "speed": -1
@@ -1241,6 +1288,7 @@
     },
     "StrafeSwordDraw": {
       "blend": {
+        "center_clip": "Idle",
         "clips": [
           "StrafeForward",
           "StrafeRight",
@@ -1265,9 +1313,10 @@
         "gravity": 9.8,
         "launch": 0,
         "mode": "motion",
-        "speed": 3
+        "speed": 2.8
       },
       "playback": {
+        "clip_speed": 1.35,
         "launch": 0,
         "loop": true,
         "speed": -1
@@ -1275,6 +1324,7 @@
     },
     "StrafeSwordSheath": {
       "blend": {
+        "center_clip": "Idle",
         "clips": [
           "StrafeForward",
           "StrafeRight",
@@ -1299,9 +1349,10 @@
         "gravity": 9.8,
         "launch": 0,
         "mode": "motion",
-        "speed": 3
+        "speed": 2.8
       },
       "playback": {
+        "clip_speed": 1.35,
         "launch": 0,
         "loop": true,
         "speed": -1
@@ -1725,6 +1776,22 @@
         "loop": false,
         "speed": -1
       }
+    },
+    "WebSwing": {
+      "group": "Parkour",
+      "mode": "custom",
+      "name": "Web Swing",
+      "physics": {
+        "gravity": 9.8,
+        "launch": 0,
+        "mode": "custom",
+        "speed": 0
+      },
+      "playback": {
+        "launch": 0,
+        "loop": true,
+        "speed": -1
+      }
     }
   },
   "transitionOrder": [
@@ -1913,6 +1980,24 @@
     "LandRunDone",
     "LandHardDone",
     "RollDone",
+    "WebSwing_Idle",
+    "WebSwing_Run",
+    "WebSwing_RunSprint",
+    "WebSwing_JumpSpot",
+    "WebSwing_RunJump",
+    "WebSwing_Falling",
+    "WebSwingNext",
+    "WebSwingRelEv",
+    "WebSwingRelJump",
+    "Slide_Idle",
+    "Slide_Walk",
+    "Slide_Run",
+    "Slide_RunSprint",
+    "Slide_Strafe",
+    "Slide_Falling",
+    "SlideDoneEv",
+    "SlideJump",
+    "SlideExitDone",
     "Kick_Idle",
     "Atk_Idle",
     "Ext_Idle",
@@ -2157,7 +2242,7 @@
       "when": "event"
     },
     "ClimbEv": {
-      "blendMs": 120,
+      "blendMs": 80,
       "eventName": "Climb",
       "from": "Idle",
       "key": "P",
@@ -2173,7 +2258,7 @@
       "when": "finished"
     },
     "ClimbGrab": {
-      "blendMs": 120,
+      "blendMs": 80,
       "from": "ClimbJumpUp",
       "priority": 25,
       "to": "ClimbHang",
@@ -3743,14 +3828,14 @@
       "when": "event"
     },
     "OutCoverDone": {
-      "blendMs": 150,
+      "blendMs": 200,
       "from": "OutOfCover",
       "priority": 25,
       "to": "Idle",
       "when": "finished"
     },
     "OutCoverEv": {
-      "blendMs": 140,
+      "blendMs": 180,
       "eventName": "ToggleCover",
       "from": "InCover",
       "priority": 52,
@@ -3758,14 +3843,14 @@
       "when": "event"
     },
     "OutCoverRun": {
-      "blendMs": 140,
+      "blendMs": 180,
       "from": "InCover",
       "priority": 24,
       "to": "OutOfCover",
       "when": "sensor:sprint"
     },
     "OutCoverStandEv": {
-      "blendMs": 140,
+      "blendMs": 180,
       "eventName": "ToggleCover",
       "from": "CoverStanding",
       "priority": 52,
@@ -4118,6 +4203,77 @@
       "from": "IdleSword",
       "priority": 58,
       "to": "WallPush",
+      "when": "event"
+    },
+    "SlideDoneEv": {
+      "blendMs": 140,
+      "eventName": "SlideDone",
+      "from": "SlopeSlide",
+      "priority": 40,
+      "to": "SlopeSlideExit",
+      "when": "event"
+    },
+    "SlideExitDone": {
+      "blendMs": 180,
+      "from": "SlopeSlideExit",
+      "priority": 25,
+      "to": "Idle",
+      "when": "finished"
+    },
+    "SlideJump": {
+      "blendMs": 100,
+      "from": "SlopeSlide",
+      "priority": 55,
+      "to": "JumpSpot",
+      "when": "pressed:jump"
+    },
+    "Slide_Falling": {
+      "blendMs": 120,
+      "eventName": "StartSlide",
+      "from": "Falling",
+      "priority": 74,
+      "to": "SlopeSlide",
+      "when": "event"
+    },
+    "Slide_Idle": {
+      "blendMs": 120,
+      "eventName": "StartSlide",
+      "from": "Idle",
+      "key": "Z",
+      "priority": 74,
+      "to": "SlopeSlide",
+      "when": "event"
+    },
+    "Slide_Run": {
+      "blendMs": 120,
+      "eventName": "StartSlide",
+      "from": "Run",
+      "priority": 74,
+      "to": "SlopeSlide",
+      "when": "event"
+    },
+    "Slide_RunSprint": {
+      "blendMs": 120,
+      "eventName": "StartSlide",
+      "from": "RunSprint",
+      "priority": 74,
+      "to": "SlopeSlide",
+      "when": "event"
+    },
+    "Slide_Strafe": {
+      "blendMs": 120,
+      "eventName": "StartSlide",
+      "from": "Strafe",
+      "priority": 74,
+      "to": "SlopeSlide",
+      "when": "event"
+    },
+    "Slide_Walk": {
+      "blendMs": 120,
+      "eventName": "StartSlide",
+      "from": "Walk",
+      "priority": 74,
+      "to": "SlopeSlide",
       "when": "event"
     },
     "SpotToFall": {
@@ -4578,6 +4734,79 @@
       "priority": 20,
       "to": "Idle",
       "when": "finished"
+    },
+    "WebSwingNext": {
+      "allowSelf": true,
+      "blendMs": 60,
+      "eventName": "NextSwing",
+      "from": "WebSwing",
+      "priority": 76,
+      "to": "WebSwing",
+      "when": "event"
+    },
+    "WebSwingRelEv": {
+      "blendMs": 120,
+      "eventName": "WebSwingRelease",
+      "from": "WebSwing",
+      "priority": 78,
+      "to": "Falling",
+      "when": "event"
+    },
+    "WebSwingRelJump": {
+      "blendMs": 120,
+      "from": "WebSwing",
+      "priority": 72,
+      "to": "Falling",
+      "when": "pressed:jump"
+    },
+    "WebSwing_Falling": {
+      "blendMs": 100,
+      "eventName": "WebSwing",
+      "from": "Falling",
+      "priority": 74,
+      "to": "WebSwing",
+      "when": "event"
+    },
+    "WebSwing_Idle": {
+      "blendMs": 100,
+      "eventName": "WebSwing",
+      "from": "Idle",
+      "key": "Y",
+      "priority": 74,
+      "to": "WebSwing",
+      "when": "event"
+    },
+    "WebSwing_JumpSpot": {
+      "blendMs": 100,
+      "eventName": "WebSwing",
+      "from": "JumpSpot",
+      "priority": 74,
+      "to": "WebSwing",
+      "when": "event"
+    },
+    "WebSwing_Run": {
+      "blendMs": 100,
+      "eventName": "WebSwing",
+      "from": "Run",
+      "priority": 74,
+      "to": "WebSwing",
+      "when": "event"
+    },
+    "WebSwing_RunJump": {
+      "blendMs": 100,
+      "eventName": "WebSwing",
+      "from": "RunJump",
+      "priority": 74,
+      "to": "WebSwing",
+      "when": "event"
+    },
+    "WebSwing_RunSprint": {
+      "blendMs": 100,
+      "eventName": "WebSwing",
+      "from": "RunSprint",
+      "priority": 74,
+      "to": "WebSwing",
+      "when": "event"
     }
   },
   "variables": {
@@ -4755,6 +4984,13 @@
       "type": "float",
       "value": -0.1
     },
+    "SlideSpeed": {
+      "max": 20,
+      "min": 0,
+      "name": "SlideSpeed (m/s)",
+      "type": "float",
+      "value": 0
+    },
     "SpeedMode": {
       "max": 3,
       "min": 0,
@@ -4772,6 +5008,13 @@
     "StrafeMode": {
       "name": "StrafeMode",
       "value": false
+    },
+    "SwingCount": {
+      "max": 16,
+      "min": 0,
+      "name": "SwingCount (0..16)",
+      "type": "int",
+      "value": 0
     },
     "WalkDirection": {
       "max": 180,
@@ -4797,6 +5040,10 @@
       "name": "WeaponType (0:None 1:Sword)",
       "type": "int",
       "value": 0
+    },
+    "WebSwingActive": {
+      "name": "WebSwingActive",
+      "value": false
     }
   },
   "version": 1

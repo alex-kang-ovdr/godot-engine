@@ -43,6 +43,9 @@ var _vault_ledge := {}        # actor_id -> {"edge": Vector3, "inward": Vector3,
 var _hang_ledge := {}         # actor_id -> {"edge": Vector3, "normal": Vector3, "inward": Vector3, "right": Vector3, "top_y": float, "min_s": float, "max_s": float, "origin": Vector3, "offset": float}
 var _ladder_info := {}        # actor_id -> {"x": float, "z": float, "normal": Vector3, "inward": Vector3, "right": Vector3, "top_y": float, "y": float}
 var _strafe_weapon_swapped := {} # actor_id -> bool
+var _web_swing := {}          # actor_id -> {"anchor": Node3D, "anchor_idx": int, "rope_len": float, "time": float, "hand": String, "vel": Vector3, "line": MeshInstance3D}
+var _web_reattach := {}       # actor_id -> {"timer": float, "next_idx": int}
+var _slope_slide := {}        # actor_id -> {"speed": float, "on_slope": bool, "dir": Vector3}
 
 func _aid(actor) -> int:
 	return actor.get_instance_id() if is_instance_valid(actor) else 0
@@ -150,18 +153,26 @@ func _apply_torso_impulse(actor, amount: float) -> void:
 		if actor.modifier.has_method("impulse"):
 			actor.modifier.impulse(amount)
 
-func _update_locomotion_vars(actor, state_id: String) -> void:
+func _update_locomotion_vars(actor, state_id: String, dt: float = 0.0167) -> void:
 	var actor3 := actor as CharacterBody3D
 	if not is_instance_valid(actor3):
 		return
 	var hv := Vector2(actor3.velocity.x, actor3.velocity.z)
 	var spd := hv.length()
-	if spd > 0.05:
+	if state_id in COVER_STATES:
+		var cur_ws := float(get_var(actor, "WalkSpeed", 0.0))
+		var target_ws := clampf(spd, 0.0, 2.0) if spd > 0.05 else 0.0
+		var sm_ws := lerpf(cur_ws, target_ws, 1.0 - exp(-dt * 7.0))
+		set_var(actor, "WalkSpeed", 0.0 if sm_ws < 0.02 and target_ws == 0.0 else sm_ws)
+		if spd > 0.05:
+			var local_vc: Vector3 = actor3.global_basis.inverse() * Vector3(hv.x, 0.0, hv.y)
+			set_var(actor, "WalkDirection", clampf(rad_to_deg(atan2(local_vc.x, -local_vc.z)), -180.0, 180.0))
+	elif spd > 0.05:
 		set_var(actor, "WalkSpeed", clampf(spd, 0.0, 8.0))
 		var local_v: Vector3 = actor3.global_basis.inverse() * Vector3(hv.x, 0.0, hv.y)
 		var deg := rad_to_deg(atan2(local_v.x, -local_v.z))
 		set_var(actor, "WalkDirection", clampf(deg, -180.0, 180.0))
-	elif state_id in ["Idle", "IdleSword", "LookAround", "InCoverIdle", "CoverStandingIdle", "CarryIdle"] or state_id in HANG_STATES or state_id in LADDER_STATES:
+	elif state_id in ["Idle", "IdleSword", "LookAround", "CarryIdle"] or state_id in HANG_STATES or state_id in LADDER_STATES:
 		set_var(actor, "WalkSpeed", 0.0)
 	var mode := 0
 	if state_id == "RunSprint":
@@ -981,6 +992,16 @@ func _step_overhead_carry(actor, state_id: String) -> void:
 
 func _tick_housekeeping(actor, dt: float) -> void:
 	var id := _aid(actor)
+	if _web_reattach.has(id):
+		if str(actor.state) == "Falling":
+			var entry_w: Dictionary = _web_reattach[id]
+			var wr := float(entry_w.get("timer", 0.0)) - dt
+			if wr <= 0.0:
+				fire_event(actor, "WebSwing")
+			else:
+				entry_w["timer"] = wr
+		elif str(actor.state) != "WebSwing":
+			_web_reattach.erase(id)
 	if _nm_stagger_window.has(id):
 		var sw := float(_nm_stagger_window[id]) - dt
 		if sw <= 0.0:
@@ -1087,6 +1108,12 @@ func on_activate(actor, state_id: String) -> void:
 	elif state_id in ["OutOfCover"]:
 		set_var(actor, "CoverCrouched", false)
 		_cover_yaw.erase(id)
+		if "face_view" in actor:
+			actor.face_view = bool(get_var(actor, "StrafeMode", false))
+	elif state_id == "WebSwing":
+		_begin_web_swing(actor)
+	elif state_id == "SlopeSlide":
+		_begin_slope_slide(actor)
 	elif state_id in ["JumpSpot", "RunJump", "Falling"]:
 		set_var(actor, "Airborne", true)
 	elif state_id == "LandHard":
@@ -1094,23 +1121,15 @@ func on_activate(actor, state_id: String) -> void:
 		set_var(actor, "FallTime", 0.0)
 		set_var(actor, "HardLandReady", false)
 		_apply_torso_impulse(actor, 4.5)
-	elif state_id in ["LandStop", "LandRun"]:
-		set_var(actor, "Airborne", false)
-		set_var(actor, "FallTime", 0.0)
-		set_var(actor, "HardLandReady", false)
-	elif state_id in ["Idle", "IdleSword"]:
-		set_var(actor, "CancelPhase", 0)
-		set_var(actor, "Airborne", false)
-		set_var(actor, "FallTime", 0.0)
-		set_var(actor, "HardLandReady", false)
-		_update_right_foot_forward(actor)
 	elif state_id == "NMStagger":
+		_web_reattach.erase(id)
 		set_var(actor, "CancelPhase", 0)
 		set_var(actor, "Airborne", false)
 		set_var(actor, "DockingActive", false)
 		if _carrying.has(id):
 			_release_carried_body(actor, false)
 	elif state_id == "Ragdoll":
+		_web_reattach.erase(id)
 		set_var(actor, "CancelPhase", 0)
 		set_var(actor, "Airborne", false)
 		set_var(actor, "DockingActive", false)
@@ -1118,6 +1137,18 @@ func on_activate(actor, state_id: String) -> void:
 			_release_carried_body(actor, false)
 		if ("physical" in actor) and actor.physical != null and not actor.physical.bodies.is_empty():
 			_apply_pending_ragdoll_impulse(actor, "Ragdoll")
+	elif state_id in ["LandStop", "LandRun"]:
+		_web_reattach.erase(id)
+		set_var(actor, "Airborne", false)
+		set_var(actor, "FallTime", 0.0)
+		set_var(actor, "HardLandReady", false)
+	elif state_id in ["Idle", "IdleSword"]:
+		_web_reattach.erase(id)
+		set_var(actor, "CancelPhase", 0)
+		set_var(actor, "Airborne", false)
+		set_var(actor, "FallTime", 0.0)
+		set_var(actor, "HardLandReady", false)
+		_update_right_foot_forward(actor)
 	log_script(actor, "on_activate(%s)" % state_id)
 
 func on_pre_update(actor, state_id: String, dt: float) -> void:
@@ -1125,7 +1156,7 @@ func on_pre_update(actor, state_id: String, dt: float) -> void:
 		return
 	_ensure_modifiers_loaded(actor)
 	_tick_housekeeping(actor, dt)
-	_update_locomotion_vars(actor, state_id)
+	_update_locomotion_vars(actor, state_id, dt)
 	_update_cancel_phase(actor, state_id)
 	var id := _aid(actor)
 	if state_id in COVER_STATES and _cover_yaw.has(id) and "orbit" in actor:
@@ -1191,6 +1222,10 @@ func on_pre_update(actor, state_id: String, dt: float) -> void:
 		_tick_hang_and_shimmy(actor, state_id, dt)
 	elif state_id in LADDER_STATES:
 		_tick_ladder(actor, state_id, dt)
+	elif state_id == "WebSwing":
+		_tick_web_swing(actor, dt)
+	elif state_id == "SlopeSlide":
+		_tick_slope_slide(actor, dt)
 	_check_melee_hit(actor, state_id)
 
 func on_generate(actor, state_id: String, _dt: float) -> void:
@@ -1285,7 +1320,314 @@ func on_deactivate(actor, state_id: String) -> void:
 		if not bool(get_var(actor, "CarryingBody", false)):
 			set_var(actor, "HandIkOn", false)
 			set_var(actor, "HandIkWeight", 0.0)
+	if state_id == "WebSwing":
+		_end_web_swing(actor)
+	if state_id == "SlopeSlide":
+		_end_slope_slide(actor)
 	if state_id in ["StrafeSwordDraw", "StrafeSwordSheath"]:
 		_strafe_weapon_swapped.erase(_aid(actor))
 	if state_id == "ThrowBody" and _carrying.has(_aid(actor)):
 		_release_carried_body(actor, true)
+
+func _collect_web_anchors(actor) -> Array:
+	var out := []
+	if not is_instance_valid(actor):
+		return out
+	var parent := (actor as Node).get_parent()
+	if parent == null:
+		return out
+	var course := parent.get_node_or_null("GrandCourse")
+	if course == null:
+		return out
+	for ch in course.get_children():
+		if ch is Node3D and str(ch.name).begins_with("WebAnchor"):
+			out.append(ch)
+	out.sort_custom(func(a: Node3D, b: Node3D) -> bool: return str(a.name) < str(b.name))
+	return out
+
+func _ensure_web_line_mesh(actor, existing = null) -> MeshInstance3D:
+	if is_instance_valid(existing):
+		return existing as MeshInstance3D
+	var parent := (actor as Node).get_parent()
+	if parent == null:
+		return null
+	var mi := MeshInstance3D.new()
+	mi.name = "WebLine_%d" % _aid(actor)
+	var cyl := CylinderMesh.new()
+	cyl.top_radius = 0.022
+	cyl.bottom_radius = 0.022
+	cyl.height = 1.0
+	cyl.radial_segments = 6
+	mi.mesh = cyl
+	var mat := StandardMaterial3D.new()
+	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	mat.albedo_color = Color("d8fff8")
+	mi.material_override = mat
+	parent.add_child(mi)
+	return mi
+
+func _begin_web_swing(actor) -> void:
+	var id := _aid(actor)
+	var actor3 := actor as CharacterBody3D
+	if not is_instance_valid(actor3):
+		return
+	var anchors := _collect_web_anchors(actor)
+	if anchors.is_empty():
+		return
+	var preferred_idx := -1
+	if _web_reattach.has(id):
+		preferred_idx = int(_web_reattach[id].get("next_idx", -1))
+		_web_reattach.erase(id)
+	var chosen: Node3D = null
+	var chosen_idx := -1
+	if preferred_idx >= 0 and preferred_idx < anchors.size():
+		chosen = anchors[preferred_idx] as Node3D
+		chosen_idx = preferred_idx
+	else:
+		var best_score := INF
+		for ai in anchors.size():
+			var a_n := anchors[ai] as Node3D
+			var d := actor3.global_position.distance_to(a_n.global_position)
+			if d <= 11.5 and a_n.global_position.z < actor3.global_position.z + 1.0 and a_n.global_position.y > actor3.global_position.y + 1.0:
+				var score := d + absf(a_n.global_position.x - actor3.global_position.x) * 0.5
+				if score < best_score:
+					best_score = score
+					chosen = a_n
+					chosen_idx = ai
+	if chosen == null:
+		return
+	var count := int(get_var(actor, "SwingCount", 0)) + 1
+	set_var(actor, "SwingCount", count)
+	set_var(actor, "WebSwingActive", true)
+	set_var(actor, "Airborne", true)
+	set_var(actor, "CoverCrouched", false)
+	var hand_name := "RightArmPalm" if (count % 2 == 1) else "LeftArmPalm"
+	var raw_d := (actor3.global_position + Vector3.UP * 1.15).distance_to(chosen.global_position)
+	var v0 := actor3.velocity
+	var r_hat := ((actor3.global_position + Vector3.UP * 1.15) - chosen.global_position).normalized()
+	var v_tan := v0 - r_hat * v0.dot(r_hat)
+	if v_tan.length() < 4.5:
+		var dir_to := Vector3(chosen.global_position.x - actor3.global_position.x, 0.0, chosen.global_position.z - actor3.global_position.z)
+		dir_to = dir_to.normalized() if dir_to.length_squared() > 0.001 else Vector3.FORWARD
+		v_tan = dir_to * 5.2 + Vector3.DOWN * 1.2
+		v_tan = v_tan - r_hat * v_tan.dot(r_hat)
+	var prev_line = _web_swing.get(id, {}).get("line", null)
+	var line_mi := _ensure_web_line_mesh(actor, prev_line)
+	_web_swing[id] = {
+		"anchor": chosen,
+		"anchor_idx": chosen_idx,
+		"rope_len": clampf(raw_d, 4.4, 8.6),
+		"target_len": 5.15 if chosen_idx == anchors.size() - 1 else 5.45,
+		"time": 0.0,
+		"hand": hand_name,
+		"vel": v_tan,
+		"line": line_mi,
+	}
+	log_script(actor, "Grand: WebSwing #%d -> %s (len=%.2f)" % [count, chosen.name, raw_d])
+
+func _tick_web_swing(actor, dt: float) -> void:
+	var id := _aid(actor)
+	if not _web_swing.has(id):
+		return
+	var st_w: Dictionary = _web_swing[id]
+	var anchor: Node3D = st_w.get("anchor", null)
+	if not is_instance_valid(anchor):
+		fire_event(actor, "WebSwingRelease")
+		return
+	var actor3 := actor as CharacterBody3D
+	var t_elapsed := float(st_w["time"]) + dt
+	st_w["time"] = t_elapsed
+	var anchor_pos := anchor.global_position
+	var pivot_pos := actor3.global_position + Vector3.UP * 1.15
+	var rope_len := lerpf(float(st_w["rope_len"]), float(st_w["target_len"]), 1.0 - exp(-dt * 4.5))
+	st_w["rope_len"] = rope_len
+	var vel: Vector3 = st_w["vel"]
+	var fwd := Vector3(anchor_pos.x - pivot_pos.x, 0.0, -1.0).normalized()
+	# Gravity + smooth pendulum pumping (ramp initial launch over 0.15s so there is zero snap!)
+	vel += Vector3(0.0, -15.5, 0.0) * dt
+	var pump_ramp := clampf(t_elapsed / 0.15, 0.25, 1.0)
+	if vel.length() < 9.6:
+		vel += fwd * (4.6 * pump_ramp) * dt
+	pivot_pos += vel * dt
+	var offset := pivot_pos - anchor_pos
+	var dist := offset.length()
+	if dist < 0.001:
+		offset = Vector3.DOWN * rope_len
+		dist = rope_len
+	var r_hat := offset / dist
+	if dist > rope_len:
+		pivot_pos = anchor_pos + r_hat * rope_len
+		var vr := vel.dot(r_hat)
+		if vr > 0.0:
+			vel -= r_hat * vr
+	# Clamp safely above ground
+	if pivot_pos.y < 1.55:
+		pivot_pos.y = 1.55
+		if vel.y < 0.0:
+			vel.y = 0.0
+	var target_spd := clampf(maxf(vel.length(), lerpf(5.2, 9.2, clampf(t_elapsed / 0.25, 0.0, 1.0))), 0.0, 10.8)
+	var v_tan := vel - r_hat * vel.dot(r_hat)
+	if v_tan.length_squared() > 0.001:
+		vel = v_tan.normalized() * lerpf(v_tan.length(), target_spd, 1.0 - exp(-dt * 4.0))
+	st_w["vel"] = vel
+	actor3.global_position = pivot_pos - Vector3.UP * 1.15
+	actor3.velocity = vel
+	var h_vel := Vector3(vel.x, 0.0, vel.z)
+	if h_vel.length() > 0.3:
+		var tyaw := atan2(-h_vel.x, -h_vel.z)
+		actor3.rotation.y = lerp_angle(actor3.rotation.y, tyaw, 1.0 - exp(-dt * 10.0))
+		if "orbit" in actor:
+			actor.orbit = actor3.rotation.y
+		if "heading" in actor:
+			actor.heading = actor3.rotation.y
+	var model_n := actor3.get_node_or_null("Model") as Node3D
+	if is_instance_valid(model_n):
+		var pitch_goal := clampf(atan2(vel.y, maxf(1.0, h_vel.length())) * 0.45, -0.42, 0.52)
+		model_n.rotation.x = lerpf(model_n.rotation.x, pitch_goal, 1.0 - exp(-dt * 9.0))
+	# Alternating HandIK pointing straight along web cable toward anchor
+	var rig := _find_skeleton(actor)
+	var palm_w := pivot_pos + (-r_hat) * 0.65
+	if is_instance_valid(rig):
+		var hname: String = str(st_w["hand"])
+		var h_idx := rig.find_bone(hname)
+		var l_idx := rig.find_bone("LeftArmPalm")
+		var r_idx := rig.find_bone("RightArmPalm")
+		if h_idx >= 0:
+			var goal_w := rig.to_global(rig.get_bone_global_pose(h_idx).origin) + (-r_hat) * 0.85
+			var l_tgt: Vector3 = rig.to_local(goal_w) if hname == "LeftArmPalm" else (rig.get_bone_global_pose(l_idx).origin if l_idx >= 0 else Vector3.ZERO)
+			var r_tgt: Vector3 = rig.to_local(goal_w) if hname == "RightArmPalm" else (rig.get_bone_global_pose(r_idx).origin if r_idx >= 0 else Vector3.ZERO)
+			set_var(actor, "HandIkOn", true)
+			set_var(actor, "HandIkWeight", 0.90)
+			set_var(actor, "LeftHandTargetX", clampf(l_tgt.x, -2.0, 2.0))
+			set_var(actor, "LeftHandTargetY", clampf(l_tgt.y, -1.0, 3.0))
+			set_var(actor, "LeftHandTargetZ", clampf(l_tgt.z, -2.0, 2.0))
+			set_var(actor, "RightHandTargetX", clampf(r_tgt.x, -2.0, 2.0))
+			set_var(actor, "RightHandTargetY", clampf(r_tgt.y, -1.0, 3.0))
+			set_var(actor, "RightHandTargetZ", clampf(r_tgt.z, -2.0, 2.0))
+			palm_w = rig.to_global(rig.get_bone_global_pose(h_idx).origin)
+	var line_mi: MeshInstance3D = st_w.get("line", null)
+	if is_instance_valid(line_mi):
+		var span := anchor_pos - palm_w
+		var span_len := maxf(0.05, span.length())
+		var up_d := span / span_len
+		var mid := (palm_w + anchor_pos) * 0.5
+		var q := Quaternion(Vector3.UP, up_d) if absf(Vector3.UP.dot(up_d)) < 0.999 else Quaternion.IDENTITY
+		line_mi.global_transform = Transform3D(Basis(q).scaled(Vector3(1.0, span_len, 1.0)), mid)
+		line_mi.visible = true
+	# Auto-release past anchor upswing: chain into next overhead anchor or arc onto WebSwingRoof!
+	var anchors := _collect_web_anchors(actor)
+	var cur_idx := int(st_w["anchor_idx"])
+	var past_anchor := (actor3.global_position.z <= anchor_pos.z - 2.30) and (vel.y > 0.3 or t_elapsed > 0.55)
+	if past_anchor and t_elapsed >= 0.32:
+		if cur_idx + 1 < anchors.size():
+			var next_a := anchors[cur_idx + 1] as Node3D
+			var to_next := Vector3(next_a.global_position.x - actor3.global_position.x, 0.0, next_a.global_position.z - actor3.global_position.z).normalized()
+			actor3.velocity = to_next * 8.4 + Vector3.UP * 3.8
+			_web_reattach[id] = {"timer": 0.16, "next_idx": cur_idx + 1}
+			fire_event(actor, "WebSwingRelease")
+		else:
+			actor3.velocity = Vector3(0.0, 6.4, -7.2)
+			fire_event(actor, "WebSwingRelease")
+
+func _end_web_swing(actor) -> void:
+	var id := _aid(actor)
+	if _web_swing.has(id):
+		var line_mi = _web_swing[id].get("line", null)
+		if is_instance_valid(line_mi):
+			line_mi.queue_free()
+		_web_swing.erase(id)
+	var actor3 := actor as Node3D
+	if is_instance_valid(actor3):
+		var model_n := actor3.get_node_or_null("Model") as Node3D
+		if is_instance_valid(model_n):
+			model_n.rotation.x = 0.0
+	set_var(actor, "WebSwingActive", false)
+	if not bool(get_var(actor, "CarryingBody", false)):
+		set_var(actor, "HandIkOn", false)
+		set_var(actor, "HandIkWeight", 0.0)
+
+func _begin_slope_slide(actor) -> void:
+	var id := _aid(actor)
+	var actor3 := actor as CharacterBody3D
+	if not is_instance_valid(actor3):
+		return
+	var hspd := Vector2(actor3.velocity.x, actor3.velocity.z).length()
+	var spd := maxf(5.5, hspd)
+	var fwd := Vector3(-actor3.global_basis.z.x, 0.0, -actor3.global_basis.z.z)
+	fwd = fwd.normalized() if fwd.length_squared() > 0.001 else Vector3.FORWARD
+	_slope_slide[id] = {"speed": spd, "on_slope": false, "dir": fwd}
+	set_var(actor, "SlideSpeed", spd)
+	set_var(actor, "CoverCrouched", false)
+	log_script(actor, "Grand: SlopeSlide started spd=%.2f" % spd)
+
+func _tick_slope_slide(actor, dt: float) -> void:
+	var id := _aid(actor)
+	if not _slope_slide.has(id):
+		_begin_slope_slide(actor)
+	var st_s: Dictionary = _slope_slide[id]
+	var actor3 := actor as CharacterBody3D
+	var space := actor3.get_world_3d().direct_space_state
+	var hit := space.intersect_ray(PhysicsRayQueryParameters3D.create(
+		actor3.global_position + Vector3.UP * 0.85,
+		actor3.global_position - Vector3.UP * 1.80, 1, [actor3.get_rid()]))
+	var spd := float(st_s["speed"])
+	var model_n := actor3.get_node_or_null("Model") as Node3D
+	var on_slope_now: bool = not hit.is_empty() and float(hit.normal.y) < 0.96
+	if on_slope_now:
+		st_s["on_slope"] = true
+		var n: Vector3 = (hit.normal as Vector3).normalized()
+		var slope_dir := Vector3.DOWN.slide(n).normalized()
+		var sin_t := clampf(sqrt(maxf(0.0, 1.0 - n.y * n.y)), 0.1, 0.95)
+		spd = minf(14.5, spd + (23.0 * sin_t - 0.12 * spd) * dt)
+		st_s["speed"] = spd
+		st_s["dir"] = slope_dir
+		set_var(actor, "SlideSpeed", spd)
+		var carve := 0.0
+		if "actions" in actor:
+			var acts = actor.actions
+			carve = (float(acts.has("right")) - float(acts.has("left"))) * 2.0
+		var side := Vector3.UP.cross(slope_dir).normalized()
+		var next_pos := actor3.global_position + (slope_dir * spd + side * carve) * dt
+		var snap := space.intersect_ray(PhysicsRayQueryParameters3D.create(
+			Vector3(next_pos.x, next_pos.y + 1.0, next_pos.z),
+			Vector3(next_pos.x, next_pos.y - 2.0, next_pos.z), 1, [actor3.get_rid()]))
+		if not snap.is_empty():
+			next_pos.y = float(snap.position.y)
+		actor3.global_position = next_pos
+		actor3.velocity = slope_dir * spd
+		var hdir := Vector3(slope_dir.x, 0.0, slope_dir.z)
+		if hdir.length_squared() > 0.001:
+			var tyaw := atan2(-hdir.x, -hdir.z)
+			actor3.rotation.y = lerp_angle(actor3.rotation.y, tyaw, 1.0 - exp(-dt * 12.0))
+			if "orbit" in actor:
+				actor.orbit = actor3.rotation.y
+			if "heading" in actor:
+				actor.heading = actor3.rotation.y
+		if is_instance_valid(model_n):
+			model_n.rotation.x = lerpf(model_n.rotation.x, asin(sin_t), 1.0 - exp(-dt * 10.0))
+	else:
+		var fwd: Vector3 = st_s["dir"]
+		var hfwd := Vector3(fwd.x, 0.0, fwd.z)
+		hfwd = hfwd.normalized() if hfwd.length_squared() > 0.001 else Vector3.FORWARD
+		if bool(st_s["on_slope"]):
+			spd = move_toward(spd, 0.0, 14.5 * dt)
+			st_s["speed"] = spd
+			set_var(actor, "SlideSpeed", spd)
+		var next_flat := actor3.global_position + hfwd * spd * dt
+		if not hit.is_empty():
+			next_flat.y = float(hit.position.y)
+		actor3.global_position = next_flat
+		actor3.velocity = hfwd * spd
+		if is_instance_valid(model_n):
+			model_n.rotation.x = lerpf(model_n.rotation.x, 0.0, 1.0 - exp(-dt * 10.0))
+		if bool(st_s["on_slope"]) and spd <= 2.4:
+			fire_event(actor, "SlideDone")
+
+func _end_slope_slide(actor) -> void:
+	_slope_slide.erase(_aid(actor))
+	var actor3 := actor as Node3D
+	if is_instance_valid(actor3):
+		var model_n := actor3.get_node_or_null("Model") as Node3D
+		if is_instance_valid(model_n):
+			model_n.rotation.x = 0.0
+	set_var(actor, "SlideSpeed", 0.0)

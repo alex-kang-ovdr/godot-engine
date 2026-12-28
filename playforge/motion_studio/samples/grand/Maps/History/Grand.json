@@ -197,6 +197,46 @@
       "tool": "map_graph",
       "arguments": {
         "op": "variable",
+        "id": "WebSwingActive",
+        "name": "WebSwingActive",
+        "type": "bool",
+        "value": false
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "variable",
+        "id": "SwingCount",
+        "name": "SwingCount (0..16)",
+        "type": "int",
+        "value": 0,
+        "min": 0,
+        "max": 16
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "variable",
+        "id": "SlideSpeed",
+        "name": "SlideSpeed (m/s)",
+        "type": "float",
+        "value": 0.0,
+        "min": 0.0,
+        "max": 20.0
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "variable",
         "id": "WeaponType",
         "name": "WeaponType (0:None 1:Sword)",
         "type": "int",
@@ -672,6 +712,10 @@
             "Run",
             "RunSprint",
             "Turn180",
+            "WalkStrafeForward",
+            "WalkStrafeRight",
+            "WalkStrafeBack",
+            "WalkStrafeLeft",
             "StrafeForward",
             "StrafeRight",
             "StrafeBack",
@@ -699,7 +743,8 @@
             "WallHangShuffleLeft",
             "WallClimbUp",
             "ALS_Mantle_2m",
-            "DropDown"
+            "DropDown",
+            "InAirFromBigJump"
           ]
         },
         "active_bundle": "BaseExploration"
@@ -1341,7 +1386,8 @@
         "id": "Strafe",
         "loop": true,
         "speed": -1.0,
-        "launch": 0.0
+        "launch": 0.0,
+        "clip_speed": 1.35
       },
       "source": "MCP",
       "delay": 0.0
@@ -1352,7 +1398,7 @@
         "op": "physics",
         "id": "Strafe",
         "mode": "motion",
-        "speed": 3.2,
+        "speed": 2.8,
         "launch": 0.0,
         "gravity": 9.8
       },
@@ -1363,7 +1409,7 @@
       "tool": "map_bind",
       "arguments": {
         "slot": "Strafe",
-        "clip": "StrafeForward"
+        "clip": "WalkStrafeForward"
       },
       "source": "MCP",
       "delay": 0.0
@@ -1397,7 +1443,8 @@
         "id": "StrafeSwordDraw",
         "loop": true,
         "speed": -1.0,
-        "launch": 0.0
+        "launch": 0.0,
+        "clip_speed": 1.35
       },
       "source": "MCP",
       "delay": 0.0
@@ -1408,7 +1455,7 @@
         "op": "physics",
         "id": "StrafeSwordDraw",
         "mode": "motion",
-        "speed": 3.0,
+        "speed": 2.8,
         "launch": 0.0,
         "gravity": 9.8
       },
@@ -1419,7 +1466,7 @@
       "tool": "map_bind",
       "arguments": {
         "slot": "StrafeSwordDraw",
-        "clip": "StrafeForward"
+        "clip": "WalkStrafeForward"
       },
       "source": "MCP",
       "delay": 0.0
@@ -1453,7 +1500,8 @@
         "id": "StrafeSwordSheath",
         "loop": true,
         "speed": -1.0,
-        "launch": 0.0
+        "launch": 0.0,
+        "clip_speed": 1.35
       },
       "source": "MCP",
       "delay": 0.0
@@ -1464,7 +1512,7 @@
         "op": "physics",
         "id": "StrafeSwordSheath",
         "mode": "motion",
-        "speed": 3.0,
+        "speed": 2.8,
         "launch": 0.0,
         "gravity": 9.8
       },
@@ -1475,7 +1523,7 @@
       "tool": "map_bind",
       "arguments": {
         "slot": "StrafeSwordSheath",
-        "clip": "StrafeForward"
+        "clip": "WalkStrafeForward"
       },
       "source": "MCP",
       "delay": 0.0
@@ -1509,7 +1557,8 @@
         "id": "StrafeSwordAttack",
         "loop": true,
         "speed": -1.0,
-        "launch": 0.0
+        "launch": 0.0,
+        "clip_speed": 1.35
       },
       "source": "MCP",
       "delay": 0.0
@@ -1520,7 +1569,7 @@
         "op": "physics",
         "id": "StrafeSwordAttack",
         "mode": "motion",
-        "speed": 2.9,
+        "speed": 2.7,
         "launch": 0.0,
         "gravity": 9.8
       },
@@ -1531,7 +1580,7 @@
       "tool": "map_bind",
       "arguments": {
         "slot": "StrafeSwordAttack",
-        "clip": "StrafeForward"
+        "clip": "WalkStrafeForward"
       },
       "source": "MCP",
       "delay": 0.0
@@ -1565,7 +1614,8 @@
         "id": "StrafeForward",
         "loop": true,
         "speed": -1.0,
-        "launch": 0.0
+        "launch": 0.0,
+        "phase_offset": 0.0
       },
       "source": "MCP",
       "delay": 0.0
@@ -1576,7 +1626,7 @@
         "op": "physics",
         "id": "StrafeForward",
         "mode": "motion",
-        "speed": 3.2,
+        "speed": 2.8,
         "launch": 0.0,
         "gravity": 9.8
       },
@@ -1587,7 +1637,7 @@
       "tool": "map_bind",
       "arguments": {
         "slot": "StrafeForward",
-        "clip": "StrafeForward"
+        "clip": "WalkStrafeForward"
       },
       "source": "MCP",
       "delay": 0.0
@@ -1621,7 +1671,8 @@
         "id": "StrafeRight",
         "loop": true,
         "speed": -1.0,
-        "launch": 0.0
+        "launch": 0.0,
+        "phase_offset": 0.5
       },
       "source": "MCP",
       "delay": 0.0
@@ -1632,7 +1683,7 @@
         "op": "physics",
         "id": "StrafeRight",
         "mode": "motion",
-        "speed": 3.0,
+        "speed": 2.8,
         "launch": 0.0,
         "gravity": 9.8
       },
@@ -1643,7 +1694,7 @@
       "tool": "map_bind",
       "arguments": {
         "slot": "StrafeRight",
-        "clip": "StrafeRight"
+        "clip": "WalkStrafeRight"
       },
       "source": "MCP",
       "delay": 0.0
@@ -1677,7 +1728,8 @@
         "id": "StrafeBack",
         "loop": true,
         "speed": -1.0,
-        "launch": 0.0
+        "launch": 0.0,
+        "phase_offset": 0.5
       },
       "source": "MCP",
       "delay": 0.0
@@ -1699,7 +1751,7 @@
       "tool": "map_bind",
       "arguments": {
         "slot": "StrafeBack",
-        "clip": "StrafeBack"
+        "clip": "WalkStrafeBack"
       },
       "source": "MCP",
       "delay": 0.0
@@ -1733,7 +1785,8 @@
         "id": "StrafeLeft",
         "loop": true,
         "speed": -1.0,
-        "launch": 0.0
+        "launch": 0.0,
+        "phase_offset": 0.0
       },
       "source": "MCP",
       "delay": 0.0
@@ -1744,7 +1797,7 @@
         "op": "physics",
         "id": "StrafeLeft",
         "mode": "motion",
-        "speed": 3.0,
+        "speed": 2.8,
         "launch": 0.0,
         "gravity": 9.8
       },
@@ -1755,7 +1808,7 @@
       "tool": "map_bind",
       "arguments": {
         "slot": "StrafeLeft",
-        "clip": "StrafeLeft"
+        "clip": "WalkStrafeLeft"
       },
       "source": "MCP",
       "delay": 0.0
@@ -1789,7 +1842,8 @@
         "id": "IntoCover",
         "loop": false,
         "speed": -1.0,
-        "launch": 0.0
+        "launch": 0.0,
+        "clip_speed": 0.72
       },
       "source": "MCP",
       "delay": 0.0
@@ -3336,6 +3390,174 @@
       "arguments": {
         "op": "state_group",
         "id": "DropDown",
+        "group": "Parkour"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "state",
+        "id": "WebSwing",
+        "name": "Web Swing",
+        "x": 1720.0,
+        "y": 520.0
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "playback",
+        "id": "WebSwing",
+        "loop": true,
+        "speed": -1.0,
+        "launch": 0.0
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "physics",
+        "id": "WebSwing",
+        "mode": "custom",
+        "speed": 0.0,
+        "launch": 0.0,
+        "gravity": 9.8
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_bind",
+      "arguments": {
+        "slot": "WebSwing",
+        "clip": "InAirFromBigJump"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "state_group",
+        "id": "WebSwing",
+        "group": "Parkour"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "state",
+        "id": "SlopeSlide",
+        "name": "Slope Slide",
+        "x": 1720.0,
+        "y": 400.0
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "playback",
+        "id": "SlopeSlide",
+        "loop": true,
+        "speed": -1.0,
+        "launch": 0.0
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "physics",
+        "id": "SlopeSlide",
+        "mode": "custom",
+        "speed": 0.0,
+        "launch": 0.0,
+        "gravity": 9.8
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_bind",
+      "arguments": {
+        "slot": "SlopeSlide",
+        "clip": "InCoverIdle"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "state_group",
+        "id": "SlopeSlide",
+        "group": "Parkour"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "state",
+        "id": "SlopeSlideExit",
+        "name": "Slope Slide Exit",
+        "x": 1720.0,
+        "y": 280.0
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "playback",
+        "id": "SlopeSlideExit",
+        "loop": false,
+        "speed": -1.0,
+        "launch": 0.0
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "physics",
+        "id": "SlopeSlideExit",
+        "mode": "once",
+        "speed": 1.5,
+        "launch": 0.0,
+        "gravity": 9.8
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_bind",
+      "arguments": {
+        "slot": "SlopeSlideExit",
+        "clip": "OutOfCover"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "state_group",
+        "id": "SlopeSlideExit",
         "group": "Parkour"
       },
       "source": "MCP",
@@ -4909,6 +5131,7 @@
         "op": "blend",
         "id": "Strafe",
         "mode": "direction",
+        "center_clip": "Idle",
         "clips": [
           "StrafeForward",
           "StrafeRight",
@@ -4925,6 +5148,7 @@
         "op": "blend",
         "id": "StrafeSwordDraw",
         "mode": "direction",
+        "center_clip": "Idle",
         "clips": [
           "StrafeForward",
           "StrafeRight",
@@ -4941,6 +5165,7 @@
         "op": "blend",
         "id": "StrafeSwordSheath",
         "mode": "direction",
+        "center_clip": "Idle",
         "clips": [
           "StrafeForward",
           "StrafeRight",
@@ -4957,6 +5182,7 @@
         "op": "blend",
         "id": "StrafeSwordAttack",
         "mode": "direction",
+        "center_clip": "Idle",
         "clips": [
           "StrafeForward",
           "StrafeRight",
@@ -6722,7 +6948,7 @@
         "to": "OutOfCover",
         "when": "event",
         "priority": 52,
-        "blend": 0.14,
+        "blend": 0.18,
         "value": 0.0,
         "event_name": "ToggleCover"
       },
@@ -6738,7 +6964,7 @@
         "to": "OutOfCover",
         "when": "event",
         "priority": 52,
-        "blend": 0.14,
+        "blend": 0.18,
         "value": 0.0,
         "event_name": "ToggleCover"
       },
@@ -6754,7 +6980,7 @@
         "to": "OutOfCover",
         "when": "sensor:sprint",
         "priority": 24,
-        "blend": 0.14,
+        "blend": 0.18,
         "value": 0.0
       },
       "source": "MCP",
@@ -6769,7 +6995,7 @@
         "to": "Idle",
         "when": "finished",
         "priority": 25,
-        "blend": 0.15,
+        "blend": 0.2,
         "value": 0.0
       },
       "source": "MCP",
@@ -7465,7 +7691,7 @@
         "to": "ClimbJumpUp",
         "when": "event",
         "priority": 60,
-        "blend": 0.12,
+        "blend": 0.08,
         "value": 0.0,
         "event_name": "Climb",
         "key": "P"
@@ -7482,7 +7708,7 @@
         "to": "ClimbHang",
         "when": "finished",
         "priority": 25,
-        "blend": 0.12,
+        "blend": 0.08,
         "value": 0.0
       },
       "source": "MCP",
@@ -8246,6 +8472,295 @@
       "tool": "map_graph",
       "arguments": {
         "op": "link",
+        "id": "WebSwing_Idle",
+        "from": "Idle",
+        "to": "WebSwing",
+        "when": "event",
+        "priority": 74,
+        "blend": 0.1,
+        "value": 0.0,
+        "event_name": "WebSwing",
+        "key": "Y"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "link",
+        "id": "WebSwing_Run",
+        "from": "Run",
+        "to": "WebSwing",
+        "when": "event",
+        "priority": 74,
+        "blend": 0.1,
+        "value": 0.0,
+        "event_name": "WebSwing"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "link",
+        "id": "WebSwing_RunSprint",
+        "from": "RunSprint",
+        "to": "WebSwing",
+        "when": "event",
+        "priority": 74,
+        "blend": 0.1,
+        "value": 0.0,
+        "event_name": "WebSwing"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "link",
+        "id": "WebSwing_JumpSpot",
+        "from": "JumpSpot",
+        "to": "WebSwing",
+        "when": "event",
+        "priority": 74,
+        "blend": 0.1,
+        "value": 0.0,
+        "event_name": "WebSwing"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "link",
+        "id": "WebSwing_RunJump",
+        "from": "RunJump",
+        "to": "WebSwing",
+        "when": "event",
+        "priority": 74,
+        "blend": 0.1,
+        "value": 0.0,
+        "event_name": "WebSwing"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "link",
+        "id": "WebSwing_Falling",
+        "from": "Falling",
+        "to": "WebSwing",
+        "when": "event",
+        "priority": 74,
+        "blend": 0.1,
+        "value": 0.0,
+        "event_name": "WebSwing"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "link",
+        "id": "WebSwingNext",
+        "from": "WebSwing",
+        "to": "WebSwing",
+        "when": "event",
+        "priority": 76,
+        "blend": 0.06,
+        "value": 0.0,
+        "event_name": "NextSwing",
+        "allow_self": true,
+        "self_mode": "continue"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "link",
+        "id": "WebSwingRelEv",
+        "from": "WebSwing",
+        "to": "Falling",
+        "when": "event",
+        "priority": 78,
+        "blend": 0.12,
+        "value": 0.0,
+        "event_name": "WebSwingRelease"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "link",
+        "id": "WebSwingRelJump",
+        "from": "WebSwing",
+        "to": "Falling",
+        "when": "pressed:jump",
+        "priority": 72,
+        "blend": 0.12,
+        "value": 0.0
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "link",
+        "id": "Slide_Idle",
+        "from": "Idle",
+        "to": "SlopeSlide",
+        "when": "event",
+        "priority": 74,
+        "blend": 0.12,
+        "value": 0.0,
+        "event_name": "StartSlide",
+        "key": "Z"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "link",
+        "id": "Slide_Walk",
+        "from": "Walk",
+        "to": "SlopeSlide",
+        "when": "event",
+        "priority": 74,
+        "blend": 0.12,
+        "value": 0.0,
+        "event_name": "StartSlide"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "link",
+        "id": "Slide_Run",
+        "from": "Run",
+        "to": "SlopeSlide",
+        "when": "event",
+        "priority": 74,
+        "blend": 0.12,
+        "value": 0.0,
+        "event_name": "StartSlide"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "link",
+        "id": "Slide_RunSprint",
+        "from": "RunSprint",
+        "to": "SlopeSlide",
+        "when": "event",
+        "priority": 74,
+        "blend": 0.12,
+        "value": 0.0,
+        "event_name": "StartSlide"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "link",
+        "id": "Slide_Strafe",
+        "from": "Strafe",
+        "to": "SlopeSlide",
+        "when": "event",
+        "priority": 74,
+        "blend": 0.12,
+        "value": 0.0,
+        "event_name": "StartSlide"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "link",
+        "id": "Slide_Falling",
+        "from": "Falling",
+        "to": "SlopeSlide",
+        "when": "event",
+        "priority": 74,
+        "blend": 0.12,
+        "value": 0.0,
+        "event_name": "StartSlide"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "link",
+        "id": "SlideDoneEv",
+        "from": "SlopeSlide",
+        "to": "SlopeSlideExit",
+        "when": "event",
+        "priority": 40,
+        "blend": 0.14,
+        "value": 0.0,
+        "event_name": "SlideDone"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "link",
+        "id": "SlideJump",
+        "from": "SlopeSlide",
+        "to": "JumpSpot",
+        "when": "pressed:jump",
+        "priority": 55,
+        "blend": 0.1,
+        "value": 0.0
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "link",
+        "id": "SlideExitDone",
+        "from": "SlopeSlideExit",
+        "to": "Idle",
+        "when": "finished",
+        "priority": 25,
+        "blend": 0.18,
+        "value": 0.0
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "link",
         "id": "Kick_Idle",
         "from": "Idle",
         "to": "MeleeKick",
@@ -8962,7 +9477,8 @@
         ],
         "params": {
           "u_start": 0.0,
-          "u_end": 0.55,
+          "u_end": 0.92,
+          "rot_end": 0.85,
           "warp_y": false,
           "warp_rotation": true
         }
@@ -9030,12 +9546,12 @@
           "ClimbJumpUp"
         ],
         "params": {
-          "u_start": 0.1,
-          "u_end": 0.9,
-          "xz_start": 0.15,
-          "xz_end": 0.85,
-          "y_start": 0.12,
-          "y_end": 0.88,
+          "u_start": 0.25,
+          "u_end": 0.98,
+          "xz_start": 0.25,
+          "xz_end": 0.95,
+          "y_start": 0.3,
+          "y_end": 0.98,
           "warp_y": true,
           "warp_rotation": true,
           "no_collision": true
@@ -9098,8 +9614,12 @@
           "ClimbJumpUp"
         ],
         "params": {
-          "u_start": 0.08,
-          "u_end": 0.88,
+          "u_start": 0.25,
+          "u_end": 0.98,
+          "xz_start": 0.25,
+          "xz_end": 0.95,
+          "y_start": 0.3,
+          "y_end": 0.98,
           "warp_y": true,
           "warp_rotation": true,
           "no_collision": true
@@ -10746,7 +11266,7 @@
       "delay": 0.0
     }
   ],
-  "cursor": 782,
+  "cursor": 818,
   "theme": {
     "label": "Grand · Hero MotionStudio",
     "color": "65ffcf",

@@ -159,7 +159,16 @@ func run() -> void:
 	var dock_goal: Vector3 = h_actor.dock_target.origin
 	if not check(dock_seen, "IntoCover near CoverWall must set DockingActive & dock_target (state=%s)" % h_actor.state, studio):
 		return
-	await step_physics(28)
+	var c_skel: Skeleton3D = h_actor.find_children("*", "Skeleton3D", true, false)[0] as Skeleton3D
+	var c_pelv := c_skel.find_bone("Pelvis")
+	var prev_cpy := c_skel.to_global(c_skel.get_bone_global_pose(c_pelv).origin).y if c_pelv >= 0 else 0.0
+	var max_cover_dy := 0.0
+	for _ci in 44:
+		await physics_frame
+		if c_pelv >= 0:
+			var cur_cpy := c_skel.to_global(c_skel.get_bone_global_pose(c_pelv).origin).y
+			max_cover_dy = maxf(max_cover_dy, absf(cur_cpy - prev_cpy))
+			prev_cpy = cur_cpy
 	var fwd_into: Vector3 = -h_actor.global_basis.z
 	fwd_into.y = 0.0
 	var out_dot_1: float = fwd_into.normalized().dot(Vector3(-1.0, 0.0, 0.0))
@@ -167,15 +176,23 @@ func run() -> void:
 	if not check(dock_err < 0.25 and out_dot_1 > 0.85,
 		"Cover docking failed (err=%.3f out_dot_1=%.3f state=%s)" % [dock_err, out_dot_1, h_actor.state], studio):
 		return
-	await step_physics(35)
+	h_actor.set_key("D", true)
+	for _ci2 in 26:
+		await physics_frame
+		if c_pelv >= 0:
+			var cur_cpy2 := c_skel.to_global(c_skel.get_bone_global_pose(c_pelv).origin).y
+			max_cover_dy = maxf(max_cover_dy, absf(cur_cpy2 - prev_cpy))
+			prev_cpy = cur_cpy2
+	h_actor.set_key("D", false)
+	await step_physics(10)
 	var fwd_hold: Vector3 = -h_actor.global_basis.z
 	fwd_hold.y = 0.0
 	var out_dot_2: float = fwd_hold.normalized().dot(Vector3(-1.0, 0.0, 0.0))
-	if not check(out_dot_2 > 0.85,
-		"InCover snapped off back-to-wall facing! (out_dot_2=%.3f state=%s rot=%.1f)" % [out_dot_2, h_actor.state, rad_to_deg(h_actor.rotation.y)], studio):
+	if not check(out_dot_2 > 0.85 and max_cover_dy < 0.055,
+		"InCover snapped off facing or popped vertically! (out_dot_2=%.3f max_dy=%.4f state=%s)" % [out_dot_2, max_cover_dy, h_actor.state], studio):
 		return
 	studio.action("stop")
-	print("PASS: Back-to-wall cover docking verified (err=%.3f, out_dot_1=%.3f, out_dot_2=%.3f)" % [dock_err, out_dot_1, out_dot_2])
+	print("PASS: Back-to-wall cover docking verified (err=%.3f, out_dot_1=%.3f, out_dot_2=%.3f, max_pelv_dy=%.4f)" % [dock_err, out_dot_1, out_dot_2, max_cover_dy])
 
 	# 3c. Verify GTA head-on alignment, real hit reactions, overhead lift & vault-wall throw, and Bot vs NPC AI on GrandCourse
 	var gta_add: Dictionary = studio.add_scene_character("GrandPartner.character.json", Vector3(-0.65, 0.0, -2.0), -90.0)
@@ -743,20 +760,25 @@ func run() -> void:
 	studio.raise_event_live("Climb")
 	var hg_jumped := false
 	var hg_hung := false
+	var max_climb_pelv_y := -INF
 	for _hgi in 90:
 		await physics_frame
+		if b_pelvis >= 0:
+			max_climb_pelv_y = maxf(max_climb_pelv_y, m_skel.to_global(m_skel.get_bone_global_pose(b_pelvis).origin).y)
 		if h_actor.state == "ClimbJumpUp":
 			hg_jumped = true
 		elif h_actor.state == "ClimbHang":
 			hg_hung = true
 			break
 	await step_physics(10)
+	var hang_pelv_y := m_skel.to_global(m_skel.get_bone_global_pose(b_pelvis).origin).y if b_pelvis >= 0 else 1.6
 	var hg_hang_y := float(h_actor.global_position.y)
 	var hg_hang_x0 := float(h_actor.global_position.x)
 	var hg_mode := str(h_actor.mode)
 	var hg_ik := bool(h_actor.get_variable("HandIkOn", false))
-	if not check(hg_jumped and hg_hung and hg_mode == "hang" and absf(hg_hang_y - 2.41) < 0.15 and hg_ik,
-		"ClimbJumpUp->ClimbHang failed (jumped=%s hung=%s mode=%s y=%.2f ik=%s state=%s)" % [str(hg_jumped), str(hg_hung), hg_mode, hg_hang_y, str(hg_ik), h_actor.state], studio):
+	var hg_overshoot := max_climb_pelv_y - hang_pelv_y
+	if not check(hg_jumped and hg_hung and hg_mode == "hang" and absf(hg_hang_y - 2.41) < 0.15 and hg_ik and hg_overshoot <= 0.25,
+		"ClimbJumpUp->ClimbHang failed or overshot (jumped=%s hung=%s mode=%s y=%.2f ik=%s overshoot=%.3f max_py=%.2f hang_py=%.2f)" % [str(hg_jumped), str(hg_hung), hg_mode, hg_hang_y, str(hg_ik), hg_overshoot, max_climb_pelv_y, hang_pelv_y], studio):
 		return
 	studio.raise_event_live("ShimmyRight")
 	await step_physics(32)
@@ -814,7 +836,7 @@ func run() -> void:
 	if not check(dd_entered and absf(dd_end.y) < 0.12 and str(h_actor.state) == "Idle",
 		"DropDown from ClimbHang failed (entered=%s end=%s state=%s)" % [str(dd_entered), str(dd_end), h_actor.state], studio):
 		return
-	print("PASS: Hang ledge (y=%.2f), ShimmyR (+%.2fm, mirror=true), ShimmyL (%.2fm), ClimbFromHang (y=%.2f), & DropDown verified" % [hg_hang_y, sr_dx, sl_dx, cfh_end.y])
+	print("PASS: Hang ledge (y=%.2f, overshoot=%.3fm), ShimmyR (+%.2fm, mirror=true), ShimmyL (%.2fm), ClimbFromHang (y=%.2f), & DropDown verified" % [hg_hang_y, hg_overshoot, sr_dx, sl_dx, cfh_end.y])
 
 	# 3i. Verify LadderMount -> LadderIdle -> LadderClimbUp -> LadderTopOut on LadderPlatform (top_y=3.20)
 	h_actor.position = Vector3(6.2, 0.0, -7.70)
@@ -942,6 +964,72 @@ func run() -> void:
 		"StrafeSwordSheath failed (entered=%s late_swap=%s returned=%s drawn=%s dx=%.2f state=%s)" % [str(sh_entered), str(sh_swapped_late), str(sh_returned), str(sh_drawn), sx3 - sx2, h_actor.state], studio):
 		return
 	print("PASS: StrafeMode 4-dir (states=%s) & upper-body Draw/Attack/Sheath blend (dx=%.2f/%.2f/%.2f) verified" % [str(dir_states), sx1 - sx0, sx2 - sx1, sx3 - sx2])
+	var b_cfg: Dictionary = h_actor.graph.nodes.get("Strafe", {}).get("blend", {})
+	var ph_r := float(h_actor.graph.nodes.get("StrafeRight", {}).get("playback", {}).get("phase_offset", 0.0))
+	var ph_b := float(h_actor.graph.nodes.get("StrafeBack", {}).get("playback", {}).get("phase_offset", 0.0))
+	if not check(str(b_cfg.get("center_clip", "")) == "Idle" and is_equal_approx(ph_r, 0.5) and is_equal_approx(ph_b, 0.5),
+		"Strafe phase/center config invalid: center=%s ph_r=%.2f ph_b=%.2f" % [str(b_cfg.get("center_clip", "")), ph_r, ph_b], studio):
+		return
+
+	# 3k. Verify 4-Chain Web Swing (WebLaunchPad -> 4 anchors -> WebSwingRoof)
+	h_actor.position = Vector3(12.0, 2.40, 4.0)
+	h_actor.rotation_degrees.y = 0.0
+	h_actor.orbit = 0.0
+	h_actor.velocity = Vector3.ZERO
+	h_actor.set_variable("SwingCount", 0)
+	studio.action("play")
+	await step_physics(4)
+	studio.raise_event_live("WebSwing")
+	var ws_line_seen := false
+	var ws_peak_y := 0.0
+	var ws_max_count := 0
+	var ws_landed_roof := false
+	for _wsi in 260:
+		await physics_frame
+		ws_max_count = maxi(ws_max_count, int(h_actor.get_variable("SwingCount", 0)))
+		ws_peak_y = maxf(ws_peak_y, float(h_actor.global_position.y))
+		if str(h_actor.state) == "WebSwing":
+			for wch in studio.world.get_children():
+				if str(wch.name).begins_with("WebLine_"):
+					ws_line_seen = true
+		if ws_max_count >= 4 and str(h_actor.state) in ["Idle", "LandStop", "LandRun"] and h_actor.global_position.z <= -21.4 and h_actor.global_position.y >= 4.25:
+			ws_landed_roof = true
+			break
+	var ws_end: Vector3 = h_actor.global_position
+	studio.action("stop")
+	if not check(ws_max_count >= 4 and ws_line_seen and ws_peak_y >= 4.2 and ws_landed_roof,
+		"WebSwing 4-chain failed (count=%d line=%s peak_y=%.2f landed=%s end=%s state=%s)" % [ws_max_count, str(ws_line_seen), ws_peak_y, str(ws_landed_roof), str(ws_end), h_actor.state], studio):
+		return
+	print("PASS: WebSwing 4-chain (count=%d, peak_y=%.2f, end=%s) verified" % [ws_max_count, ws_peak_y, str(ws_end)])
+
+	# 3l. Verify High-Speed Slope Sliding (-26deg SlideRamp -> flat decel -> SlopeSlideExit -> Idle)
+	h_actor.position = Vector3(12.0, 4.40, -26.4)
+	h_actor.rotation_degrees.y = 0.0
+	h_actor.orbit = 0.0
+	h_actor.velocity = Vector3.ZERO
+	studio.action("play")
+	await step_physics(4)
+	studio.raise_event_live("StartSlide")
+	var sl_entered := false
+	var sl_exited := false
+	var sl_returned := false
+	var sl_peak_spd := 0.0
+	for _sli in 240:
+		await physics_frame
+		sl_peak_spd = maxf(sl_peak_spd, float(h_actor.get_variable("SlideSpeed", 0.0)))
+		if str(h_actor.state) == "SlopeSlide":
+			sl_entered = true
+		elif str(h_actor.state) == "SlopeSlideExit":
+			sl_exited = true
+		elif sl_exited and str(h_actor.state) == "Idle":
+			sl_returned = true
+			break
+	var sl_end: Vector3 = h_actor.global_position
+	studio.action("stop")
+	if not check(sl_entered and sl_exited and sl_returned and sl_peak_spd >= 11.0 and sl_end.z < -35.5 and absf(sl_end.y) < 0.15,
+		"SlopeSlide failed (entered=%s exited=%s returned=%s peak_spd=%.2f end=%s state=%s)" % [str(sl_entered), str(sl_exited), str(sl_returned), sl_peak_spd, str(sl_end), h_actor.state], studio):
+		return
+	print("PASS: SlopeSlide verified (peak_spd=%.2f m/s, end=%s)" % [sl_peak_spd, str(sl_end)])
 
 	# 4. Open Grand.character.json (v6 SSOT + NM.PoweredDrive + NM.Protect) & run live runtime verification
 	if not check(studio.open_preset("Grand.character.json"), "Failed to open Grand.character.json: " + studio.failure, studio):
