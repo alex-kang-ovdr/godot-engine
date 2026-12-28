@@ -3346,6 +3346,7 @@ func open_preset(file_name: String) -> bool:
 	if is_instance_valid(graph_panel):
 		graph_panel.current_sub_sm = ""
 		graph_panel.flow_root_state = ""
+		graph_panel.reset_nested_sm_ui_state()
 	if file_name.ends_with(".character.json"):
 		var clean_fn := file_name.get_file()
 		var full_path := file_name if file_name.begins_with("res://") else ("res://Content/Characters/" + clean_fn)

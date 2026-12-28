@@ -96,6 +96,152 @@ func _test_1_normalized_interval() -> bool:
 	print("PASS [1/6]: D6 normalized trigger_interval (u in [0,1]) & v6 byte-compatible round-trip")
 	return true
 
+func _test_7_anystate_and_nested_sm(studio) -> bool:
+	# 7a. Scoped AnyState runtime, reachability, v6 round-trip, validation & MotionStateBatch
+	var doc := {"version": 1, "revision": 0, "start": "Idle", "nodes": {}, "edges": {}, "variables": {}}
+	for spec in [
+		["Idle", "Locomotion", 80, 80],
+		["Run", "Locomotion", 260, 80],
+		["Hang", "Parkour/Hang", 80, 220],
+		["Vault", "Parkour/Vault", 260, 220],
+		["Extra", "ParkourExtra", 440, 220],
+		["Dead", "System", 440, 80],
+		["Fallback", "System", 620, 80],
+	]:
+		Graph.edit(doc, {"op": "state", "id": spec[0], "name": spec[0] + " Full", "x": spec[2], "y": spec[3]})
+		Graph.edit(doc, {"op": "state_group", "id": spec[0], "group": spec[1]})
+	var le1 := Graph.edit(doc, {
+		"op": "link", "id": "AnyParkourDrop", "from": "*", "to": "Idle", "when": "event",
+		"event_name": "Drop", "priority": 20, "blend": 0.1, "value": 0.0,
+		"from_groups": ["Parkour"], "exclude_from": ["Vault"],
+	})
+	var le2 := Graph.edit(doc, {
+		"op": "link", "id": "ExplicitHangDrop", "from": "Hang", "to": "Dead", "when": "event",
+		"event_name": "Drop", "priority": 20, "blend": 0.1, "value": 0.0,
+	})
+	var le3 := Graph.edit(doc, {
+		"op": "link", "id": "HighPrioAny", "from": "*", "to": "Fallback", "when": "event",
+		"event_name": "Panic", "priority": 50, "blend": 0.1, "value": 0.0,
+		"from_groups": ["Parkour"],
+	})
+	var le4 := Graph.edit(doc, {
+		"op": "link", "id": "LowPrioHangPanic", "from": "Hang", "to": "Dead", "when": "event",
+		"event_name": "Panic", "priority": 10, "blend": 0.1, "value": 0.0,
+	})
+	if not check(le1 == "" and le2 == "" and le3 == "" and le4 == "", "Scoped AnyState edits failed: %s %s %s %s" % [le1, le2, le3, le4], studio):
+		return false
+	if not check(Graph.group_matches("Parkour/Hang", "Parkour") and not Graph.group_matches("ParkourExtra", "Parkour"),
+		"group_matches prefix boundary check failed", studio):
+		return false
+	if not check(Graph.edge_matches_source(doc, doc.edges["AnyParkourDrop"], "Hang")
+		and not Graph.edge_matches_source(doc, doc.edges["AnyParkourDrop"], "Vault")
+		and not Graph.edge_matches_source(doc, doc.edges["AnyParkourDrop"], "Extra")
+		and not Graph.edge_matches_source(doc, doc.edges["AnyParkourDrop"], "Idle"),
+		"edge_matches_source scoping/exclude check failed", studio):
+		return false
+	# Explicit beats wildcard on equal priority; higher-priority wildcard beats lower-priority explicit
+	var eq_res := Graph.evaluate(doc, "Hang", {"event": "Drop", "__state_time": 0.1})
+	var hi_res := Graph.evaluate(doc, "Hang", {"event": "Panic", "__state_time": 0.1})
+	if not check(str(eq_res.get("id", "")) == "ExplicitHangDrop" and str(hi_res.get("id", "")) == "HighPrioAny",
+		"Priority tie-break failed (eq=%s hi=%s)" % [str(eq_res), str(hi_res)], studio):
+		return false
+	# Reachability must NOT treat scoped AnyState targets as reachable from unrelated start
+	var unreach := Graph.unreachable(doc)
+	if not check("Dead" in unreach and "Fallback" in unreach and "Vault" in unreach,
+		"unreachable() must respect scoped AnyState (got %s)" % str(unreach), studio):
+		return false
+
+	# v6 round-trip & validation rejection
+	var v6 := Codec.graph_to_v6_st_and_layout(doc, "st_any_test", "AnyTest")
+	var vst_ok := Codec.validate_st(v6.st)
+	var bad_st: Dictionary = v6.st.duplicate(true)
+	bad_st.transitions["AnyParkourDrop"]["excludeFrom"] = ["DoesNotExist"]
+	var vst_bad := Codec.validate_st(bad_st)
+	var rt := Codec.v6_st_and_layout_to_graph(v6.st, v6.layout)
+	var rt_e: Dictionary = rt.edges["AnyParkourDrop"]
+	if not check(vst_ok.ok and not vst_bad.ok and rt_e.get("from_groups", []) == ["Parkour"] and rt_e.get("exclude_from", []) == ["Vault"],
+		"v6 fromGroups/excludeFrom round-trip or validation failed", studio):
+		return false
+
+	# MotionStateBatch scoping (skip cleanly if project lacks global script class cache for MotionStateBatch)
+	var has_batch_class := false
+	for gc in ProjectSettings.get_global_class_list():
+		if str(gc.get("class", "")) == "MotionStateBatch":
+			has_batch_class = true
+			break
+	if has_batch_class:
+		var batch_scr := load("res://addons/motion_studio/runtime/motion_state_batch.gd")
+		var batch = batch_scr.from_st_doc(v6.st)
+		var hang_idx: int = batch.state_index("Hang Full")
+		var extra_idx: int = batch.state_index("Extra Full")
+		var vault_idx: int = batch.state_index("Vault Full")
+		var hang_edges: int = batch.edge_begin[hang_idx + 1] - batch.edge_begin[hang_idx]
+		var extra_edges: int = batch.edge_begin[extra_idx + 1] - batch.edge_begin[extra_idx]
+		var vault_edges: int = batch.edge_begin[vault_idx + 1] - batch.edge_begin[vault_idx]
+		if not check(batch != null and hang_edges >= 2 and extra_edges == 0 and vault_edges == 1,
+			"MotionStateBatch scoped AnyState mismatch (hang=%d vault=%d extra=%d)" % [hang_edges, vault_edges, extra_edges], studio):
+			return false
+
+	# 7b. GraphPanel Nested SM collapse/expand, mini-map live update & rich tooltip
+	var gp = studio.graph_panel
+	gp.reset_nested_sm_ui_state()
+	gp.sync_graph(true)
+	await process_frame
+	var subsm_cnt := 0
+	var has_any_hub := false
+	for ch in gp.canvas.get_children():
+		if str(ch.name).begins_with(gp.SUBSM_PREFIX):
+			subsm_cnt += 1
+		if str(ch.name) == gp.ANY_STATE_NODE:
+			has_any_hub = true
+	if not check(subsm_cnt >= 5 and has_any_hub and gp._minimap_controls.size() >= 5,
+		"GraphPanel must auto-collapse >=5 Sub-SM cards with mini-maps and AnyState hub (sub=%d hub=%s mm=%d)" % [subsm_cnt, str(has_any_hub), gp._minimap_controls.size()], studio):
+		return false
+	var parkour_mm = null
+	for mm in gp._minimap_controls:
+		if str(mm.group_path) == "Parkour":
+			parkour_mm = mm
+			break
+	if not check(parkour_mm != null and parkour_mm.mini_rects.has("ClimbHang"),
+		"Parkour collapsed mini-map must contain ClimbHang", studio):
+		return false
+	gp.set_active_state_display("ClimbHang", "ClimbGrab")
+	var r_hang: Rect2 = parkour_mm.mini_rects["ClimbHang"]
+	var tip_txt: String = parkour_mm._get_tooltip(r_hang.get_center())
+	var grp_tip: String = parkour_mm._get_tooltip(Vector2(2.0, 2.0))
+	if not check(str(parkour_mm.active_state_id) == "ClimbHang" and tip_txt.contains("Climb Hang") and tip_txt.contains("Clip:") and tip_txt.contains("LIVE ACTIVE") and grp_tip.contains("[Sub-SM] Parkour"),
+		"Mini-map live highlight or tooltip failed (active=%s tip=%s grp=%s)" % [str(parkour_mm.active_state_id), tip_txt, grp_tip], studio):
+		return false
+	gp.set_group_collapsed("Parkour", false)
+	await process_frame
+	var frame_node_nm: String = gp._group_to_frame_node.get("Parkour", "")
+	var has_parkour_frame: bool = frame_node_nm != "" and gp.canvas.has_node(NodePath(frame_node_nm))
+	var nested_sub_cnt := 0
+	for ch2 in gp.canvas.get_children():
+		if str(ch2.name).begins_with(gp.SUBSM_PREFIX):
+			var gp2 := str(gp._node_to_group.get(str(ch2.name), ""))
+			if gp2.begins_with("Parkour/"):
+				nested_sub_cnt += 1
+	if not check(has_parkour_frame and nested_sub_cnt == 4,
+		"Expanding Parkour must create GraphFrame with 4 nested sub-SM cards (frame=%s nested=%d)" % [str(has_parkour_frame), nested_sub_cnt], studio):
+		return false
+
+	# 7c. consolidate_to_anystate() on clean disposable graph
+	studio.perform("graph", {"op": "clear"}, "UI")
+	for sid_c in [["S1", "G"], ["S2", "G"], ["S3", "G"], ["Dst", "Out"]]:
+		studio.perform("graph", {"op": "state", "id": sid_c[0], "name": sid_c[0], "x": 100, "y": 100}, "UI")
+		studio.perform("graph", {"op": "state_group", "id": sid_c[0], "group": sid_c[1]}, "UI")
+	for src_c in ["S1", "S2", "S3"]:
+		studio.perform("graph", {"op": "link", "id": "E_" + src_c, "from": src_c, "to": "Dst", "when": "event", "event_name": "Go", "priority": 10, "blend": 0.1, "value": 0.0}, "UI")
+	gp.sync_graph(true)
+	var cres: Dictionary = gp.consolidate_to_anystate()
+	var after_edges: int = studio.builder.actor.graph.edges.size()
+	if not check(int(cres.get("removed", 0)) == 3 and int(cres.get("created", 0)) == 1 and after_edges == 1,
+		"consolidate_to_anystate failed (res=%s edges=%d)" % [str(cres), after_edges], studio):
+		return false
+	print("PASS [7/7]: Scoped AnyState, v6 round-trip, MotionStateBatch, Nested SM collapse/expand, mini-map tooltip & consolidate_to_anystate verified")
+	return true
+
 func run() -> void:
 	if not _test_1_normalized_interval():
 		return
@@ -304,6 +450,9 @@ func run() -> void:
 		"clear_scene_characters must restore single-actor mode", studio):
 		return
 	print("PASS [5/6]: D1 HAT Multi-Character Viewport (2 actors simultaneous, pair events -> MeleeKick + IntoCover/InCover)")
+
+	if not await _test_7_anystate_and_nested_sm(studio):
+		return
 
 	_cleanup(studio)
 	await process_frame

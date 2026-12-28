@@ -274,6 +274,26 @@ static func validate_st(doc: Variant, clips_available: Dictionary = {}) -> Dicti
 				sem.append("transition '%s' missing source state '%s'" % [tid, from_s])
 			if not states.has(to_s):
 				sem.append("transition '%s' missing target state '%s'" % [tid, to_s])
+			if t.has("fromGroups"):
+				if from_s != "*":
+					sem.append("transition '%s' fromGroups requires from='*'" % tid)
+				elif not (t.fromGroups is Array):
+					syn.append("transition '%s' fromGroups must be Array" % tid)
+				else:
+					for fg_v in t.fromGroups:
+						if not (fg_v is String) or str(fg_v).strip_edges().is_empty():
+							syn.append("transition '%s' fromGroups entries must be non-empty strings" % tid)
+							break
+			if t.has("excludeFrom"):
+				if from_s != "*":
+					sem.append("transition '%s' excludeFrom requires from='*'" % tid)
+				elif not (t.excludeFrom is Array):
+					syn.append("transition '%s' excludeFrom must be Array" % tid)
+				else:
+					for ex_v in t.excludeFrom:
+						var ex_s := str(ex_v)
+						if not states.has(ex_s):
+							sem.append("transition '%s' excludeFrom missing state '%s'" % [tid, ex_s])
 			var prio = t.get("priority", 0)
 			if typeof(prio) != TYPE_INT and not is_equal_approx(float(prio), roundf(float(prio))):
 				syn.append("transition '%s' priority must be integer" % tid)
@@ -527,6 +547,12 @@ static func graph_to_v6_st_and_layout(graph: Dictionary, doc_id: String, doc_nam
 			if float(e.get("trigger_exit", 0.0)) > 0.0: td.triggerExitMs = int(roundi(float(e.get("trigger_exit", 0.0)) * 1000.0))
 		if str(e.get("event_name", "")) != "": td.eventName = str(e.get("event_name", ""))
 		if str(e.get("transition_clip", "")) != "": td.transitionClip = str(e.get("transition_clip", ""))
+		var fgs = e.get("from_groups", [])
+		if fgs is Array and not fgs.is_empty():
+			td.fromGroups = fgs.duplicate()
+		var exs = e.get("exclude_from", [])
+		if exs is Array and not exs.is_empty():
+			td.excludeFrom = exs.duplicate()
 		transitions[eid] = td
 
 	var inputs := {}
@@ -633,6 +659,10 @@ static func v6_st_and_layout_to_graph(st_doc: Dictionary, layout_doc: Dictionary
 			if td.has("triggerExitMs"): ed.trigger_exit = float(td.triggerExitMs) / 1000.0
 		if td.has("eventName"): ed.event_name = str(td.eventName)
 		if td.has("transitionClip"): ed.transition_clip = str(td.transitionClip)
+		if td.has("fromGroups") and td.fromGroups is Array and not td.fromGroups.is_empty():
+			ed.from_groups = td.fromGroups.duplicate()
+		if td.has("excludeFrom") and td.excludeFrom is Array and not td.excludeFrom.is_empty():
+			ed.exclude_from = td.excludeFrom.duplicate()
 		edges[eid] = ed
 
 	var graph := {

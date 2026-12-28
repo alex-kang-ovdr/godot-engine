@@ -221,7 +221,24 @@ static func resolve_transition(
 				continue
 			var ef := str(ed.get("from", ""))
 			var et := str(ed.get("to", ""))
-			if (ef == from_local_id or ef == "*") and et == to_local_id:
+			var src_ok := (ef == from_local_id)
+			if not src_ok and ef == "*":
+				src_ok = true
+				var exs = ed.get("exclude_from", [])
+				if exs is Array and from_local_id in exs:
+					src_ok = false
+				else:
+					var fgs = ed.get("from_groups", [])
+					if fgs is Array and not fgs.is_empty():
+						src_ok = false
+						var nodes_d: Dictionary = local_graph.get("nodes", {}) if local_graph.get("nodes") is Dictionary else {}
+						var sg: String = str(nodes_d.get(from_local_id, {}).get("group", ""))
+						for fg_v in fgs:
+							var fg := str(fg_v)
+							if fg != "" and (sg == fg or sg.begins_with(fg + "/")):
+								src_ok = true
+								break
+			if src_ok and et == to_local_id:
 				link_hits.append(str(eid))
 				var eev := str(ed.get("event_name", eid))
 				if event_name != "" and (eev == event_name or str(eid) == event_name):

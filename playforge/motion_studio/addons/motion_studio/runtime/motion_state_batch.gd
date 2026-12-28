@@ -73,12 +73,17 @@ func _compile(doc: Dictionary) -> bool:
 		order = states.keys()
 		order.sort()
 	var index := {}
+	var state_ids := PackedStringArray()
+	var state_groups := PackedStringArray()
 	for sid_v in order:
 		var sid := str(sid_v)
 		if not states.has(sid) or index.has(sid):
 			continue
 		index[sid] = state_names.size()
-		state_names.append(str((states[sid] as Dictionary).get("name", sid)))
+		state_ids.append(sid)
+		var st_d: Dictionary = states[sid] as Dictionary
+		state_groups.append(str(st_d.get("group", "")))
+		state_names.append(str(st_d.get("name", sid)))
 	if state_names.is_empty():
 		push_error("MotionStateBatch: ST has no states")
 		return false
@@ -115,6 +120,8 @@ func _compile(doc: Dictionary) -> bool:
 			fact = fact_index[cond]
 		edges.append({
 			"from": NONE if from_s == "*" else int(index[from_s]),
+			"from_groups": tr.get("fromGroups", tr.get("from_groups", [])) if from_s == "*" else [],
+			"exclude_from": tr.get("excludeFrom", tr.get("exclude_from", [])) if from_s == "*" else [],
 			"to": int(index[to_s]),
 			"after": float(tr.get("after", 0.0)),
 			"fact": fact,
@@ -126,9 +133,26 @@ func _compile(doc: Dictionary) -> bool:
 	edge_begin.resize(state_names.size() + 1)
 	for s in state_names.size():
 		edge_begin[s] = edge_to.size()
+		var s_id: String = state_ids[s]
+		var s_grp: String = state_groups[s]
 		var mine: Array[Dictionary] = []
 		for e in edges:
-			if e.from == s or e.from == NONE:
+			if e.from == s:
+				mine.append(e)
+			elif e.from == NONE:
+				var exs = e.exclude_from
+				if exs is Array and s_id in exs:
+					continue
+				var fgs = e.from_groups
+				if fgs is Array and not fgs.is_empty():
+					var g_ok := false
+					for fg_v in fgs:
+						var fg := str(fg_v)
+						if fg != "" and (s_grp == fg or s_grp.begins_with(fg + "/")):
+							g_ok = true
+							break
+					if not g_ok:
+						continue
 				mine.append(e)
 		mine.sort_custom(func(a: Dictionary, b: Dictionary) -> bool:
 			return a.priority > b.priority if a.priority != b.priority else a.seq < b.seq)

@@ -15,7 +15,481 @@ extends Window
 const Graph = preload("res://addons/motion_studio/runtime/motion_graph.gd")
 const HatShortcuts = preload("hat_shortcuts.gd")
 
+const ANY_STATE_NODE := "__ANY_STATE__"
+const ANY_GRP_PREFIX := "__ANY_GRP__"
+const SUBSM_PREFIX := "__SUBSM__"
+const FRAME_PREFIX := "__FRAME__"
+const GROUP_ACCENTS := [
+	Color("#58c7ff"),
+	Color("#64e6b8"),
+	Color("#f2b66d"),
+	Color("#b48eff"),
+	Color("#f27999"),
+	Color("#7ed957"),
+	Color("#5eead4"),
+	Color("#facc15"),
+]
+
 enum ViewMode { GRAPH, FLOW }
+
+static func _encode_group_node_id(prefix: String, gpath: String) -> String:
+	return prefix + gpath.to_utf8_buffer().hex_encode()
+
+static func group_accent_color(gpath: String) -> Color:
+	var root_seg := gpath.get_slice("/", 0)
+	var h: int = abs(root_seg.hash()) % GROUP_ACCENTS.size()
+	var col: Color = GROUP_ACCENTS[h]
+	var depth := gpath.count("/")
+	if depth > 0:
+		col = col.lightened(minf(0.24, 0.10 * float(depth)))
+	return col
+
+static func _format_edge_line(eid: String, e: Dictionary, tag: String) -> String:
+	var fl := []
+	if e.get("disabled", false): fl.append("Dis")
+	if e.get("delay_state_change", false): fl.append("Delay")
+	if e.get("uninterruptible", false): fl.append("Unint")
+	if e.get("abut_end", false): fl.append("Abut")
+	if e.get("allow_self", false): fl.append("Self")
+	if float(e.get("trigger_enter", 0.0)) > 0.0 or float(e.get("trigger_exit", 0.0)) > 0.0:
+		fl.append("Iv%" if bool(e.get("trigger_normalized", false)) else "Iv")
+	var fgs = e.get("from_groups", [])
+	var exs = e.get("exclude_from", [])
+	var src_txt := str(e.get("from", ""))
+	if src_txt == "*" and fgs is Array and not fgs.is_empty():
+		src_txt = "*[" + ",".join(fgs) + "]"
+	if src_txt.begins_with("*") and exs is Array and not exs.is_empty():
+		src_txt += "(-%d)" % exs.size()
+	var cond_txt := str(e.get("event_name", e.get("when", "")))
+	if str(e.get("key", "")) != "":
+		cond_txt += " [" + str(e.key) + "]"
+	var fsuf := (" {" + ",".join(fl) + "}") if not fl.is_empty() else ""
+	return "[%s] %s: %s→%s (%s, p=%d)%s" % [tag, eid, src_txt, str(e.get("to", "")), cond_txt, int(e.get("priority", 0)), fsuf]
+
+static func _make_styled_tooltip(for_text: String) -> Control:
+	var panel := PanelContainer.new()
+	var sb := StyleBoxFlat.new()
+	sb.bg_color = Color("#0e1726")
+	sb.border_color = Color("#48789e")
+	sb.set_border_width_all(1)
+	sb.set_corner_radius_all(5)
+	sb.content_margin_left = 10
+	sb.content_margin_right = 10
+	sb.content_margin_top = 7
+	sb.content_margin_bottom = 7
+	panel.add_theme_stylebox_override("panel", sb)
+	var lbl := Label.new()
+	lbl.text = for_text
+	lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	lbl.custom_minimum_size = Vector2(280, 0)
+	lbl.add_theme_font_size_override("font_size", 11)
+	lbl.add_theme_color_override("font_color", Color("#e8f2ff"))
+	panel.add_child(lbl)
+	return panel
+
+class SubSMMinimapControl extends Control:
+	var owner_panel
+	var group_path: String = ""
+	var member_ids: Array[String] = []
+	var sub_groups: Array[String] = []
+	var mini_rects: Dictionary = {}   # sid -> Rect2
+	var internal_edges: Array[Dictionary] = []
+	var helper_states: Dictionary = {} # sid -> bool (clip-only reference slot)
+	var in_count: int = 0
+	var out_count: int = 0
+	var hovered_state_id: String = ""
+	var active_state_id: String = ""
+	var active_winner_edge: String = ""
+	var accent_color: Color = Color("#58c7ff")
+	var _layout_size: Vector2 = Vector2(240.0, 144.0)
+	var _doc_ref: Dictionary = {}
+
+	signal mini_state_clicked(sid: String, raise_event: bool)
+	signal expand_requested(group_path: String)
+
+	func _init():
+		custom_minimum_size = Vector2(240.0, 144.0)
+		mouse_filter = MOUSE_FILTER_STOP
+		clip_contents = true
+		size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		mouse_exited.connect(func():
+			if hovered_state_id != "":
+				hovered_state_id = ""
+				queue_redraw())
+
+	func _notification(what: int):
+		if what == NOTIFICATION_RESIZED and size.x >= 120.0 and size.y >= 80.0 and not _doc_ref.is_empty():
+			if absf(size.x - _layout_size.x) > 4.0 or absf(size.y - _layout_size.y) > 4.0:
+				_compute_layout(size)
+				queue_redraw()
+
+	func configure(panel, gpath: String, doc: Dictionary, members: Array, child_groups: Array, accent: Color):
+		owner_panel = panel
+		group_path = gpath
+		_doc_ref = doc
+		accent_color = accent
+		member_ids.clear()
+		var member_set := {}
+		for m in members:
+			var sid := str(m)
+			member_ids.append(sid)
+			member_set[sid] = true
+		sub_groups.clear()
+		for sg in child_groups:
+			sub_groups.append(str(sg))
+
+		# Identify helper clip-slot states generically (referenced by blend/selector/layer/generator with 0 outgoing edges)
+		helper_states.clear()
+		var ref_set := {}
+		var has_out := {}
+		for sid_v in doc.get("nodes", {}):
+			var nd: Dictionary = doc.nodes[sid_v]
+			for c in nd.get("blend", {}).get("clips", []): ref_set[str(c)] = true
+			if nd.get("blend") is Dictionary and str(nd.blend.get("center_clip", "")) != "": ref_set[str(nd.blend.center_clip)] = true
+			for c in nd.get("selector", {}).get("clips", []): ref_set[str(c)] = true
+			if nd.has("layer"): ref_set[str(nd.layer.get("clip", ""))] = true
+			for ly in nd.get("layers", []):
+				if ly is Dictionary: ref_set[str(ly.get("clip", ""))] = true
+			if nd.has("generator"):
+				for gc in nd.generator.get("clips", []): ref_set[str(gc)] = true
+
+		internal_edges.clear()
+		in_count = 0
+		out_count = 0
+		for eid in doc.get("edges", {}):
+			var e: Dictionary = doc.edges[eid]
+			if e.get("disabled", false):
+				continue
+			var ef := str(e.get("from", ""))
+			var et := str(e.get("to", ""))
+			if ef != "*":
+				has_out[ef] = true
+				var f_in := member_set.has(ef)
+				var t_in := member_set.has(et)
+				if f_in and t_in:
+					internal_edges.append({"id": str(eid), "from": ef, "to": et})
+				elif not f_in and t_in:
+					in_count += 1
+				elif f_in and not t_in:
+					out_count += 1
+			else:
+				var t_in := member_set.has(et)
+				var any_in_matches := false
+				var any_out_matches := false
+				for sid_all in doc.get("nodes", {}):
+					var s_str := str(sid_all)
+					if Graph.edge_matches_source(doc, e, s_str):
+						if member_set.has(s_str):
+							any_in_matches = true
+						else:
+							any_out_matches = true
+				if t_in and any_out_matches:
+					in_count += 1
+				if not t_in and any_in_matches:
+					out_count += 1
+		for sid in member_ids:
+			if ref_set.has(sid) and not has_out.has(sid):
+				helper_states[sid] = true
+
+		_compute_layout(custom_minimum_size)
+		queue_redraw()
+
+	func _compute_layout(target_sz: Vector2):
+		_layout_size = target_sz
+		mini_rects.clear()
+		var cnt := member_ids.size()
+		if cnt == 0:
+			return
+		var plot := Rect2(7.0, 8.0, maxf(100.0, target_sz.x - 14.0), maxf(50.0, target_sz.y - 31.0))
+		var box_sz := Vector2(40.0, 18.0)
+		if cnt > 22: box_sz = Vector2(18.0, 10.0)
+		elif cnt > 14: box_sz = Vector2(22.0, 12.0)
+		elif cnt > 8: box_sz = Vector2(28.0, 14.0)
+		elif cnt > 4: box_sz = Vector2(36.0, 16.0)
+
+		var min_x := INF
+		var max_x := -INF
+		var min_y := INF
+		var max_y := -INF
+		var nodes: Dictionary = _doc_ref.get("nodes", {})
+		for sid in member_ids:
+			var nd: Dictionary = nodes.get(sid, {})
+			var nx := float(nd.get("x", 0.0))
+			var ny := float(nd.get("y", 0.0))
+			min_x = minf(min_x, nx)
+			max_x = maxf(max_x, nx)
+			min_y = minf(min_y, ny)
+			max_y = maxf(max_y, ny)
+		var span_x := max_x - min_x
+		var span_y := max_y - min_y
+		var avail_w := maxf(4.0, plot.size.x - box_sz.x)
+		var avail_h := maxf(4.0, plot.size.y - box_sz.y)
+
+		var rects_arr: Array[Rect2] = []
+		var cols := maxi(1, int(ceil(sqrt(float(cnt) * plot.size.x / maxf(1.0, plot.size.y)))))
+		var rows := maxi(1, int(ceil(float(cnt) / float(cols))))
+		for i in cnt:
+			var sid := member_ids[i]
+			var nd: Dictionary = nodes.get(sid, {})
+			var u := (float(nd.get("x", 0.0)) - min_x) / span_x if span_x > 1.0 else (float(i % cols) / maxf(1.0, float(cols - 1)) if cols > 1 else 0.5)
+			var v := (float(nd.get("y", 0.0)) - min_y) / span_y if span_y > 1.0 else (float(floori(float(i) / float(cols))) / maxf(1.0, float(rows - 1)) if rows > 1 else 0.5)
+			var px := plot.position.x + u * avail_w
+			var py := plot.position.y + v * avail_h
+			rects_arr.append(Rect2(Vector2(px, py), box_sz))
+
+		# Lightweight overlap separation (4 iterations)
+		var pad := 2.0
+		for _it in 4:
+			for i in cnt:
+				for j in range(i + 1, cnt):
+					var a: Rect2 = rects_arr[i].grow(pad * 0.5)
+					var b: Rect2 = rects_arr[j].grow(pad * 0.5)
+					if a.intersects(b):
+						var ox := minf(a.end.x, b.end.x) - maxf(a.position.x, b.position.x)
+						var oy := minf(a.end.y, b.end.y) - maxf(a.position.y, b.position.y)
+						var ac := a.get_center()
+						var bc := b.get_center()
+						if ox < oy:
+							var sgn := -1.0 if ac.x <= bc.x else 1.0
+							var shift := ox * 0.52
+							rects_arr[i].position.x += sgn * shift
+							rects_arr[j].position.x -= sgn * shift
+						else:
+							var sgn_y := -1.0 if ac.y <= bc.y else 1.0
+							var shift_y := oy * 0.52
+							rects_arr[i].position.y += sgn_y * shift_y
+							rects_arr[j].position.y -= sgn_y * shift_y
+			for i in cnt:
+				rects_arr[i].position.x = clampf(rects_arr[i].position.x, plot.position.x, plot.end.x - box_sz.x)
+				rects_arr[i].position.y = clampf(rects_arr[i].position.y, plot.position.y, plot.end.y - box_sz.y)
+
+		for i in cnt:
+			mini_rects[member_ids[i]] = rects_arr[i]
+
+	func set_live_state(active_sid: String, winner_eid: String):
+		if active_state_id == active_sid and active_winner_edge == winner_eid:
+			return
+		active_state_id = active_sid
+		active_winner_edge = winner_eid
+		queue_redraw()
+
+	func state_at_point(pt: Vector2) -> String:
+		for sid in member_ids:
+			var r: Rect2 = mini_rects.get(sid, Rect2())
+			if r.has_point(pt):
+				return sid
+		var best := ""
+		var best_d := INF
+		for sid in member_ids:
+			var r: Rect2 = mini_rects.get(sid, Rect2())
+			if r.grow(3.5).has_point(pt):
+				var d := r.get_center().distance_to(pt)
+				if d < best_d:
+					best_d = d
+					best = sid
+		return best
+
+	func build_state_tooltip(sid: String) -> String:
+		var doc: Dictionary = _doc_ref
+		var nodes: Dictionary = doc.get("nodes", {})
+		if not nodes.has(sid):
+			return build_group_tooltip()
+		var nd: Dictionary = nodes[sid]
+		var star := "★ " if str(doc.get("start", "")) == sid else ""
+		var lines := ["%s%s  (%s)" % [star, str(nd.get("name", sid)), sid]]
+		if active_state_id == sid:
+			lines.append("▶ LIVE ACTIVE" + ("  ·  winner: " + active_winner_edge if active_winner_edge != "" else ""))
+		lines.append("Group: %s" % str(nd.get("group", "(Root)")))
+		var b_map: Dictionary = owner_panel.binding_cache if is_instance_valid(owner_panel) else {}
+		lines.append("Clip: %s" % str(b_map.get(sid, nd.get("clip", "미연결"))))
+
+		var pb: Dictionary = nd.get("playback", {})
+		var ph: Dictionary = nd.get("physics", {})
+		var mode_s := str(ph.get("mode", "motion"))
+		var pb_parts := ["mode=" + mode_s]
+		if pb.has("loop"): pb_parts.append("loop=" + str(pb.loop))
+		if pb.has("speed"): pb_parts.append("spd=" + str(pb.speed))
+		if pb.has("clip_speed"): pb_parts.append("clip_spd=%.2f" % float(pb.clip_speed))
+		if pb.get("mirror", false): pb_parts.append("mirror=true")
+		if float(pb.get("phase_offset", 0.0)) > 0.0: pb_parts.append("phase=%.2f" % float(pb.phase_offset))
+		lines.append("Playback: " + ", ".join(pb_parts))
+
+		var extras := []
+		if nd.has("blend"): extras.append("Blend:" + str(nd.blend.get("mode", "")))
+		if nd.has("selector"): extras.append("Selector:" + str(nd.selector.get("var_id", "")))
+		if nd.has("layer"): extras.append("Layer:" + str(nd.layer.get("clip", "")))
+		if nd.has("generator"): extras.append("Gen:" + str(nd.generator.get("kind", "")))
+		if nd.has("script") and not nd.script.is_empty(): extras.append("Script(%d)" % nd.script.size())
+		if not extras.is_empty():
+			lines.append("Details: " + " | ".join(extras))
+
+		var tr_lines := []
+		for eid in doc.get("edges", {}):
+			var e: Dictionary = doc.edges[eid]
+			var ef := str(e.get("from", ""))
+			var et := str(e.get("to", ""))
+			if ef == sid:
+				tr_lines.append("  " + (owner_panel._format_edge_line(str(eid), e, "OUT") if is_instance_valid(owner_panel) else str(eid)))
+			elif et == sid:
+				tr_lines.append("  " + (owner_panel._format_edge_line(str(eid), e, "IN") if is_instance_valid(owner_panel) else str(eid)))
+			elif ef == "*" and Graph.edge_matches_source(doc, e, sid):
+				tr_lines.append("  " + (owner_panel._format_edge_line(str(eid), e, "ANY") if is_instance_valid(owner_panel) else str(eid)))
+		if not tr_lines.is_empty():
+			lines.append("Transitions (%d):" % tr_lines.size())
+			for ti in mini(6, tr_lines.size()):
+				lines.append(tr_lines[ti])
+			if tr_lines.size() > 6:
+				lines.append("  ... +%d more" % (tr_lines.size() - 6))
+		return "\n".join(lines)
+
+	func build_group_tooltip() -> String:
+		var doc: Dictionary = _doc_ref
+		var nodes: Dictionary = doc.get("nodes", {})
+		var lines := ["[Sub-SM] %s" % group_path]
+		lines.append("States: %d   ·   Internal: %d   ·   In: %d / Out: %d" % [member_ids.size(), internal_edges.size(), in_count, out_count])
+		if not sub_groups.is_empty():
+			var short_subs := []
+			for sg in sub_groups:
+				short_subs.append(sg.get_slice("/", sg.get_slice_count("/") - 1))
+			lines.append("Nested Groups: " + ", ".join(short_subs))
+		if active_state_id != "" and active_state_id in member_ids:
+			lines.append("▶ LIVE ACTIVE: %s (%s)" % [str(nodes.get(active_state_id, {}).get("name", active_state_id)), active_state_id])
+		var names := []
+		for mi in mini(16, member_ids.size()):
+			var sid := member_ids[mi]
+			names.append(str(nodes.get(sid, {}).get("name", sid)))
+		var mem_txt := ", ".join(names)
+		if member_ids.size() > 16:
+			mem_txt += " (+%d)" % (member_ids.size() - 16)
+		lines.append("Members: " + mem_txt)
+		lines.append("(Double-Click: 펼치기 · Hover mini-box: 상태 세부정보)")
+		return "\n".join(lines)
+
+	func _get_tooltip(at_position: Vector2) -> String:
+		var sid := state_at_point(at_position)
+		if sid != "":
+			return build_state_tooltip(sid)
+		return build_group_tooltip()
+
+	func _make_custom_tooltip(for_text: String) -> Object:
+		if is_instance_valid(owner_panel):
+			return owner_panel._make_styled_tooltip(for_text)
+		return null
+
+	func _gui_input(event: InputEvent):
+		if event is InputEventMouseMotion:
+			var hit := state_at_point(event.position)
+			if hit != hovered_state_id:
+				hovered_state_id = hit
+				queue_redraw()
+		elif event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT and event.pressed:
+			if event.double_click:
+				expand_requested.emit(group_path)
+				accept_event()
+				return
+			var hit := state_at_point(event.position)
+			if hit != "":
+				mini_state_clicked.emit(hit, event.shift_pressed)
+				accept_event()
+
+	func _draw():
+		var font := ThemeDB.fallback_font
+		var w := size.x if size.x > 10.0 else custom_minimum_size.x
+		var h := size.y if size.y > 10.0 else custom_minimum_size.y
+		var full_r := Rect2(Vector2.ZERO, Vector2(w, h))
+		var has_active := active_state_id != "" and active_state_id in member_ids
+		draw_rect(full_r, Color("#0c1420"))
+
+		var nodes: Dictionary = _doc_ref.get("nodes", {})
+		var start_id := str(_doc_ref.get("start", ""))
+
+		# Nested subgroup backdrops
+		for sg in sub_groups:
+			var first := true
+			var sg_r := Rect2()
+			for sid in member_ids:
+				var mg := str(nodes.get(sid, {}).get("group", ""))
+				if Graph.group_matches(mg, sg) and mini_rects.has(sid):
+					var rr: Rect2 = mini_rects[sid]
+					sg_r = rr if first else sg_r.merge(rr)
+					first = false
+			if not first:
+				var sc: Color = owner_panel.group_accent_color(sg) if is_instance_valid(owner_panel) else accent_color
+				var bg := Rect2(sg_r.position - Vector2(3.0, 5.0), sg_r.size + Vector2(6.0, 8.0))
+				draw_rect(bg, Color(sc.r, sc.g, sc.b, 0.10))
+				draw_rect(bg, Color(sc.r, sc.g, sc.b, 0.42), false, 1.0)
+				var short_nm := sg.get_slice("/", sg.get_slice_count("/") - 1)
+				draw_string(font, Vector2(bg.position.x + 2.0, maxf(9.0, bg.position.y + 7.0)), short_nm, HORIZONTAL_ALIGNMENT_LEFT, bg.size.x - 4.0, 8, Color(sc.r, sc.g, sc.b, 0.85))
+
+		# Internal transition wires
+		for ie in internal_edges:
+			var eid: String = str(ie.id)
+			var ef: String = str(ie.from)
+			var et: String = str(ie.to)
+			if not mini_rects.has(ef) or not mini_rects.has(et):
+				continue
+			var p0: Vector2 = mini_rects[ef].get_center()
+			var p1: Vector2 = mini_rects[et].get_center()
+			var is_win := active_winner_edge != "" and eid == active_winner_edge
+			var wire_col := Color("#fde578") if is_win else Color(0.48, 0.65, 0.84, 0.45)
+			draw_line(p0, p1, wire_col, 2.0 if is_win else 1.0, true)
+			var dot_p := p0.lerp(p1, 0.72)
+			draw_circle(dot_p, 2.1 if is_win else 1.3, wire_col)
+
+		# Mini-state boxes
+		for sid in member_ids:
+			if not mini_rects.has(sid):
+				continue
+			var r: Rect2 = mini_rects[sid]
+			var nd: Dictionary = nodes.get(sid, {})
+			var is_active := active_state_id == sid
+			var is_hover := hovered_state_id == sid
+			var is_start := start_id == sid
+			var is_helper := helper_states.has(sid)
+
+			var fill := Color("#233b56")
+			var mode_s := str(nd.get("physics", {}).get("mode", "motion"))
+			if mode_s in ["ragdoll", "recover"]:
+				fill = Color("#6e4e2a")
+			elif nd.has("blend") or nd.has("selector") or nd.has("layer"):
+				fill = Color("#24527a")
+			elif nd.has("script") and not nd.script.is_empty():
+				fill = Color("#5a5824")
+			elif is_start:
+				fill = Color("#1e5b49")
+			if is_helper:
+				fill = Color(fill.r * 0.72, fill.g * 0.72, fill.b * 0.72, 0.82)
+			if is_active:
+				draw_rect(r.grow(2.5), Color(0.45, 0.95, 0.82, 0.40))
+				fill = Color("#74f3d0")
+
+			draw_rect(r, fill)
+			var border_col := Color("#fde578") if is_hover else (Color("#74f3d0") if is_active else (Color("#fde578") if is_start else Color(accent_color.r, accent_color.g, accent_color.b, 0.65)))
+			draw_rect(r, border_col, false, 2.0 if (is_hover or is_active) else (1.4 if is_start else 0.9))
+
+			if r.size.x >= 26.0:
+				var short_lbl := str(nd.get("name", sid))
+				var tc := Color("#0b1620") if is_active else Color("#dcebff")
+				draw_string(font, Vector2(r.position.x + 2.0, r.position.y + r.size.y * 0.72), short_lbl, HORIZONTAL_ALIGNMENT_LEFT, r.size.x - 4.0, 8, tc)
+
+		# Footer status bar
+		var bar_h := 19.0
+		var bar_r := Rect2(0.0, h - bar_h, w, bar_h)
+		draw_rect(bar_r, Color("#132033"))
+		draw_line(Vector2(0.0, h - bar_h), Vector2(w, h - bar_h), Color("#253b54"), 1.0)
+		var foot_txt := ""
+		var foot_col := Color("#8cb0d4")
+		if hovered_state_id != "" and nodes.has(hovered_state_id):
+			foot_txt = str(nodes[hovered_state_id].get("name", hovered_state_id))
+			foot_col = Color("#fde578")
+		elif has_active and nodes.has(active_state_id):
+			foot_txt = "▶ " + str(nodes[active_state_id].get("name", active_state_id))
+			foot_col = Color("#74f3d0")
+		else:
+			foot_txt = "%d states · %d int · %d in / %d out" % [member_ids.size(), internal_edges.size(), in_count, out_count]
+		draw_string(font, Vector2(6.0, h - 5.5), foot_txt, HORIZONTAL_ALIGNMENT_LEFT, w - 12.0, 10, foot_col)
+
+		draw_rect(full_r, Color("#74f3d0") if has_active else Color("#2c4460"), false, 2.0 if has_active else 1.0)
 
 class FlowViewCanvas extends Control:
 	var owner_panel
@@ -38,6 +512,24 @@ class FlowViewCanvas extends Control:
 		mouse_filter = MOUSE_FILTER_STOP
 		size_flags_horizontal = SIZE_EXPAND_FILL
 		size_flags_vertical = SIZE_EXPAND_FILL
+
+	func _layout_group_box(gpath: String, parent_k: String, depth: int, group_meta: Dictionary, layout_state: Callable, add_node: Callable, next_y: Array, box_h: float, row_gap: float, tree_nodes: Array):
+		var meta: Dictionary = group_meta[gpath]
+		var gkey := "subsm:" + gpath
+		var short_nm := gpath.get_slice("/", gpath.get_slice_count("/") - 1)
+		var gy0: float = next_y[0]
+		if not collapsed.get(gkey, false):
+			for sid in meta.direct:
+				layout_state.call(sid, gkey, depth + 1)
+			for cg in meta.children:
+				_layout_group_box(str(cg), gkey, depth + 1, group_meta, layout_state, add_node, next_y, box_h, row_gap, tree_nodes)
+		else:
+			next_y[0] += box_h + row_gap
+		var gy_mid := (gy0 + maxf(gy0, next_y[0] - box_h - row_gap)) * 0.5
+		add_node.call(gkey, parent_k, "Sub-SM: " + short_nm, "%d states" % meta.all.size(), "state_machine", str(meta.all[0]), depth, gy_mid, true)
+		var last_b: Dictionary = tree_nodes[tree_nodes.size() - 1]
+		last_b["group_path"] = gpath
+		last_b["member_ids"] = meta.all.duplicate()
 
 	func rebuild_layout():
 		boxes.clear()
@@ -123,36 +615,37 @@ class FlowViewCanvas extends Control:
 			var state_ids: Array = doc.nodes.keys()
 			var y_start: float = next_y[0]
 			if not collapsed.get(sm_key, false):
-				var grouped := {}
-				var group_order := []
+				var has_any_group := false
 				for sid in state_ids:
-					var gname: String = str(doc.nodes[sid].get("group", ""))
-					if not grouped.has(gname):
-						grouped[gname] = []
-						group_order.append(gname)
-				if group_order.size() == 1 and group_order[0] == "":
+					if str(doc.nodes[sid].get("group", "")) != "":
+						has_any_group = true
+						break
+				if not has_any_group:
 					for sid in state_ids:
 						layout_state.call(sid, sm_key, 1)
 				else:
+					# Build hierarchical Nested SM tree split on "/"
+					var group_meta := {"": {"direct": [], "children": [], "all": []}}
 					for sid in state_ids:
-						var gname: String = str(doc.nodes[sid].get("group", ""))
-						grouped[gname].append(sid)
-					for gname_v in group_order:
-						var gname: String = str(gname_v)
-						var gmembers: Array = grouped[gname]
+						var gname := str(doc.nodes[sid].get("group", ""))
+						group_meta[""].all.append(sid)
 						if gname == "":
-							for sid in gmembers:
-								layout_state.call(sid, sm_key, 1)
+							group_meta[""].direct.append(sid)
 						else:
-							var gkey := "subsm:" + gname
-							var gy0: float = next_y[0]
-							if not collapsed.get(gkey, false):
-								for sid in gmembers:
-									layout_state.call(sid, gkey, 2)
-							else:
-								next_y[0] += box_h + row_gap
-							var gy_mid := (gy0 + maxf(gy0, next_y[0] - box_h - row_gap)) * 0.5
-							add_node.call(gkey, sm_key, "Sub-SM: " + gname, "%d states" % gmembers.size(), "state_machine", str(gmembers[0]), 1, gy_mid, true)
+							var parts := gname.split("/", false)
+							var cur := ""
+							for pi in parts.size():
+								var prev := cur
+								cur = parts[pi] if cur == "" else (cur + "/" + parts[pi])
+								if not group_meta.has(cur):
+									group_meta[cur] = {"direct": [], "children": [], "all": []}
+									group_meta[prev].children.append(cur)
+								group_meta[cur].all.append(sid)
+							group_meta[cur].direct.append(sid)
+					for sid in group_meta[""].direct:
+						layout_state.call(sid, sm_key, 1)
+					for cg in group_meta[""].children:
+						_layout_group_box(str(cg), sm_key, 1, group_meta, layout_state, add_node, next_y, box_h, row_gap, tree_nodes)
 			else:
 				next_y[0] += box_h + row_gap
 			var y_mid := (y_start + maxf(y_start, next_y[0] - box_h - row_gap)) * 0.5
@@ -160,6 +653,38 @@ class FlowViewCanvas extends Control:
 
 		boxes = tree_nodes
 		queue_redraw()
+
+	func _get_tooltip(at_position: Vector2) -> String:
+		if not is_instance_valid(owner_panel) or owner_panel.graph_cache.is_empty():
+			return ""
+		var wp := _screen_to_world(at_position)
+		var doc: Dictionary = owner_panel.graph_cache
+		for b in boxes:
+			if b.rect.has_point(wp):
+				if b.has("group_path"):
+					var gp := str(b.group_path)
+					var mems: Array = b.get("member_ids", [])
+					var names := []
+					for mi in mini(14, mems.size()):
+						var sid := str(mems[mi])
+						names.append(str(doc.nodes.get(sid, {}).get("name", sid)))
+					var extra := (" (+%d)" % (mems.size() - 14)) if mems.size() > 14 else ""
+					return "[Sub-SM] %s (%d states)\nMembers: %s%s" % [gp, mems.size(), ", ".join(names), extra]
+				var sid := str(b.get("state_id", ""))
+				if sid != "" and doc.nodes.has(sid):
+					var nd: Dictionary = doc.nodes[sid]
+					var clip_nm := str(owner_panel.binding_cache.get(sid, nd.get("clip", "미연결")))
+					return "%s (%s)\nGroup: %s\nClip: %s\nMode: %s" % [
+						str(nd.get("name", sid)), sid, str(nd.get("group", "(Root)")), clip_nm,
+						str(nd.get("physics", {}).get("mode", "motion"))
+					]
+				return str(b.label) + "\n" + str(b.sublabel)
+		return ""
+
+	func _make_custom_tooltip(for_text: String) -> Object:
+		if is_instance_valid(owner_panel):
+			return owner_panel._make_styled_tooltip(for_text)
+		return null
 
 	func zoom_extents(only_selected := false):
 		if boxes.is_empty():
@@ -179,7 +704,7 @@ class FlowViewCanvas extends Control:
 		var avail := (size - pad * 2.0).max(Vector2(120, 80))
 		var sx := avail.x / maxf(1.0, bounds.size.x)
 		var sy := avail.y / maxf(1.0, bounds.size.y)
-		zoom_scale = clampf(minf(sx, sy), 0.58, 1.4)
+		zoom_scale = clampf(minf(sx, sy), 0.32, 1.4)
 		pan_offset = Vector2(
 			size.x * 0.5 - (bounds.position.x + bounds.size.x * 0.5) * zoom_scale,
 			maxf(30.0, size.y * 0.5 - (bounds.position.y + bounds.size.y * 0.5) * zoom_scale)
@@ -309,6 +834,20 @@ class FlowViewCanvas extends Control:
 				draw_string(font, Vector2(tx, r.position.y + r.size.y * 0.84), str(b.sublabel), HORIZONTAL_ALIGNMENT_LEFT, tw, fs_sub, base_col)
 			else:
 				draw_string(font, Vector2(tx, r.position.y + r.size.y * 0.68), str(b.label), HORIZONTAL_ALIGNMENT_LEFT, tw, fs, Color("edf5ff"))
+			# Draw miniature state dots when a Sub-SM box is collapsed
+			if b.has("member_ids") and collapsed.get(b.key, false) and r.size.y >= 26.0:
+				var mems: Array = b.member_ids
+				var max_dots := mini(18, mems.size())
+				var dot_step := maxf(5.0, 6.5 * zoom_scale)
+				var dx0 := r.position.x + maxf(10.0, 13.0 * zoom_scale) + 74.0 * zoom_scale
+				var dy0 := r.position.y + r.size.y * 0.78
+				for di in max_dots:
+					var dsid := str(mems[di])
+					var dcol := Color("#74f3d0") if (active_state != "" and dsid == active_state) else Color(base_col.r, base_col.g, base_col.b, 0.55)
+					var dr := maxf(2.0, (3.1 if dsid == active_state else 2.1) * zoom_scale)
+					var px := dx0 + float(di) * dot_step
+					if px + dr < r.end.x - 18.0 * zoom_scale:
+						draw_circle(Vector2(px, dy0), dr, dcol)
 			# +/- expand/collapse box
 			if b.has_children:
 				var pm := Rect2(r.end.x - 16.0 * zoom_scale, r.position.y + 8.0 * zoom_scale, 13.0 * zoom_scale, 13.0 * zoom_scale)
@@ -329,12 +868,28 @@ var docked: bool = false
 var view_mode: int = ViewMode.GRAPH
 var flow_root_state: String = ""
 var current_sub_sm: String = ""
+var collapsed_groups := {}
+var _collapsed_group_pos := {}
+var _any_state_custom_pos: Vector2 = Vector2.INF
+var _auto_collapsed_init_key: String = ""
+var show_anystate_wires: bool = true
+var _minimap_controls: Array = []
+var _node_to_group := {}
+var _frame_to_group := {}
+var _group_to_subsm_node := {}
+var _group_to_frame_node := {}
+var _any_node_to_group := {}
+var _group_to_any_node := {}
+var _any_live_labels := {}
+var _selected_hub_id: String = ""
+var _selected_subsm_group: String = ""
 var breadcrumb_bar: HFlowContainer
 var state_edges_list: ItemList
 var canvas := GraphEdit.new()
 var flow_canvas: FlowViewCanvas
 var btn_graph_view: Button
 var btn_flow_view: Button
+var btn_anystate_wires: Button
 var btn_pad_toggle: Button
 var _pad_manual_state: int = -1 # -1=auto, 0=hide, 1=show
 var _pad_last_auto: bool = true
@@ -363,6 +918,9 @@ var edge_trigger_exit := SpinBox.new()
 var edge_trigger_norm := CheckBox.new()
 var edge_event_name := LineEdit.new()
 var edge_transition_clip := LineEdit.new()
+var edge_from_groups := LineEdit.new()
+var edge_exclude_from := LineEdit.new()
+var _anystate_scope_box: VBoxContainer
 var scratchpad_tabs: TabContainer
 var _gen_kind: OptionButton
 var _gen_clips: LineEdit
@@ -479,6 +1037,18 @@ func _ready():
 		else:
 			zoom_extents_all(), "상위 루트 StateMachine으로 이동 (XBtn1 / C)")
 	add_state = button(hat_bar, "+ State", func(): write_node(true), "새 상태 추가 (캔버스 Ctrl+RMB로도 즉시 생성)")
+	button(hat_bar, "⊟", func(): collapse_all_groups(), "모든 Nested StateMachine 접기")
+	button(hat_bar, "⊞", func(): expand_all_groups(), "모든 Nested StateMachine 펼치기")
+	btn_anystate_wires = Button.new()
+	btn_anystate_wires.text = "✦ Any"
+	btn_anystate_wires.toggle_mode = true
+	btn_anystate_wires.button_pressed = show_anystate_wires
+	btn_anystate_wires.tooltip_text = "AnyState 전이선 표시/숨김"
+	btn_anystate_wires.toggled.connect(func(on: bool):
+		show_anystate_wires = on
+		_update_view_buttons()
+		sync_graph(true))
+	hat_bar.add_child(btn_anystate_wires)
 
 	var m_gedit := MenuButton.new()
 	m_gedit.text = "Edit ▾"
@@ -489,6 +1059,8 @@ func _ready():
 	pge.add_item("Duplicate State", 2)
 	pge.add_item("Set as Start State", 3)
 	pge.add_item("Delete State (Del)", 4)
+	pge.add_separator()
+	pge.add_item("Consolidate Duplicates → AnyState", 8)
 	pge.add_separator()
 	pge.add_item("Undo (Ctrl+Z)", 5)
 	pge.add_item("Redo (Ctrl+Y)", 6)
@@ -502,6 +1074,7 @@ func _ready():
 			4: edit({"op": "remove", "id": state_id})
 			5: studio.action("undo")
 			6: studio.action("redo")
+			8: consolidate_to_anystate()
 			7:
 				var confirm := ConfirmationDialog.new()
 				content_root.add_child(confirm)
@@ -553,14 +1126,27 @@ func _ready():
 	pgv.add_item("Zoom Selected (Ctrl+Shift+Z)", 1)
 	pgv.add_item("Organize Layout", 2)
 	pgv.add_separator()
+	pgv.add_item("Collapse All Sub-SMs", 4)
+	pgv.add_item("Expand All Sub-SMs", 5)
+	pgv.add_check_item("Show AnyState Wires", 6)
+	pgv.add_separator()
 	pgv.add_check_item("Float in Separate Window", 3)
 	pgv.about_to_popup.connect(func():
-		pgv.set_item_checked(pgv.get_item_index(3), is_instance_valid(btn_float) and btn_float.button_pressed))
+		pgv.set_item_checked(pgv.get_item_index(3), is_instance_valid(btn_float) and btn_float.button_pressed)
+		pgv.set_item_checked(pgv.get_item_index(6), show_anystate_wires))
 	pgv.id_pressed.connect(func(vid: int):
 		match vid:
 			0: zoom_extents_all()
 			1: zoom_extents_selected()
 			2: organize_layout()
+			4: collapse_all_groups()
+			5: expand_all_groups()
+			6:
+				show_anystate_wires = not show_anystate_wires
+				if is_instance_valid(btn_anystate_wires):
+					btn_anystate_wires.set_pressed_no_signal(show_anystate_wires)
+				_update_view_buttons()
+				sync_graph(true)
 			3:
 				if is_instance_valid(btn_float):
 					btn_float.button_pressed = not btn_float.button_pressed
@@ -618,6 +1204,7 @@ func _ready():
 	canvas.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	canvas.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	canvas.right_disconnects = true
+	canvas.minimap_enabled = false
 	canvas.gui_input.connect(_on_canvas_gui_input)
 	view_stack.add_child(canvas)
 
@@ -632,27 +1219,86 @@ func _ready():
 	view_stack.add_child(flow_canvas)
 
 	canvas.connection_request.connect(func(a, _port, b, _input):
-		choose(source, str(a))
-		choose(target, str(b))
+		var a_s := str(a)
+		var b_s := str(b)
+		if b_s == ANY_STATE_NODE or b_s.begins_with(ANY_GRP_PREFIX) or b_s.begins_with(SUBSM_PREFIX) or b_s.begins_with(FRAME_PREFIX):
+			report.text = "도착 대상은 개별 상태여야 합니다."
+			return
+		if a_s.begins_with(SUBSM_PREFIX):
+			if _node_to_group.has(a_s):
+				var gp := str(_node_to_group[a_s])
+				choose(source, "*")
+				choose(target, b_s)
+				edge_from_groups.text = gp
+				_sync_anystate_scope_visibility()
+				edges.select(0)
+				write_edge()
+			return
+		if a_s == ANY_STATE_NODE:
+			choose(source, "*")
+			edge_from_groups.text = current_sub_sm
+		elif a_s.begins_with(ANY_GRP_PREFIX) and _any_node_to_group.has(a_s):
+			choose(source, "*")
+			edge_from_groups.text = str(_any_node_to_group[a_s])
+		else:
+			choose(source, a_s)
+			edge_from_groups.text = ""
+		_sync_anystate_scope_visibility()
+		choose(target, b_s)
 		edges.select(0)
 		write_edge())
 	canvas.disconnection_request.connect(func(a, _p, b, _q):
+		var a_s := str(a)
+		var b_s := str(b)
 		for id in graph_cache.edges:
 			var e = graph_cache.edges[id]
-			if e.from == str(a) and e.to == str(b):
+			if e.from == a_s and e.to == b_s:
 				edit({"op": "unlink", "id": id})
-				return)
+				return
+			if e.from == "*" and e.to == b_s:
+				var fgs = e.get("from_groups", [])
+				if a_s == ANY_STATE_NODE and (not fgs is Array or fgs.is_empty() or fgs.size() > 1):
+					edit({"op": "unlink", "id": id})
+					return
+				if a_s.begins_with(ANY_GRP_PREFIX) and _any_node_to_group.has(a_s) and fgs is Array and fgs.size() == 1 and str(fgs[0]) == str(_any_node_to_group[a_s]):
+					edit({"op": "unlink", "id": id})
+					return)
 	canvas.node_selected.connect(func(n):
 		var nid := str(n.name)
-		if not graph_cache.nodes.has(nid):
-			return
-		# HAT Shift+LMB on a State raises the transition event targeting this state live!
-		if Input.is_key_pressed(KEY_SHIFT):
-			raise_event_for_state(nid)
 		var now := Time.get_ticks_msec()
 		var is_dbl := (nid == _last_click_node_id and now - _last_click_msec < 380)
 		_last_click_node_id = nid
 		_last_click_msec = now
+		if nid == ANY_STATE_NODE or nid.begins_with(ANY_GRP_PREFIX):
+			_selected_hub_id = nid
+			_selected_subsm_group = ""
+			choose(source, "*")
+			edge_from_groups.text = str(_any_node_to_group.get(nid, current_sub_sm)) if nid.begins_with(ANY_GRP_PREFIX) else current_sub_sm
+			_sync_anystate_scope_visibility()
+			_refresh_state_edges_list()
+			if is_dbl:
+				focus_scratchpad()
+			return
+		if nid.begins_with(SUBSM_PREFIX) and _node_to_group.has(nid):
+			var gp := str(_node_to_group[nid])
+			_selected_hub_id = ""
+			_selected_subsm_group = gp
+			_refresh_state_edges_list()
+			if is_dbl:
+				if Input.is_key_pressed(KEY_SHIFT):
+					set_sub_sm(gp)
+				else:
+					set_group_collapsed(gp, false)
+			return
+		if nid.begins_with(FRAME_PREFIX):
+			return
+		if not graph_cache.nodes.has(nid):
+			return
+		_selected_hub_id = ""
+		_selected_subsm_group = ""
+		# HAT Shift+LMB on a State raises the transition event targeting this state live!
+		if Input.is_key_pressed(KEY_SHIFT):
+			raise_event_for_state(nid)
 		focus_state(nid, false)
 		if is_dbl:
 			if Input.is_key_pressed(KEY_CTRL):
@@ -662,10 +1308,16 @@ func _ready():
 	canvas.end_node_move.connect(func():
 		var updates := []
 		for node in canvas.get_children():
-			if node is GraphNode and graph_cache.nodes.has(str(node.name)):
-				var prev = graph_cache.nodes[str(node.name)]
-				if not node.position_offset.is_equal_approx(Vector2(prev.x, prev.y)):
-					updates.append({"op": "move", "id": str(node.name), "x": node.position_offset.x, "y": node.position_offset.y})
+			if node is GraphNode:
+				var nn := str(node.name)
+				if nn == ANY_STATE_NODE:
+					_any_state_custom_pos = node.position_offset
+				elif nn.begins_with(SUBSM_PREFIX) and _node_to_group.has(nn):
+					_collapsed_group_pos[str(_node_to_group[nn])] = node.position_offset
+				elif graph_cache.nodes.has(nn):
+					var prev = graph_cache.nodes[nn]
+					if not node.position_offset.is_equal_approx(Vector2(prev.x, prev.y)):
+						updates.append({"op": "move", "id": nn, "x": node.position_offset.x, "y": node.position_offset.y})
 		for a in updates:
 			edit(a))
 
@@ -728,6 +1380,17 @@ func _ready():
 		row.add_child(pair[1])
 	for box in [source, target, condition]:
 		box.fit_to_longest_item = false
+	_anystate_scope_box = VBoxContainer.new()
+	_anystate_scope_box.add_theme_constant_override("separation", 3)
+	_anystate_scope_box.visible = false
+	tab_trans.add_child(_anystate_scope_box)
+	edge_from_groups.placeholder_text = "AnyState From Groups (쉼표 구분, 빈 값=전체)"
+	edge_from_groups.tooltip_text = "예: Locomotion, Parkour/Hang (하위 그룹 포함)"
+	_anystate_scope_box.add_child(edge_from_groups)
+	edge_exclude_from.placeholder_text = "Exclude States (쉼표 구분 상태 ID)"
+	edge_exclude_from.tooltip_text = "AnyState 출발 대상에서 제외할 상태 ID"
+	_anystate_scope_box.add_child(edge_exclude_from)
+	source.item_selected.connect(func(_i): _sync_anystate_scope_visibility())
 	option(event_key, "단축키 없음", "")
 	for key in Graph.KEYS:
 		option(event_key, key, key)
@@ -1063,11 +1726,217 @@ func is_active_view() -> bool:
 
 # --- HAT View Mode, Selection, Zoom, Organize, Gestures ---
 
+func _sync_anystate_scope_visibility():
+	if is_instance_valid(_anystate_scope_box):
+		_anystate_scope_box.visible = selected(source) == "*"
+
 func _update_view_buttons():
 	if is_instance_valid(btn_graph_view):
 		btn_graph_view.modulate = Color("74f3d0") if view_mode == ViewMode.GRAPH else Color.WHITE
 	if is_instance_valid(btn_flow_view):
 		btn_flow_view.modulate = Color("74f3d0") if view_mode == ViewMode.FLOW else Color.WHITE
+	if is_instance_valid(btn_anystate_wires):
+		btn_anystate_wires.modulate = Color("4be8d8") if show_anystate_wires else Color(0.7, 0.75, 0.8)
+
+func reset_nested_sm_ui_state():
+	collapsed_groups.clear()
+	_collapsed_group_pos.clear()
+	_any_state_custom_pos = Vector2.INF
+	_auto_collapsed_init_key = ""
+	_selected_hub_id = ""
+	_selected_subsm_group = ""
+
+func toggle_group_collapsed(gpath: String):
+	set_group_collapsed(gpath, not bool(collapsed_groups.get(gpath, false)))
+
+func set_group_collapsed(gpath: String, is_collapsed: bool):
+	if gpath == "":
+		return
+	collapsed_groups[gpath] = is_collapsed
+	sync_graph(true)
+	call_deferred("zoom_extents_all")
+
+func collapse_all_groups():
+	if graph_cache.is_empty():
+		return
+	var hier := _collect_group_hierarchy(graph_cache, current_sub_sm)
+	for gp in hier.groups:
+		collapsed_groups[gp] = true
+	sync_graph(true)
+	call_deferred("zoom_extents_all")
+
+func expand_all_groups():
+	if graph_cache.is_empty():
+		return
+	var hier := _collect_group_hierarchy(graph_cache, current_sub_sm)
+	for gp in hier.groups:
+		collapsed_groups[gp] = false
+	sync_graph(true)
+	call_deferred("zoom_extents_all")
+
+func _collect_group_hierarchy(doc: Dictionary, scope: String) -> Dictionary:
+	var groups := {}       # gpath -> {"direct": Array, "all": Array, "children": Array, "parent": String}
+	var root_states := []  # direct states in scope (group == scope)
+	var top_groups := []
+	var nodes: Dictionary = doc.get("nodes", {})
+	for sid_v in nodes:
+		var sid := str(sid_v)
+		var sg := str(nodes[sid_v].get("group", ""))
+		if scope != "" and not Graph.group_matches(sg, scope):
+			continue
+		if sg == scope:
+			root_states.append(sid)
+			continue
+		var rel := sg if scope == "" else sg.trim_prefix(scope + "/")
+		var parts := rel.split("/", false)
+		var cur := scope
+		for pi in parts.size():
+			var prev := cur
+			cur = parts[pi] if cur == "" else (cur + "/" + parts[pi])
+			if not groups.has(cur):
+				groups[cur] = {"direct": [], "all": [], "children": [], "parent": prev}
+				if prev == scope:
+					top_groups.append(cur)
+				elif groups.has(prev) and cur not in groups[prev].children:
+					groups[prev].children.append(cur)
+			groups[cur].all.append(sid)
+		if groups.has(cur):
+			groups[cur].direct.append(sid)
+	top_groups.sort()
+	for gp in groups:
+		groups[gp].children.sort()
+	return {"groups": groups, "root_states": root_states, "top_groups": top_groups}
+
+func _ancestor_groups(gpath: String) -> Array:
+	var out := []
+	if gpath == "":
+		return out
+	var parts := gpath.split("/", false)
+	var cur := ""
+	for p in parts:
+		cur = p if cur == "" else (cur + "/" + p)
+		out.append(cur)
+	return out
+
+func consolidate_to_anystate() -> Dictionary:
+	if graph_cache.is_empty():
+		return {"removed": 0, "created": 0}
+	var nodes: Dictionary = graph_cache.get("nodes", {})
+	var edges: Dictionary = graph_cache.get("edges", {})
+	var buckets := {}
+	for eid_v in edges:
+		var eid := str(eid_v)
+		var e: Dictionary = edges[eid_v]
+		if str(e.get("from", "")) == "*":
+			continue
+		var sig_parts := [
+			str(e.get("to", "")),
+			str(e.get("when", "")),
+			str(e.get("event_name", "")),
+			str(int(e.get("priority", 0))),
+			"%.4f" % float(e.get("blend", 0.15)),
+			"%.4f" % float(e.get("value", 0.0)),
+			str(bool(e.get("disabled", false))),
+			str(bool(e.get("delay_state_change", false))),
+			str(bool(e.get("uninterruptible", false))),
+			str(bool(e.get("abut_end", false))),
+			str(bool(e.get("allow_self", false))),
+			str(e.get("self_mode", "continue")),
+			"%.4f" % float(e.get("trigger_enter", 0.0)),
+			"%.4f" % float(e.get("trigger_exit", 0.0)),
+			str(bool(e.get("trigger_normalized", false))),
+			str(e.get("transition_clip", "")),
+		]
+		var sig := "|".join(sig_parts)
+		if not buckets.has(sig):
+			buckets[sig] = []
+		buckets[sig].append(eid)
+
+	var created := 0
+	var removed := 0
+	var all_groups := {}
+	for sid_v in nodes:
+		var sg := str(nodes[sid_v].get("group", ""))
+		for ag in _ancestor_groups(sg):
+			if not all_groups.has(ag):
+				all_groups[ag] = []
+			all_groups[ag].append(str(sid_v))
+
+	for sig in buckets:
+		var eids: Array = buckets[sig]
+		var srcs := {}
+		var keys_seen := {}
+		for eid in eids:
+			var e: Dictionary = edges[eid]
+			srcs[str(e.from)] = true
+			if str(e.get("key", "")) != "":
+				keys_seen[str(e.key)] = true
+		if srcs.size() < 3 or keys_seen.size() > 1:
+			continue
+		var sample_e: Dictionary = (edges[eids[0]] as Dictionary).duplicate(true)
+		# Compute minimal covering groups
+		var direct_grps := {}
+		for s in srcs:
+			var sg := str(nodes.get(s, {}).get("group", ""))
+			if sg != "":
+				direct_grps[sg] = true
+		var fgroups: Array = []
+		var exs: Array = []
+		if direct_grps.is_empty():
+			for s_all in nodes:
+				if not srcs.has(str(s_all)):
+					exs.append(str(s_all))
+		else:
+			var g_list := direct_grps.keys()
+			g_list.sort()
+			for g in g_list:
+				var g_str := str(g)
+				var covered_by_parent := false
+				for fg in fgroups:
+					if Graph.group_matches(g_str, str(fg)):
+						covered_by_parent = true
+						break
+				if not covered_by_parent:
+					fgroups.append(g_str)
+			for fg in fgroups:
+				for member_id in all_groups.get(fg, []):
+					if not srcs.has(member_id) and member_id not in exs:
+						exs.append(member_id)
+		var base_name := str(sample_e.get("event_name", sample_e.get("when", "Ev"))).replace(":", "_").replace(" ", "_")
+		var new_id := "Any_" + base_name + "_" + str(sample_e.get("to", ""))
+		new_id = new_id.left(54)
+		var suffix := 1
+		while graph_cache.edges.has(new_id):
+			new_id = ("Any_" + base_name + "_" + str(suffix)).left(58)
+			suffix += 1
+		var link_args := {
+			"op": "link",
+			"id": new_id,
+			"from": "*",
+			"to": str(sample_e.to),
+			"when": str(sample_e.when),
+			"priority": int(sample_e.priority),
+			"blend": float(sample_e.blend),
+			"value": float(sample_e.value),
+		}
+		if not fgroups.is_empty():
+			link_args.from_groups = fgroups
+		if not exs.is_empty():
+			link_args.exclude_from = exs
+		if keys_seen.size() == 1:
+			link_args.key = str(keys_seen.keys()[0])
+		for opt in ["disabled", "delay_state_change", "uninterruptible", "abut_end", "allow_self", "self_mode", "trigger_enter", "trigger_exit", "trigger_normalized", "event_name", "transition_clip"]:
+			if sample_e.has(opt):
+				link_args[opt] = sample_e[opt]
+		edit(link_args)
+		if studio.failure == "":
+			created += 1
+			for eid in eids:
+				edit({"op": "unlink", "id": str(eid)})
+				if studio.failure == "":
+					removed += 1
+	report.text = "AnyState 통합 완료 · %d개 중복 전이 → %d개 AnyState 전이 생성" % [removed, created]
+	return {"removed": removed, "created": created}
 
 func set_view_mode(next_mode: int, root_state := ""):
 	view_mode = next_mode
@@ -1128,11 +1997,12 @@ func _graph_nodes_bounds(only_selected: bool) -> Rect2:
 	var first_box := true
 	var bounds := Rect2()
 	for child in canvas.get_children():
-		if not child is GraphNode:
+		if not (child is GraphElement):
 			continue
 		if only_selected and not child.selected and str(child.name) != state_id:
 			continue
-		var sz: Vector2 = child.size.max(Vector2(180.0, 90.0))
+		var min_sz := Vector2(240.0, 175.0) if str(child.name).begins_with(SUBSM_PREFIX) else Vector2(180.0, 90.0)
+		var sz: Vector2 = child.size.max(min_sz)
 		var r := Rect2(child.position_offset, sz)
 		bounds = r if first_box else bounds.merge(r)
 		first_box = false
@@ -1159,7 +2029,7 @@ func organize_layout():
 		var cur: String = queue.pop_front()
 		var d: int = depth_map[cur]
 		for e in graph_cache.edges.values():
-			if (e.from == cur or e.from == "*") and nodes.has(e.to) and not depth_map.has(e.to):
+			if not e.get("disabled", false) and Graph.edge_matches_source(graph_cache, e, cur) and nodes.has(e.to) and not depth_map.has(e.to):
 				depth_map[e.to] = d + 1
 				queue.append(e.to)
 	var max_d := 0
@@ -1223,7 +2093,7 @@ func raise_event_for_state(target_state_id: String) -> String:
 	if chosen_edge == "":
 		for eid in graph_cache.edges:
 			var e: Dictionary = graph_cache.edges[eid]
-			if e.when == "event" and e.to == target_state_id and e.from == "*":
+			if e.when == "event" and e.to == target_state_id and e.from == "*" and Graph.edge_matches_source(graph_cache, e, cur_state):
 				chosen_edge = eid
 				break
 	if chosen_edge == "":
@@ -1282,8 +2152,10 @@ func _rebuild_breadcrumbs(doc: Dictionary):
 	var groups := []
 	for sid in doc.get("nodes", {}):
 		var g: String = str(doc.nodes[sid].get("group", ""))
-		if g != "" and g not in groups:
-			groups.append(g)
+		for ag in _ancestor_groups(g):
+			if ag not in groups:
+				groups.append(ag)
+	groups.sort()
 	breadcrumb_bar.visible = not groups.is_empty()
 	if groups.is_empty():
 		return
@@ -1293,14 +2165,18 @@ func _rebuild_breadcrumbs(doc: Dictionary):
 	root_btn.pressed.connect(func(): set_sub_sm(""))
 	breadcrumb_bar.add_child(root_btn)
 	for g in groups:
+		var gname: String = str(g)
+		if current_sub_sm != "" and not Graph.group_matches(current_sub_sm, gname) and not Graph.group_matches(gname, current_sub_sm):
+			continue
 		var sep := Label.new()
 		sep.text = ">"
 		sep.add_theme_color_override("font_color", Color("6b87a8"))
 		breadcrumb_bar.add_child(sep)
-		var gname: String = g
 		var gb := Button.new()
-		gb.text = gname
-		gb.modulate = Color("74f3d0") if current_sub_sm == gname else Color("c0edc2")
+		var depth := gname.count("/")
+		gb.text = gname if current_sub_sm == "" or depth == 0 else gname.get_slice("/", depth)
+		var ac := group_accent_color(gname)
+		gb.modulate = Color("74f3d0") if current_sub_sm == gname else ac.lightened(0.3)
 		gb.pressed.connect(func(): set_sub_sm(gname))
 		breadcrumb_bar.add_child(gb)
 
@@ -1308,23 +2184,55 @@ func _refresh_state_edges_list():
 	if not is_instance_valid(state_edges_list) or graph_cache.is_empty():
 		return
 	state_edges_list.clear()
+	if _selected_hub_id != "":
+		var scope_g := str(_any_node_to_group.get(_selected_hub_id, ""))
+		for eid in graph_cache.get("edges", {}):
+			var e: Dictionary = graph_cache.edges[eid]
+			if str(e.get("from", "")) != "*":
+				continue
+			var fgs = e.get("from_groups", [])
+			var show_it := false
+			if _selected_hub_id == ANY_STATE_NODE:
+				show_it = (not (fgs is Array) or fgs.is_empty() or fgs.size() > 1 or not _group_to_any_node.has(str(fgs[0])))
+			else:
+				show_it = (fgs is Array and fgs.size() == 1 and str(fgs[0]) == scope_g)
+			if show_it:
+				var idx := state_edges_list.add_item(_format_edge_line(str(eid), e, "ANY"))
+				state_edges_list.set_item_metadata(idx, str(eid))
+		return
+	if _selected_subsm_group != "":
+		for eid in graph_cache.get("edges", {}):
+			var e: Dictionary = graph_cache.edges[eid]
+			var ef := str(e.get("from", ""))
+			var et := str(e.get("to", ""))
+			var fg_hit := false
+			var t_grp := str(graph_cache.nodes.get(et, {}).get("group", ""))
+			var t_in := Graph.group_matches(t_grp, _selected_subsm_group)
+			var f_in := false
+			if ef != "*":
+				var f_grp := str(graph_cache.nodes.get(ef, {}).get("group", ""))
+				f_in = Graph.group_matches(f_grp, _selected_subsm_group)
+			else:
+				var fgs = e.get("from_groups", [])
+				if fgs is Array and not fgs.is_empty():
+					for fg_v in fgs:
+						if Graph.group_matches(str(fg_v), _selected_subsm_group) or Graph.group_matches(_selected_subsm_group, str(fg_v)):
+							fg_hit = true
+							break
+			if f_in or t_in or fg_hit:
+				var dir_tag := "INT" if (f_in and t_in) else ("ANY" if ef == "*" else ("OUT" if f_in else "IN"))
+				var idx := state_edges_list.add_item(_format_edge_line(str(eid), e, dir_tag))
+				state_edges_list.set_item_metadata(idx, str(eid))
+		return
 	if state_id == "":
 		return
 	for eid in graph_cache.get("edges", {}):
 		var e: Dictionary = graph_cache.edges[eid]
-		if e.from == state_id or e.from == "*" or e.to == state_id:
-			var dir_tag := "OUT" if e.from == state_id else ("WILD" if e.from == "*" else "IN")
-			var fl := []
-			if e.get("disabled", false): fl.append("Dis")
-			if e.get("delay_state_change", false): fl.append("Delay")
-			if e.get("uninterruptible", false): fl.append("Unint")
-			if e.get("abut_end", false): fl.append("Abut")
-			if e.get("allow_self", false): fl.append("Self")
-			if float(e.get("trigger_enter", 0.0)) > 0.0 or float(e.get("trigger_exit", 0.0)) > 0.0:
-				fl.append("Iv%" if bool(e.get("trigger_normalized", false)) else "Iv")
-			var fsuf := (" [" + ",".join(fl) + "]") if not fl.is_empty() else ""
-			var idx := state_edges_list.add_item("[%s] %s: %s→%s (%s)%s" % [dir_tag, eid, e.from, e.to, e.get("event_name", e.when), fsuf])
-			state_edges_list.set_item_metadata(idx, eid)
+		if e.from == state_id or e.to == state_id or (e.from == "*" and Graph.edge_matches_source(graph_cache, e, state_id)):
+			var fgs = e.get("from_groups", [])
+			var dir_tag := "OUT" if e.from == state_id else (("ANY:" + str(fgs[0])) if (e.from == "*" and fgs is Array and fgs.size() == 1) else ("ANY" if e.from == "*" else "IN"))
+			var idx := state_edges_list.add_item(_format_edge_line(str(eid), e, dir_tag))
+			state_edges_list.set_item_metadata(idx, str(eid))
 
 func drilldown_state(sid: String):
 	if not graph_cache.get("nodes", {}).has(sid):
@@ -1376,9 +2284,41 @@ func set_active_state_display(sid: String, winner_edge := ""):
 		return
 	active = sid
 	active_winner = winner_edge
+	var active_grp := str(graph_cache.get("nodes", {}).get(active, {}).get("group", "")) if active != "" else ""
+	var winner_e: Dictionary = graph_cache.get("edges", {}).get(active_winner, {}) if active_winner != "" else {}
+	var winner_is_any: bool = not winner_e.is_empty() and str(winner_e.get("from", "")) == "*"
+	var winner_fgs = winner_e.get("from_groups", [])
+	var winner_any_grp := str(winner_fgs[0]) if (winner_is_any and winner_fgs is Array and winner_fgs.size() == 1) else ""
+
 	for n in canvas.get_children():
-		if n is GraphNode:
-			n.modulate = Color("74f3d0") if str(n.name) == active else Color.WHITE
+		if not (n is GraphElement):
+			continue
+		var nn := str(n.name)
+		if nn == ANY_STATE_NODE:
+			var pulse := winner_is_any and (winner_any_grp == "" or not _group_to_any_node.has(winner_any_grp))
+			n.modulate = Color("#fde578") if pulse else Color.WHITE
+			if _any_live_labels.has(nn) and is_instance_valid(_any_live_labels[nn]):
+				(_any_live_labels[nn] as Label).text = ("▶ Fired: " + active_winner) if pulse else ""
+		elif nn.begins_with(ANY_GRP_PREFIX):
+			var gp := str(_any_node_to_group.get(nn, ""))
+			var pulse_g := winner_is_any and winner_any_grp == gp
+			n.modulate = Color("#fde578") if pulse_g else Color.WHITE
+			if _any_live_labels.has(nn) and is_instance_valid(_any_live_labels[nn]):
+				(_any_live_labels[nn] as Label).text = ("▶ Fired: " + active_winner) if pulse_g else ""
+		elif nn.begins_with(SUBSM_PREFIX):
+			var gp := str(_node_to_group.get(nn, ""))
+			var has_act := active != "" and gp != "" and Graph.group_matches(active_grp, gp)
+			n.modulate = Color("#a8ffe4") if has_act else Color.WHITE
+		elif nn.begins_with(FRAME_PREFIX):
+			var gp := str(_frame_to_group.get(nn, ""))
+			var has_act := active != "" and gp != "" and Graph.group_matches(active_grp, gp)
+			var ac := group_accent_color(gp)
+			(n as GraphFrame).tint_color = Color(ac.r, ac.g, ac.b, 0.24) if has_act else Color(ac.r, ac.g, ac.b, 0.13)
+		elif n is GraphNode:
+			n.modulate = Color("74f3d0") if nn == active else Color.WHITE
+	for mm in _minimap_controls:
+		if is_instance_valid(mm):
+			mm.set_live_state(active, active_winner)
 	if is_instance_valid(flow_canvas):
 		flow_canvas.queue_redraw()
 
@@ -2234,6 +3174,21 @@ func write_edge():
 	if edge_trigger_norm.button_pressed: args.trigger_normalized = true
 	if edge_event_name.text.strip_edges() != "": args.event_name = edge_event_name.text.strip_edges()
 	if edge_transition_clip.text.strip_edges() != "": args.transition_clip = edge_transition_clip.text.strip_edges()
+	if args.from == "*":
+		var fgs := []
+		for part in edge_from_groups.text.split(","):
+			var p := part.strip_edges()
+			if p != "":
+				fgs.append(p)
+		if not fgs.is_empty():
+			args.from_groups = fgs
+		var exs := []
+		for part in edge_exclude_from.text.split(","):
+			var p := part.strip_edges()
+			if p != "":
+				exs.append(p)
+		if not exs.is_empty():
+			args.exclude_from = exs
 	edit(args)
 	choose(edges, id)
 	if not studio.failure:
@@ -2259,6 +3214,9 @@ func read_edge(i: int):
 		edge_trigger_exit.value = 0.0
 		edge_event_name.text = ""
 		edge_transition_clip.text = ""
+		edge_from_groups.text = ""
+		edge_exclude_from.text = ""
+		_sync_anystate_scope_visibility()
 		return
 	var e = graph_cache.edges[selected(edges)]
 	event_key.visible = e.when == "event"
@@ -2284,6 +3242,9 @@ func read_edge(i: int):
 	edge_trigger_exit.value = float(e.get("trigger_exit", 0.0))
 	edge_event_name.text = str(e.get("event_name", ""))
 	edge_transition_clip.text = str(e.get("transition_clip", ""))
+	edge_from_groups.text = ", ".join(e.get("from_groups", []))
+	edge_exclude_from.text = ", ".join(e.get("exclude_from", []))
+	_sync_anystate_scope_visibility()
 
 func _sync_scratchpad_tabs():
 	if not is_instance_valid(scratchpad_tabs) or graph_cache.is_empty():
@@ -2332,15 +3293,313 @@ func option(box: OptionButton, label: String, id: String):
 	box.add_item(label)
 	box.set_item_metadata(box.item_count - 1, id)
 
-func sync_graph():
+func _make_state_graph_node(id: String, data: Dictionary, doc: Dictionary, show_group_badge: bool) -> GraphNode:
+	var node := GraphNode.new()
+	node.name = id
+	node.title = ("★ " if id == doc.start else "") + str(data.name)
+	var grp_str := str(data.get("group", ""))
+	if show_group_badge and grp_str != "":
+		node.title = "[%s] %s" % [grp_str, node.title]
+	if data.has("physics") and data.physics.mode != "motion":
+		node.title += " · " + str(data.physics.mode)
+	var badges := []
+	if data.has("blend"): badges.append("Blend:" + str(data.blend.mode))
+	if data.has("selector"): badges.append("Sel:" + str(data.selector.var_id))
+	if data.has("layer"): badges.append("Layer:" + str(data.layer.clip))
+	if data.has("script") and not data.script.is_empty(): badges.append("GDScript")
+	if data.get("playback", {}).get("mirror", false): badges.append("Mirror")
+	node.position_offset = Vector2(data.x, data.y)
+	node.custom_minimum_size.x = 184
+	var clip_lbl: Label = control(node, Label.new())
+	clip_lbl.text = id + "  ·  " + str(studio.builder.bindings.get(id, "미연결"))
+	if not badges.is_empty():
+		clip_lbl.text += "\n[" + " | ".join(badges) + "]"
+	clip_lbl.add_theme_color_override("font_color", HatShortcuts.NODE_COLORS.clip)
+	node.set_slot(0, true, 0, HatShortcuts.NODE_COLORS.blend, true, 0, HatShortcuts.NODE_COLORS.state_machine)
+	return node
+
+func _make_anystate_hub_node(node_id: String, title_txt: String, edge_rows: Array, pos: Vector2, accent: Color) -> GraphNode:
+	var hub := GraphNode.new()
+	hub.name = node_id
+	hub.title = title_txt
+	hub.position_offset = pos
+	hub.custom_minimum_size = Vector2(204, 86)
+	var sb_title := StyleBoxFlat.new()
+	sb_title.bg_color = Color(accent.r * 0.24, accent.g * 0.24, accent.b * 0.24, 0.96)
+	sb_title.border_color = accent
+	sb_title.set_border_width_all(1)
+	sb_title.set_corner_radius_all(4)
+	sb_title.content_margin_left = 8
+	sb_title.content_margin_right = 8
+	sb_title.content_margin_top = 4
+	sb_title.content_margin_bottom = 4
+	hub.add_theme_stylebox_override("titlebar", sb_title)
+	hub.add_theme_stylebox_override("titlebar_selected", sb_title)
+
+	var body := VBoxContainer.new()
+	body.add_theme_constant_override("separation", 2)
+	hub.add_child(body)
+	var sum_lbl := Label.new()
+	sum_lbl.text = "%d AnyState 전이" % edge_rows.size()
+	sum_lbl.add_theme_font_size_override("font_size", 11)
+	sum_lbl.add_theme_color_override("font_color", accent.lightened(0.25))
+	body.add_child(sum_lbl)
+	var preview_parts := []
+	for ri in mini(4, edge_rows.size()):
+		var er: Dictionary = edge_rows[ri]
+		preview_parts.append("%s→%s" % [str(er.label), str(er.to)])
+	var prev_lbl := Label.new()
+	prev_lbl.text = "\n".join(preview_parts) + ("\n... +%d" % (edge_rows.size() - 4) if edge_rows.size() > 4 else "")
+	prev_lbl.add_theme_font_size_override("font_size", 10)
+	prev_lbl.add_theme_color_override("font_color", Color("#cde0f5"))
+	body.add_child(prev_lbl)
+	var live_lbl := Label.new()
+	live_lbl.text = ""
+	live_lbl.add_theme_font_size_override("font_size", 10)
+	live_lbl.add_theme_color_override("font_color", Color("#fde578"))
+	body.add_child(live_lbl)
+	_any_live_labels[node_id] = live_lbl
+
+	var tip_lines := [title_txt + " (%d transitions)" % edge_rows.size()]
+	for er in edge_rows:
+		tip_lines.append("  " + str(er.detail))
+	hub.tooltip_text = "\n".join(tip_lines)
+	hub.set_slot(0, false, 0, Color.TRANSPARENT, true, 0, accent)
+	return hub
+
+func _nudge_collapsed_rects(rects: Dictionary, card_sz: Vector2):
+	var keys := rects.keys()
+	keys.sort()
+	var pad := Vector2(18.0, 20.0)
+	for _it in 8:
+		for i in keys.size():
+			for j in range(i + 1, keys.size()):
+				var ka: String = str(keys[i])
+				var kb: String = str(keys[j])
+				var ra := Rect2(rects[ka], card_sz + pad)
+				var rb := Rect2(rects[kb], card_sz + pad)
+				if ra.intersects(rb):
+					var oy := minf(ra.end.y, rb.end.y) - maxf(ra.position.y, rb.position.y)
+					var shift := maxf(16.0, oy * 0.55)
+					if ra.position.y <= rb.position.y:
+						rects[kb].y += shift
+					else:
+						rects[ka].y += shift
+
+func _group_bbox_min(doc: Dictionary, members: Array) -> Vector2:
+	var min_x := INF
+	var min_y := INF
+	for sid in members:
+		if doc.nodes.has(sid):
+			min_x = minf(min_x, float(doc.nodes[sid].x))
+			min_y = minf(min_y, float(doc.nodes[sid].y))
+	return Vector2(0.0 if min_x == INF else min_x, 0.0 if min_y == INF else min_y)
+
+func _compute_top_group_bfs_positions(doc: Dictionary, top_groups: Array, groups_meta: Dictionary) -> Dictionary:
+	var out := {}
+	if top_groups.is_empty():
+		return out
+	var state_to_top := {}
+	for tg in top_groups:
+		for sid in groups_meta[tg].all:
+			state_to_top[str(sid)] = str(tg)
+	var adj := {}
+	for tg in top_groups:
+		adj[str(tg)] = []
+	for eid in doc.edges:
+		var e: Dictionary = doc.edges[eid]
+		if e.get("disabled", false): continue
+		var et := str(e.to)
+		var tg_to := str(state_to_top.get(et, ""))
+		if tg_to == "": continue
+		var ef := str(e.from)
+		if ef != "*":
+			var tg_from := str(state_to_top.get(ef, ""))
+			if tg_from != "" and tg_from != tg_to and tg_to not in adj[tg_from]:
+				adj[tg_from].append(tg_to)
+		else:
+			var fgs = e.get("from_groups", [])
+			if fgs is Array and fgs.size() == 1:
+				var fg := str(fgs[0])
+				for tg in top_groups:
+					if Graph.group_matches(fg, str(tg)) and str(tg) != tg_to and tg_to not in adj[str(tg)]:
+						adj[str(tg)].append(tg_to)
+	var start_tg := str(state_to_top.get(str(doc.start), str(top_groups[0])))
+	var depth := {start_tg: 0}
+	var queue := [start_tg]
+	while not queue.is_empty():
+		var cur := str(queue.pop_front())
+		var d := int(depth[cur])
+		for nxt in adj.get(cur, []):
+			if not depth.has(nxt):
+				depth[nxt] = d + 1
+				queue.append(nxt)
+	var max_d := 0
+	for k in depth:
+		max_d = maxi(max_d, int(depth[k]))
+	for tg in top_groups:
+		if not depth.has(str(tg)):
+			max_d += 1
+			depth[str(tg)] = max_d
+	var cols := {}
+	for tg in top_groups:
+		var d := int(depth[str(tg)])
+		if not cols.has(d): cols[d] = []
+		cols[d].append(str(tg))
+	var ckeys := cols.keys()
+	ckeys.sort()
+	for ci in ckeys.size():
+		var lst: Array = cols[ckeys[ci]]
+		for ri in lst.size():
+			out[str(lst[ri])] = Vector2(80.0 + float(ci) * 320.0, 60.0 + float(ri) * 235.0)
+	return out
+
+func _build_group_node_recursive(
+	gpath: String,
+	parent_frame_name: String,
+	sibling_pos_map: Dictionary,
+	doc: Dictionary,
+	groups_meta: Dictionary,
+	group_any_rows: Dictionary,
+	vis_of_state: Dictionary,
+	vis_of_group: Dictionary,
+	attach_pairs: Array
+):
+	var meta: Dictionary = groups_meta[gpath]
+	var short_nm := gpath.get_slice("/", gpath.get_slice_count("/") - 1)
+	var accent := group_accent_color(gpath)
+	var is_col := bool(collapsed_groups.get(gpath, false))
+	if is_col:
+		var nid := _encode_group_node_id(SUBSM_PREFIX, gpath)
+		var card := GraphNode.new()
+		card.name = nid
+		card.title = "▸ [Sub-SM] %s (%d)" % [short_nm, meta.all.size()]
+		card.custom_minimum_size = Vector2(252, 180)
+		card.position_offset = _collapsed_group_pos.get(gpath, sibling_pos_map.get(gpath, _group_bbox_min(doc, meta.all)))
+		var sb_t := StyleBoxFlat.new()
+		sb_t.bg_color = Color(accent.r * 0.28, accent.g * 0.28, accent.b * 0.28, 0.96)
+		sb_t.border_color = accent
+		sb_t.set_border_width_all(1)
+		sb_t.set_corner_radius_all(4)
+		sb_t.content_margin_left = 8
+		sb_t.content_margin_right = 6
+		sb_t.content_margin_top = 3
+		sb_t.content_margin_bottom = 3
+		card.add_theme_stylebox_override("titlebar", sb_t)
+		card.add_theme_stylebox_override("titlebar_selected", sb_t)
+		if card.has_method("get_titlebar_hbox"):
+			var th: HBoxContainer = card.get_titlebar_hbox()
+			var btn_exp := Button.new()
+			btn_exp.text = "▾"
+			btn_exp.tooltip_text = "이 Nested StateMachine 펼치기"
+			btn_exp.flat = true
+			btn_exp.pressed.connect(func(): set_group_collapsed(gpath, false))
+			th.add_child(btn_exp)
+			var btn_drill := Button.new()
+			btn_drill.text = "↗"
+			btn_drill.tooltip_text = "이 Sub-SM 내부로 드릴다운"
+			btn_drill.flat = true
+			btn_drill.pressed.connect(func(): set_sub_sm(gpath))
+			th.add_child(btn_drill)
+		var mm := SubSMMinimapControl.new()
+		var desc_sgs := []
+		for gp2 in groups_meta:
+			if str(gp2) != gpath and Graph.group_matches(str(gp2), gpath):
+				desc_sgs.append(str(gp2))
+		mm.configure(self, gpath, doc, meta.all, desc_sgs, accent)
+		mm.mini_state_clicked.connect(func(msid: String, do_raise: bool):
+			if do_raise:
+				raise_event_for_state(msid)
+			focus_state(msid, false))
+		mm.expand_requested.connect(func(gp_exp: String): set_group_collapsed(gp_exp, false))
+		card.add_child(mm)
+		card.set_slot(0, true, 0, accent, true, 0, accent)
+		canvas.add_child(card)
+		_minimap_controls.append(mm)
+		_node_to_group[nid] = gpath
+		_group_to_subsm_node[gpath] = nid
+		for m_sid in meta.all:
+			vis_of_state[str(m_sid)] = nid
+		vis_of_group[gpath] = nid
+		for sg_d in desc_sgs:
+			vis_of_group[str(sg_d)] = nid
+		if parent_frame_name != "":
+			attach_pairs.append([nid, parent_frame_name])
+		return
+
+	# Expanded group -> colored autoshrink GraphFrame
+	var fid := _encode_group_node_id(FRAME_PREFIX, gpath)
+	var frame := GraphFrame.new()
+	frame.name = fid
+	frame.title = "▾ [Sub-SM] %s (%d)" % [short_nm, meta.all.size()]
+	frame.autoshrink_enabled = true
+	frame.autoshrink_margin = 34
+	frame.tint_color_enabled = true
+	frame.tint_color = Color(accent.r, accent.g, accent.b, 0.13)
+	if frame.has_method("get_titlebar_hbox"):
+		var fth: HBoxContainer = frame.get_titlebar_hbox()
+		var fb_col := Button.new()
+		fb_col.text = "▸"
+		fb_col.tooltip_text = "이 Nested StateMachine 접기"
+		fb_col.flat = true
+		fb_col.pressed.connect(func(): set_group_collapsed(gpath, true))
+		fth.add_child(fb_col)
+		var fb_drill := Button.new()
+		fb_drill.text = "↗"
+		fb_drill.tooltip_text = "이 Sub-SM만 집중 보기"
+		fb_drill.flat = true
+		fb_drill.pressed.connect(func(): set_sub_sm(gpath))
+		fth.add_child(fb_drill)
+	canvas.add_child(frame)
+	_frame_to_group[fid] = gpath
+	_group_to_frame_node[gpath] = fid
+	if parent_frame_name != "":
+		attach_pairs.append([fid, parent_frame_name])
+
+	for d_sid in meta.direct:
+		var sid := str(d_sid)
+		var snode := _make_state_graph_node(sid, doc.nodes[sid], doc, false)
+		canvas.add_child(snode)
+		vis_of_state[sid] = sid
+		attach_pairs.append([sid, fid])
+
+	# Precompute collapsed child card positions with overlap nudge
+	var child_pos := {}
+	for cg in meta.children:
+		var cgs := str(cg)
+		if bool(collapsed_groups.get(cgs, false)):
+			child_pos[cgs] = _collapsed_group_pos.get(cgs, _group_bbox_min(doc, groups_meta[cgs].all))
+	_nudge_collapsed_rects(child_pos, Vector2(256, 198))
+	for cg in meta.children:
+		_build_group_node_recursive(str(cg), fid, child_pos, doc, groups_meta, group_any_rows, vis_of_state, vis_of_group, attach_pairs)
+
+	# Optional per-group AnyState hub inside expanded frame
+	if group_any_rows.has(gpath):
+		var g_min := _group_bbox_min(doc, meta.all)
+		var aid := _encode_group_node_id(ANY_GRP_PREFIX, gpath)
+		var ahub := _make_anystate_hub_node(aid, "✦ AnyState (%s)" % short_nm, group_any_rows[gpath], g_min + Vector2(-235.0, 0.0), Color("#4be8d8"))
+		canvas.add_child(ahub)
+		_any_node_to_group[aid] = gpath
+		_group_to_any_node[gpath] = aid
+		attach_pairs.append([aid, fid])
+
+func sync_graph(force: bool = false):
 	var actor = studio.builder.actor if is_instance_valid(studio) else null
 	if not actor:
 		graph_cache = {}
 		canvas.clear_connections()
 		for child in canvas.get_children():
-			if child is GraphNode:
+			if child is GraphElement:
 				canvas.remove_child(child)
 				child.queue_free()
+		_minimap_controls.clear()
+		_node_to_group.clear()
+		_frame_to_group.clear()
+		_group_to_subsm_node.clear()
+		_group_to_frame_node.clear()
+		_any_node_to_group.clear()
+		_group_to_any_node.clear()
+		_any_live_labels.clear()
 		if is_instance_valid(flow_canvas):
 			flow_canvas.rebuild_layout()
 		report.text = "캐릭터를 배치하면 상태머신 Graph View(G) / Flow View(F)가 표시됩니다."
@@ -2351,22 +3610,35 @@ func sync_graph():
 		current_actor = actor
 		freeze.button_pressed = false
 		graph_cache = {}
+		reset_nested_sm_ui_state()
 	actor.trace_enabled = true
 	var doc: Dictionary = actor.graph
 	if is_instance_valid(studio) and studio.has_method("is_pie_attached") and studio.is_pie_attached():
 		var pg = studio.live_client.instance_detail.get("graph", {})
 		if pg is Dictionary and pg.has("nodes") and not pg.nodes.is_empty():
 			doc = pg
-	if graph_cache == doc and binding_cache == studio.builder.bindings:
+	if not force and graph_cache == doc and binding_cache == studio.builder.bindings:
 		return
 	binding_cache = studio.builder.bindings.duplicate()
 	graph_cache = doc.duplicate(true)
+	var prev_active := active
+	var prev_winner := active_winner
 	active = ""
+	active_winner = ""
 	canvas.clear_connections()
 	for child in canvas.get_children():
-		if child is GraphNode:
+		if child is GraphElement:
 			canvas.remove_child(child)
 			child.queue_free()
+	_minimap_controls.clear()
+	_node_to_group.clear()
+	_frame_to_group.clear()
+	_group_to_subsm_node.clear()
+	_group_to_frame_node.clear()
+	_any_node_to_group.clear()
+	_group_to_any_node.clear()
+	_any_live_labels.clear()
+
 	var old := selected(edges)
 	for box in [edges, source, target, condition]:
 		box.clear()
@@ -2389,36 +3661,176 @@ func sync_graph():
 		var data = doc.nodes[id]
 		for box in [source, target]:
 			option(box, data.name + " · " + id, id)
-		var grp_str: String = str(data.get("group", ""))
-		if current_sub_sm != "" and grp_str != current_sub_sm:
+
+	var hier := _collect_group_hierarchy(doc, current_sub_sm)
+	var groups_meta: Dictionary = hier.groups
+	var top_groups: Array = hier.top_groups
+	var root_states: Array = hier.root_states
+
+	# One-time auto-collapse default for large multi-group graphs
+	if _auto_collapsed_init_key == "":
+		_auto_collapsed_init_key = str(doc.get("start", "")) + ":" + str(doc.nodes.size())
+		var root_hier := _collect_group_hierarchy(doc, "")
+		if doc.nodes.size() > 12 and root_hier.top_groups.size() >= 2:
+			for gp in root_hier.groups:
+				collapsed_groups[str(gp)] = true
+
+	var all_top_collapsed: bool = not top_groups.is_empty() and root_states.is_empty()
+	for tg in top_groups:
+		if not bool(collapsed_groups.get(str(tg), false)):
+			all_top_collapsed = false
+			break
+	var top_bfs_pos := _compute_top_group_bfs_positions(doc, top_groups, groups_meta) if all_top_collapsed else {}
+
+	# Collect scoped single-group AnyState transitions vs root AnyState transitions
+	var root_any_rows := []
+	var group_any_rows := {}
+	for eid in doc.edges:
+		var e: Dictionary = doc.edges[eid]
+		if str(e.get("from", "")) != "*":
 			continue
-		var node := GraphNode.new()
-		node.name = id
-		node.title = ("★ " if id == doc.start else "") + data.name
-		if grp_str != "" and current_sub_sm == "":
-			node.title = "[%s] %s" % [grp_str, node.title]
-		if data.has("physics") and data.physics.mode != "motion":
-			node.title += " · " + data.physics.mode
-		var badges := []
-		if data.has("blend"): badges.append("Blend:" + str(data.blend.mode))
-		if data.has("selector"): badges.append("Sel:" + str(data.selector.var_id))
-		if data.has("layer"): badges.append("Layer:" + str(data.layer.clip))
-		if data.has("script") and not data.script.is_empty(): badges.append("GDScript")
-		if data.get("playback", {}).get("mirror", false): badges.append("Mirror")
-		node.position_offset = Vector2(data.x, data.y)
-		node.custom_minimum_size.x = 184
-		var clip_lbl: Label = control(node, Label.new())
-		clip_lbl.text = id + "  ·  " + str(studio.builder.bindings.get(id, "미연결"))
-		if not badges.is_empty():
-			clip_lbl.text += "\n[" + " | ".join(badges) + "]"
-		clip_lbl.add_theme_color_override("font_color", HatShortcuts.NODE_COLORS.clip)
-		node.set_slot(0, true, 0, HatShortcuts.NODE_COLORS.blend, true, 0, HatShortcuts.NODE_COLORS.state_machine)
-		canvas.add_child(node)
+		var erow := {
+			"id": str(eid),
+			"to": str(e.to),
+			"label": str(e.get("event_name", e.when)),
+			"detail": _format_edge_line(str(eid), e, "ANY"),
+			"edge": e,
+		}
+		var fgs = e.get("from_groups", [])
+		if fgs is Array and fgs.size() == 1:
+			var fg := str(fgs[0])
+			if groups_meta.has(fg) and not bool(collapsed_groups.get(fg, false)):
+				if not group_any_rows.has(fg):
+					group_any_rows[fg] = []
+				group_any_rows[fg].append(erow)
+				continue
+		root_any_rows.append(erow)
+
+	var vis_of_state := {} # state_id -> visible GraphNode name
+	var vis_of_group := {} # group_path -> visible GraphNode name (if collapsed)
+	var attach_pairs := [] # [child_name, frame_name]
+
+	# Direct ungrouped states in current scope
+	for r_sid in root_states:
+		var sid := str(r_sid)
+		var snode := _make_state_graph_node(sid, doc.nodes[sid], doc, false)
+		canvas.add_child(snode)
+		vis_of_state[sid] = sid
+
+	# Top-level group positions
+	var top_pos := {}
+	if all_top_collapsed:
+		top_pos = top_bfs_pos
+	else:
+		for tg in top_groups:
+			var tgs := str(tg)
+			if bool(collapsed_groups.get(tgs, false)):
+				top_pos[tgs] = _collapsed_group_pos.get(tgs, _group_bbox_min(doc, groups_meta[tgs].all))
+		_nudge_collapsed_rects(top_pos, Vector2(252, 180))
+
+	for tg in top_groups:
+		_build_group_node_recursive(str(tg), "", top_pos, doc, groups_meta, group_any_rows, vis_of_state, vis_of_group, attach_pairs)
+
+	for pair in attach_pairs:
+		if canvas.has_node(NodePath(pair[0])) and canvas.has_node(NodePath(pair[1])):
+			canvas.attach_graph_element_to_frame(pair[0], pair[1])
+
+	# Push any collapsed top-level Sub-SM card clear of expanded sibling GraphFrames
+	if not all_top_collapsed:
+		var frame_boxes: Array[Rect2] = []
+		var child_of_frame := {}
+		for pair in attach_pairs:
+			var fn := str(pair[1])
+			if not child_of_frame.has(fn):
+				child_of_frame[fn] = []
+			child_of_frame[fn].append(str(pair[0]))
+		for tg in top_groups:
+			var tgs := str(tg)
+			if not bool(collapsed_groups.get(tgs, false)) and _group_to_frame_node.has(tgs):
+				var top_fid := str(_group_to_frame_node[tgs])
+				var f_first := true
+				var f_rect := Rect2()
+				for cn_s in child_of_frame.get(top_fid, []):
+					if canvas.has_node(NodePath(cn_s)):
+						var cn := canvas.get_node(NodePath(cn_s)) as GraphElement
+						if cn is GraphNode:
+							var c_sz := Vector2(258, 198) if cn_s.begins_with(SUBSM_PREFIX) else Vector2(204, 110)
+							var cr := Rect2(cn.position_offset, c_sz)
+							f_rect = cr if f_first else f_rect.merge(cr)
+							f_first = false
+				if not f_first:
+					frame_boxes.append(f_rect.grow_individual(42.0, 56.0, 42.0, 44.0))
+		for _push_it in 6:
+			for tg in top_groups:
+				var tgs := str(tg)
+				if bool(collapsed_groups.get(tgs, false)) and _group_to_subsm_node.has(tgs):
+					var sn_id := str(_group_to_subsm_node[tgs])
+					var sn := canvas.get_node_or_null(NodePath(sn_id)) as GraphNode
+					if sn == null:
+						continue
+					var sr := Rect2(sn.position_offset, Vector2(258, 198))
+					for fb in frame_boxes:
+						if sr.intersects(fb):
+							sn.position_offset.y = fb.end.y + 24.0
+							sr.position.y = sn.position_offset.y
+
+	# Global / multi-group AnyState Hub
+	if not doc.nodes.is_empty():
+		var any_pos := _any_state_custom_pos
+		if any_pos == Vector2.INF:
+			var min_px := INF
+			var min_py := INF
+			var max_py := -INF
+			for ch in canvas.get_children():
+				if ch is GraphNode:
+					min_px = minf(min_px, ch.position_offset.x)
+					min_py = minf(min_py, ch.position_offset.y)
+					max_py = maxf(max_py, ch.position_offset.y + 160.0)
+			if min_px == INF:
+				any_pos = Vector2(-240.0, 120.0)
+			else:
+				any_pos = Vector2(min_px - 260.0, (min_py + max_py) * 0.5 - 60.0)
+		var hub_title := "✦ Any State (*)" if current_sub_sm == "" else ("✦ Any State (%s)" % current_sub_sm)
+		var root_hub := _make_anystate_hub_node(ANY_STATE_NODE, hub_title, root_any_rows, any_pos, Color("#4be8d8"))
+		canvas.add_child(root_hub)
+
+	# Connect deduplicated wires
+	var wired := {}
+	var add_wire := func(src_n: String, dst_n: String):
+		if src_n == "" or dst_n == "" or src_n == dst_n:
+			return
+		var wk := src_n + ">" + dst_n
+		if wired.has(wk):
+			return
+		wired[wk] = true
+		if canvas.has_node(NodePath(src_n)) and canvas.has_node(NodePath(dst_n)) and not canvas.is_node_connected(src_n, 0, dst_n, 0):
+			canvas.connect_node(src_n, 0, dst_n, 0)
+
 	for id in doc.edges:
-		var e = doc.edges[id]
-		option(edges, "%s  %s → %s  ·  %s  %s" % [id, e.from, e.to, e.when, e.get("key", "")], id)
-		if e.from != "*" and canvas.has_node(NodePath(e.from)) and canvas.has_node(NodePath(e.to)) and not canvas.is_node_connected(e.from, 0, e.to, 0):
-			canvas.connect_node(e.from, 0, e.to, 0)
+		var e: Dictionary = doc.edges[id]
+		var fgs = e.get("from_groups", [])
+		var tag := (" · *[" + ",".join(fgs) + "]") if (e.from == "*" and fgs is Array and not fgs.is_empty()) else ""
+		option(edges, "%s  %s → %s  ·  %s  %s%s" % [id, e.from, e.to, e.when, e.get("key", ""), tag], id)
+		var et := str(e.to)
+		var dst_vis := str(vis_of_state.get(et, ""))
+		if dst_vis == "":
+			continue
+		if e.from != "*":
+			var src_vis := str(vis_of_state.get(str(e.from), ""))
+			if src_vis != "" and src_vis != dst_vis:
+				add_wire.call(src_vis, dst_vis)
+		elif show_anystate_wires:
+			if fgs is Array and fgs.size() == 1:
+				var fg := str(fgs[0])
+				if vis_of_group.has(fg):
+					add_wire.call(str(vis_of_group[fg]), dst_vis)
+				elif _group_to_any_node.has(fg):
+					add_wire.call(str(_group_to_any_node[fg]), dst_vis)
+				else:
+					add_wire.call(ANY_STATE_NODE, dst_vis)
+			else:
+				add_wire.call(ANY_STATE_NODE, dst_vis)
+
 	_rebuild_breadcrumbs(doc)
 	_refresh_state_edges_list()
 	choose(edges, old)
@@ -2430,11 +3842,21 @@ func sync_graph():
 		if "state_notes" in studio:
 			state_note.text = str(studio.state_notes.get(state_id, ""))
 	var missing := Graph.unreachable(doc)
-	report.text = "rev.%d  ·  상태 %d  ·  전이 %d  ·  " % [doc.revision, doc.nodes.size(), doc.edges.size()]
-	report.text += "도달 불가 " + ", ".join(missing) if missing else "Ctrl+RMB: 상태 추가 · Shift+LMB: 이벤트 발화 · G/F: 뷰 전환 · Shift+Z: 전체 맞춤"
+	var col_cnt := 0
+	for gp in groups_meta:
+		if bool(collapsed_groups.get(str(gp), false)):
+			col_cnt += 1
+	var any_cnt := 0
+	for e in doc.edges.values():
+		if str(e.get("from", "")) == "*":
+			any_cnt += 1
+	report.text = "rev.%d  ·  상태 %d  ·  전이 %d (Any %d)  ·  접힘 %d/%d  ·  " % [doc.revision, doc.nodes.size(), doc.edges.size(), any_cnt, col_cnt, groups_meta.size()]
+	report.text += "도달 불가 " + ", ".join(missing) if missing else "⊟/⊞ 접기·펼치기 · 미니맵 더블클릭: 펼치기 · 툴팁: 전체 이름/세부정보 · Shift+LMB: 이벤트 발화"
 	if is_instance_valid(flow_canvas):
 		flow_canvas.rebuild_layout()
 	_sync_scratchpad_tabs()
+	if prev_active != "":
+		set_active_state_display(prev_active, prev_winner)
 
 func resume():
 	if is_instance_valid(current_actor) and current_actor.paused:

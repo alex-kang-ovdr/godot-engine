@@ -71,6 +71,27 @@ static func initial() -> Dictionary:
 static func valid_id(id) -> bool:
 	return id is String and id.length() <= 60 and id.is_valid_ascii_identifier() and id not in ["Start", "End", "RESET"]
 
+static func group_matches(state_group: String, scope_group: String) -> bool:
+	if scope_group == "":
+		return false
+	return state_group == scope_group or state_group.begins_with(scope_group + "/")
+
+static func edge_matches_source(doc: Dictionary, e: Dictionary, state_id: String) -> bool:
+	var ef := str(e.get("from", ""))
+	if ef != "*":
+		return ef == state_id
+	var excl = e.get("exclude_from", [])
+	if excl is Array and state_id in excl:
+		return false
+	var fgroups = e.get("from_groups", [])
+	if fgroups is Array and not fgroups.is_empty():
+		var sgroup: String = str(doc.get("nodes", {}).get(state_id, {}).get("group", ""))
+		for fg_v in fgroups:
+			if group_matches(sgroup, str(fg_v)):
+				return true
+		return false
+	return true
+
 static func number(v, low, high) -> bool:
 	return (v is int or v is float) and is_finite(v) and v >= low and v <= high
 
@@ -281,6 +302,14 @@ static func valid_edit(a: Dictionary) -> bool:
 			if a.has("trigger_normalized") and not a.trigger_normalized is bool: return false
 			if a.has("event_name") and not a.event_name is String: return false
 			if a.has("transition_clip") and not a.transition_clip is String: return false
+			if a.has("from_groups"):
+				if a.from != "*" or not (a.from_groups is Array) or a.from_groups.size() > 32: return false
+				for fg in a.from_groups:
+					if not (fg is String) or fg.strip_edges().is_empty() or fg.length() > 60 or "\n" in fg: return false
+			if a.has("exclude_from"):
+				if a.from != "*" or not (a.exclude_from is Array) or a.exclude_from.size() > 64: return false
+				for ex in a.exclude_from:
+					if not valid_id(ex): return false
 			return true
 	return false
 
@@ -537,6 +566,24 @@ static func edit(doc: Dictionary, a: Dictionary) -> String:
 			if bool(a.get("trigger_normalized", false)): rec.trigger_normalized = true
 			if str(a.get("event_name", "")).strip_edges() != "": rec.event_name = str(a.event_name).strip_edges()
 			if str(a.get("transition_clip", "")).strip_edges() != "": rec.transition_clip = str(a.transition_clip).strip_edges()
+			if a.from == "*" and a.has("from_groups"):
+				var fgs := []
+				for fg_v in a.from_groups:
+					var fg := str(fg_v).strip_edges()
+					if fg != "" and fg not in fgs:
+						fgs.append(fg)
+				if not fgs.is_empty():
+					rec.from_groups = fgs
+			if a.from == "*" and a.has("exclude_from"):
+				var exs := []
+				for ex_v in a.exclude_from:
+					var ex := str(ex_v)
+					if not nodes.has(ex):
+						return "제외할 상태가 없습니다."
+					if ex not in exs:
+						exs.append(ex)
+				if not exs.is_empty():
+					rec.exclude_from = exs
 			edges[id] = rec
 			if doc.has("transitionOrder") and doc.transitionOrder is Array:
 				if id not in doc.transitionOrder:
@@ -570,14 +617,23 @@ static func edit(doc: Dictionary, a: Dictionary) -> String:
 							return "참조 중인 블렌드, 셀렉터 또는 레이어를 먼저 해제하세요."
 					nodes.erase(id)
 					for key in edges.keys():
-						if edges[key].from == id or edges[key].to == id: edges.erase(key)
+						if edges[key].from == id or edges[key].to == id:
+							edges.erase(key)
+						elif edges[key].get("exclude_from") is Array and id in edges[key].exclude_from:
+							var ex_arr: Array = edges[key].exclude_from
+							ex_arr.erase(id)
+							if ex_arr.is_empty():
+								edges[key].erase("exclude_from")
 					if doc.start == id: doc.start = "" if nodes.is_empty() else nodes.keys()[0]
 	doc.revision += 1
 	return ""
 
 static func unreachable(doc: Dictionary) -> Array:
-	var seen := {doc.start: true}
-	var queue := [doc.start, "*"]
+	var seen := {}
+	var queue := []
+	if doc.get("start", "") != "" and doc.nodes.has(doc.start):
+		seen[doc.start] = true
+		queue.append(doc.start)
 	var mark_ref := func(sid: String):
 		if sid != "" and doc.nodes.has(sid) and not seen.has(sid):
 			seen[sid] = true
@@ -602,7 +658,7 @@ static func unreachable(doc: Dictionary) -> Array:
 					mark_ref.call(str(gc))
 		for e in doc.edges.values():
 			if e.get("disabled", false): continue
-			if e.from == id and not seen.has(e.to):
+			if edge_matches_source(doc, e, str(id)) and not seen.has(e.to):
 				seen[e.to] = true
 				queue.append(e.to)
 	return doc.nodes.keys().filter(func(id): return not seen.has(id))
@@ -648,7 +704,7 @@ static func evaluate(doc: Dictionary, current: String, facts: Dictionary, trace:
 		var e: Dictionary = doc.edges[id]
 		if e.get("disabled", false):
 			continue
-		if e.from != "*" and e.from != current:
+		if not edge_matches_source(doc, e, current):
 			continue
 		# Wildcard self-transition disabled by default unless allow_self is true (HAS p.46)
 		if e.to == current and not e.get("allow_self", false):

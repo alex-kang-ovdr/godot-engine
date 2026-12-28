@@ -1047,13 +1047,16 @@ func update_live_telemetry(movie_or_pie_frame: Dictionary = {}, force := false):
 			var st_parent := sm_item
 			var grp: String = str(node_def.get("group", ""))
 			if grp != "":
-				var grp_item := _active_tree.create_item(sm_item)
-				grp_item.set_text(0, "Sub-SM: " + grp)
-				grp_item.set_text(1, "StateMach")
-				grp_item.set_text(2, "1.00")
-				grp_item.set_custom_color(0, HatShortcuts.NODE_COLORS.state_machine)
-				grp_item.set_metadata(0, state_id)
-				st_parent = grp_item
+				var cur_parent := sm_item
+				for part in grp.split("/", false):
+					var grp_item := _active_tree.create_item(cur_parent)
+					grp_item.set_text(0, "Sub-SM: " + str(part))
+					grp_item.set_text(1, "StateMach")
+					grp_item.set_text(2, "1.00")
+					grp_item.set_custom_color(0, HatShortcuts.NODE_COLORS.state_machine)
+					grp_item.set_metadata(0, state_id)
+					cur_parent = grp_item
+				st_parent = cur_parent
 			var st_item := _active_tree.create_item(st_parent)
 			st_item.set_text(0, "%s (%s)" % [node_def.get("name", state_id), state_id])
 			st_item.set_text(1, "State")

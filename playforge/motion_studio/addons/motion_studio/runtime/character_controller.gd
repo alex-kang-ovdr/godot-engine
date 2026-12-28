@@ -615,7 +615,13 @@ func rebuild():
 		machine.add_node(id, build_motion(id), Vector2(graph.nodes[id].x, graph.nodes[id].y))
 	pairs.clear()
 	for e in graph.edges.values():
-		var sources: Array = graph.nodes.keys() if e.from == "*" else [e.from]
+		var sources: Array = []
+		if e.from == "*":
+			for sid in graph.nodes.keys():
+				if Graph.edge_matches_source(graph, e, str(sid)):
+					sources.append(sid)
+		else:
+			sources = [e.from]
 		for src in sources:
 			if src == e.to:
 				continue
@@ -1254,7 +1260,7 @@ func _physics_process(delta):
 	orbit += (float(actions.has("turn_left")) - float(actions.has("turn_right"))) * 1.75 * delta
 	var direction := Vector3(input.x, 0, input.y).normalized().rotated(Vector3.UP, orbit)
 	var moving := direction.length_squared() > 0.01
-	var can_jump_from_state: bool = graph.nodes[state].get("playback", {}).get("speed", -1) != 0 or graph.edges.values().any(func(e): return (e.from == state or e.from == "*") and str(e.when) == "jumping")
+	var can_jump_from_state: bool = graph.nodes[state].get("playback", {}).get("speed", -1) != 0 or graph.edges.values().any(func(e): return Graph.edge_matches_source(graph, e, state) and str(e.when) == "jumping")
 	var requested_jump: bool = jump_requested and is_on_floor() and not jumping and can_jump_from_state
 	if requested_jump:
 		jumping = true
