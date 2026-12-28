@@ -298,7 +298,11 @@ func _process_modification_with_delta(delta: float):
 		_blend_elapsed += delta
 		if _blend_elapsed >= _blend_duration:
 			clear_pose_blend()
-	var foot_ik_enabled: bool = bool(actor.variables.get("FootIkOn", true)) if ("variables" in actor and actor.variables.has("FootIkOn")) else true
+	var actor_mode := str(actor.get("mode")) if ("mode" in actor) else ""
+	var foot_ik_enabled: bool = (bool(actor.variables.get("FootIkOn", true)) if ("variables" in actor and actor.variables.has("FootIkOn")) else true) and not (actor_mode in ["climb", "recover"])
+	if not foot_ik_enabled:
+		anchors.clear()
+		drop = move_toward(drop, 0.0, delta * 8.0)
 	contacts = {}
 	var targets := {}
 	var lower_by := 0.0
@@ -459,7 +463,8 @@ func _process_modification_with_delta(delta: float):
 				tz = cur_local.z - 0.12
 			var local_goal := Vector3(tx, ty, tz)
 			var cur_pos: Vector3 = rig.get_bone_global_pose(hidx).origin
-			solve(rig, hidx, cur_pos.lerp(local_goal, clampf(hik_w, 0.0, 1.0)))
+			if cur_pos.distance_squared_to(local_goal) > 0.00001:
+				solve(rig, hidx, cur_pos.lerp(local_goal, clampf(hik_w, 0.0, 1.0)))
 			hand_targets[pfx] = rig.to_global(rig.get_bone_global_pose(hidx).origin)
 
 	# Twist Modifier (distributed axial twist on forearm / spine)

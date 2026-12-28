@@ -111,20 +111,54 @@ func _step_docking_warp(clip_len: float) -> bool:
 	var params: Dictionary = graph.nodes.get(state, {}).get("generator", {}).get("params", {})
 	var u_start := float(params.get("u_start", 0.0))
 	var u_end := maxf(u_start + 0.001, float(params.get("u_end", 0.65)))
+	var xz_start := float(params.get("xz_start", u_start))
+	var xz_end := maxf(xz_start + 0.001, float(params.get("xz_end", u_end)))
+	var y_start := float(params.get("y_start", u_start))
+	var y_end := maxf(y_start + 0.001, float(params.get("y_end", u_end)))
 	var warp_y := bool(params.get("warp_y", false))
 	var warp_rot := bool(params.get("warp_rotation", true))
+	var no_collision := bool(params.get("no_collision", warp_y))
+	var anim_span_fwd := float(params.get("anim_span_fwd", 0.0))
+	var anim_span_y := float(params.get("anim_span_y", 0.0))
+	var lock_xz_end := float(params.get("lock_xz_end", 0.22))
+	var lock_y_start := float(params.get("lock_y_start", 0.18))
+	var lock_y_end := float(params.get("lock_y_end", 0.42))
+	var rot_end := float(params.get("rot_end", xz_end))
 	var u := clampf(state_time / maxf(0.01, clip_len), 0.0, 1.0)
-	var t := smoothstep(u_start, u_end, u)
-	var desired_pos := _dock_start_xf.origin.lerp(dock_target.origin, t)
-	if not warp_y:
-		desired_pos.y = global_position.y
+	var t_xz := smoothstep(xz_start, xz_end, u)
+	var t_y := smoothstep(y_start, y_end, u)
+	var use_anchored := warp_y and (anim_span_fwd > 0.001 or anim_span_y > 0.001)
+	var desired_pos: Vector3
+	if use_anchored:
+		var target_fwd := -dock_target.basis.z
+		target_fwd.y = 0.0
+		target_fwd = target_fwd.normalized() if target_fwd.length_squared() > 0.0001 else Vector3.FORWARD
+		var anim_pos := dock_target.origin - target_fwd * (anim_span_fwd * (1.0 - t_xz)) - Vector3.UP * (anim_span_y * (1.0 - t_y))
+		var anim_start := dock_target.origin - target_fwd * anim_span_fwd - Vector3.UP * anim_span_y
+		var start_err := _dock_start_xf.origin - anim_start
+		var c_xz := smoothstep(0.0, maxf(0.02, lock_xz_end), u)
+		var c_y := smoothstep(lock_y_start, maxf(lock_y_start + 0.02, lock_y_end), u)
+		desired_pos = Vector3(
+			anim_pos.x + start_err.x * (1.0 - c_xz),
+			anim_pos.y + start_err.y * (1.0 - c_y),
+			anim_pos.z + start_err.z * (1.0 - c_xz)
+		)
+	else:
+		desired_pos = Vector3(
+			lerpf(_dock_start_xf.origin.x, dock_target.origin.x, t_xz),
+			lerpf(_dock_start_xf.origin.y, dock_target.origin.y, t_y) if warp_y else global_position.y,
+			lerpf(_dock_start_xf.origin.z, dock_target.origin.z, t_xz)
+		)
 	var delta_move := desired_pos - global_position
-	if delta_move.length_squared() > 0.0000001:
+	if no_collision:
+		global_position = desired_pos
+	elif delta_move.length_squared() > 0.0000001:
 		move_and_collide(delta_move)
 	if warp_rot:
+		var t_rot := smoothstep(0.0, maxf(0.02, rot_end), u) if use_anchored else t_xz
 		var start_yaw := _dock_start_xf.basis.get_euler().y
 		var target_yaw := dock_target.basis.get_euler().y
-		rotation.y = lerp_angle(start_yaw, target_yaw, t)
+		rotation.y = lerp_angle(start_yaw, target_yaw, t_rot)
 	return true
 
 # Native GDScript Behavior Script (hkbScriptGenerator parity)
@@ -1347,6 +1381,16 @@ func _clear_attachments():
 func _make_prop_visual(shape_name: String, asset_ref: String) -> Dictionary:
 	var out := {"root": null, "anim_player": null}
 	if asset_ref != "":
+		if (asset_ref.ends_with(".scn") or asset_ref.ends_with(".tscn")) and ResourceLoader.exists(asset_ref):
+			var direct_ps := ResourceLoader.load(asset_ref) as PackedScene
+			if direct_ps:
+				var direct_scene := direct_ps.instantiate()
+				if direct_scene:
+					var d_aps := direct_scene.find_children("*", "AnimationPlayer", true, false)
+					if not d_aps.is_empty():
+						out.anim_player = d_aps[0]
+					out.root = direct_scene
+					return out
 		var scene: Node = null
 		var cooked_model := "res://.cooked/Assets/%s/model.scn" % asset_ref
 		if ResourceLoader.exists(cooked_model):
