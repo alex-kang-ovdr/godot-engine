@@ -6,10 +6,10 @@
       "enabled": true,
       "name": "Grand Powered Drive",
       "parameters": {
-        "damping": 3.5,
-        "gravityComp": 0.65,
-        "maxTorque": 40,
-        "stiffness": 30
+        "damping": 4.5,
+        "gravityComp": 0.55,
+        "maxTorque": 36,
+        "stiffness": 26
       },
       "rootBone": "Pelvis",
       "states": [

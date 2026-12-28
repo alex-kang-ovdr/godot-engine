@@ -728,9 +728,9 @@
       "name": "Ragdoll",
       "physics": {
         "ccd": true,
-        "damping": 2,
+        "damping": 4.5,
         "drive": 1,
-        "friction": 0.7,
+        "friction": 0.78,
         "gravity": 9.8,
         "launch": 0,
         "mode": "ragdoll",
@@ -1428,7 +1428,8 @@
     "WalkToRun",
     "RunToWalk",
     "WalkToIdle",
-    "RunToIdleEv",
+    "RunToIdleDirect",
+    "RunBrakeStopEv",
     "RunToIdleDone",
     "RunToIdleMove",
     "RunToSprint",
@@ -3223,6 +3224,14 @@
       "to": "RunDiveRoll",
       "when": "sensor:roll"
     },
+    "RunBrakeStopEv": {
+      "blendMs": 160,
+      "eventName": "BrakeStop",
+      "from": "Run",
+      "priority": 30,
+      "to": "RunToIdle",
+      "when": "event"
+    },
     "RunToFall": {
       "blendMs": 120,
       "from": "RunJump",
@@ -3230,19 +3239,19 @@
       "to": "Falling",
       "when": "airborne"
     },
+    "RunToIdleDirect": {
+      "blendMs": 220,
+      "from": "Run",
+      "priority": 11,
+      "to": "Idle",
+      "when": "idle"
+    },
     "RunToIdleDone": {
       "blendMs": 180,
       "from": "RunToIdle",
       "priority": 20,
       "to": "Idle",
       "when": "finished"
-    },
-    "RunToIdleEv": {
-      "blendMs": 180,
-      "from": "Run",
-      "priority": 11,
-      "to": "RunToIdle",
-      "when": "idle"
     },
     "RunToIdleMove": {
       "blendMs": 140,

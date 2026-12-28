@@ -12,6 +12,7 @@ const ModCodec := preload("res://addons/motion_studio/runtime/motion_modifiers_c
 const Graph := preload("res://addons/motion_studio/runtime/motion_graph.gd")
 const Builder := preload("res://addons/motion_studio/map_builder.gd")
 const Cooker := preload("res://addons/motion_studio/cook/motion_cooker.gd")
+const Profile := preload("res://addons/motion_studio/runtime/physics_profile.gd")
 
 var _nm_provider: Node = null
 
@@ -526,17 +527,32 @@ func run() -> void:
 	h_actor.set_key("W", false)
 	if not check(max_climb_y >= 1.50, "Failed to walk seamlessly up Step1..4 + 22deg SlopeRamp (max_y=%.2f z=%.2f)" % [max_climb_y, h_actor.global_position.z], studio):
 		return
-	# Stand astride Step2/Step3 boundary (z=-1.04) and confirm FootIK separation + low penetration
+	# Stand astride Step2/Step3 boundary (z=-1.04) and confirm NO Turn180/RunToIdle & FootIK separation
+	var bad_turn_seen := false
+	var max_stop_yaw_deg := 0.0
+	var b_pelvis := m_skel.find_bone("Pelvis")
 	h_actor.global_position = Vector3(-4.5, 0.48, -1.04)
 	h_actor.rotation_degrees.y = 0.0
 	h_actor.orbit = 0.0
 	h_actor.velocity = Vector3.ZERO
-	await step_physics(28)
+	for _si2 in 28:
+		await physics_frame
+		if str(h_actor.state) in ["Turn180", "RunToIdle"]:
+			bad_turn_seen = true
+		if b_pelvis >= 0:
+			var pfwd := -(m_skel.global_basis * m_skel.get_bone_global_pose(b_pelvis).basis.z)
+			pfwd.y = 0.0
+			if pfwd.length_squared() > 0.001:
+				var pyaw := absf(rad_to_deg(Vector3.FORWARD.angle_to(pfwd.normalized())))
+				max_stop_yaw_deg = maxf(max_stop_yaw_deg, pyaw)
 	var st_lf_y := m_skel.to_global(m_skel.get_bone_global_pose(b_lf).origin).y
 	var st_rf_y := m_skel.to_global(m_skel.get_bone_global_pose(b_rf).origin).y
 	var st_drop := float(h_actor.modifier.drop)
 	var st_pen_l := float(h_actor.modifier.contacts.get("LeftLegFoot", {}).get("penetration", 9.0))
 	var st_pen_r := float(h_actor.modifier.contacts.get("RightLegFoot", {}).get("penetration", 9.0))
+	if not check(not bad_turn_seen and max_stop_yaw_deg <= 25.0,
+		"Stair stop triggered Turn180/RunToIdle or spun >25deg (bad_turn=%s max_yaw=%.1f state=%s)" % [str(bad_turn_seen), max_stop_yaw_deg, h_actor.state], studio):
+		return
 	if not check((absf(st_lf_y - st_rf_y) >= 0.08 or st_drop > 0.04) and st_pen_l < 0.035 and st_pen_r < 0.035,
 		"Stair FootIK check failed (lf_y=%.3f rf_y=%.3f drop=%.3f pen=%.3f/%.3f)" % [st_lf_y, st_rf_y, st_drop, st_pen_l, st_pen_r], studio):
 		return
@@ -558,11 +574,47 @@ func run() -> void:
 	var base_pitch_r := float(sl_r.get("toe_dy_before", flat_pitch_r))
 	var l_pitch_ok := slope_pitch_l > base_pitch_l + 0.025
 	var r_pitch_ok := slope_pitch_r > base_pitch_r + 0.025
-	studio.action("stop")
 	if not check(tilt_l >= 14.0 and tilt_r >= 14.0 and sl_pen_l < 0.035 and sl_pen_r < 0.035 and l_pitch_ok and r_pitch_ok,
 		"22deg Slope Foot Sole alignment failed (tilt=%.1f/%.1f deg pen=%.3f/%.3f pitch=%.3f->%.3f/%.3f->%.3f)" % [tilt_l, tilt_r, sl_pen_l, sl_pen_r, base_pitch_l, slope_pitch_l, base_pitch_r, slope_pitch_r], studio):
 		return
-	print("PASS: Stairs Footstep IK & 22deg Slope sole alignment verified (max_y=%.2fm drop=%.3f tilt=%.1f/%.1f deg pen=%.3f/%.3f pitch=%.3f->%.3f/%.3f->%.3f)" % [max_climb_y, st_drop, tilt_l, tilt_r, sl_pen_l, sl_pen_r, base_pitch_l, slope_pitch_l, base_pitch_r, slope_pitch_r])
+	# @K240 Ledge drop-off clamp on right edge of SlopeTopDeck (x=-3.33, top y=1.614, deck ends at x=-3.30)
+	h_actor.global_position = Vector3(-3.33, 1.614, -6.19)
+	h_actor.rotation_degrees.y = 0.0
+	h_actor.orbit = 0.0
+	h_actor.velocity = Vector3.ZERO
+	await step_physics(24)
+	var lc_l := bool(h_actor.modifier.contacts.get("LeftLegFoot", {}).get("ledge_clamped", false))
+	var lc_r := bool(h_actor.modifier.contacts.get("RightLegFoot", {}).get("ledge_clamped", false))
+	var lc_drop := float(h_actor.modifier.drop)
+	if not check((lc_l or lc_r) and lc_drop < 0.14,
+		"Ledge drop-off FootIK clamp failed (lc_l=%s lc_r=%s drop=%.3f floor=%s pos=%s lf=%s rf=%s)" % [
+			str(lc_l), str(lc_r), lc_drop, str(h_actor.is_on_floor()), str(h_actor.global_position),
+			str(m_skel.to_global(m_skel.get_bone_global_pose(b_lf).origin)),
+			str(m_skel.to_global(m_skel.get_bone_global_pose(b_rf).origin))], studio):
+		return
+	# @K240 Centrifugal turn banking on open flat floor (turn left -> bank > +4 deg, turn right -> bank < -4 deg)
+	h_actor.global_position = Vector3(0.0, 0.0, 3.0)
+	h_actor.rotation_degrees.y = 0.0
+	h_actor.orbit = 0.0
+	h_actor.velocity = Vector3.ZERO
+	await step_physics(4)
+	h_actor.set_key("W", true)
+	var bank_left_peak := 0.0
+	for _bl in 30:
+		h_actor.orbit += 1.6 * (1.0 / 60.0)
+		await physics_frame
+		bank_left_peak = maxf(bank_left_peak, float(h_actor.modifier.lean_bank_rad))
+	var bank_right_min := 0.0
+	for _br in 35:
+		h_actor.orbit -= 1.6 * (1.0 / 60.0)
+		await physics_frame
+		bank_right_min = minf(bank_right_min, float(h_actor.modifier.lean_bank_rad))
+	h_actor.set_key("W", false)
+	studio.action("stop")
+	if not check(bank_left_peak >= deg_to_rad(4.0) and bank_right_min <= -deg_to_rad(4.0),
+		"Centrifugal turn banking failed (left_peak=%.1f deg right_min=%.1f deg)" % [rad_to_deg(bank_left_peak), rad_to_deg(bank_right_min)], studio):
+		return
+	print("PASS: Stairs FootIK (no Turn180, yaw<=%.1f deg), 22deg Slope (tilt=%.1f/%.1f deg), Ledge clamp (drop=%.3f), & Turn banking (+%.1f/%.1f deg) verified" % [max_stop_yaw_deg, tilt_l, tilt_r, lc_drop, rad_to_deg(bank_left_peak), rad_to_deg(bank_right_min)])
 
 	# 4. Open Grand.character.json (v6 SSOT + NM.PoweredDrive + NM.Protect) & run live runtime verification
 	if not check(studio.open_preset("Grand.character.json"), "Failed to open Grand.character.json: " + studio.failure, studio):
@@ -751,6 +803,45 @@ func run() -> void:
 	if not check(actor.state == "Ragdoll" and is_equal_approx(nm_w, 1.0) and is_equal_approx(drv_w, 1.0) and int(drv_impl.tick_count) >= 10 and sim_count == 14 and detached_ok and is_equal_approx(arm_gain, 0.15) and is_finite(bal_err_val) and bal_err_val >= 0.0,
 		"Ragdoll check failed (state=%s nm_w=%.2f drv_w=%.2f ticks=%d bodies=%d detached=%s arm=%.2f bal=%.3f)" % [actor.state, nm_w, drv_w, int(drv_impl.tick_count), sim_count, str(detached_ok), arm_gain, bal_err_val], studio):
 		return
+	# ALS anti-hyperextension check: push chest backward relative to Pelvis forward face_axis
+	var j_axes := Basis(Vector3.FORWARD, PI * 0.5)
+	var j_by_child := {}
+	for jspec in actor.physical.source.get("joints", []):
+		if jspec is Dictionary and jspec.has("child"):
+			j_by_child[str(jspec.child)] = jspec
+	var measure_x_deg := func(cname: String) -> float:
+		var js: Dictionary = j_by_child.get(cname, {})
+		if js.is_empty(): return 0.0
+		var pname: String = str(js.parent)
+		if not actor.physical.bodies.has(pname) or not actor.physical.bodies.has(cname): return 0.0
+		var parent_rb: RigidBody3D = actor.physical.bodies[pname]
+		var child_rb: RigidBody3D = actor.physical.bodies[cname]
+		var pf_b := Profile.pose(js.parent_frame).basis
+		var cf_b := Profile.pose(js.child_frame).basis
+		var r_live := (parent_rb.global_basis.inverse() * child_rb.global_basis).orthonormalized()
+		var dj := ((pf_b * j_axes).inverse() * r_live * (cf_b * j_axes)).orthonormalized()
+		# Negate atan2(y.z, y.y) to match Godot 4.8 Generic6DOFJoint axis-0 sign (+ = FWD flexion, - = BACK extension).
+		return rad_to_deg(atan2(-dj.y.z, dj.y.y))
+	var pelv_rb: RigidBody3D = actor.physical.bodies["Pelvis"]
+	var rib_rb: RigidBody3D = actor.physical.bodies["Ribcage"]
+	var back_imp_dir: Vector3 = (-(pelv_rb.global_basis * actor.physical.face_axis)).normalized()
+	rib_rb.apply_central_impulse(back_imp_dir * 35.0)
+	var min_sp2_deg := 0.0
+	var min_total_deg := 0.0
+	var max_knee_ext_deg := 0.0
+	for _ai in 35:
+		await physics_frame
+		var d_sp2: float = measure_x_deg.call("Spine2")
+		var d_rib: float = measure_x_deg.call("Ribcage")
+		var d_lk: float = measure_x_deg.call("LeftLegCalf")
+		var d_rk: float = measure_x_deg.call("RightLegCalf")
+		min_sp2_deg = minf(min_sp2_deg, d_sp2)
+		min_total_deg = minf(min_total_deg, minf(d_sp2, 0.0) + minf(d_rib, 0.0))
+		max_knee_ext_deg = maxf(max_knee_ext_deg, maxf(d_lk, d_rk))
+	if not check(min_sp2_deg >= -12.0 and min_total_deg >= -18.0 and max_knee_ext_deg <= 8.0,
+		"ALS ragdoll anti-hyperextension failed (sp2_min=%.1f deg total_back=%.1f deg knee_ext_max=%.1f deg)" % [min_sp2_deg, min_total_deg, max_knee_ext_deg], studio):
+		return
+	print("PASS: ALS ragdoll anti-hyperextension verified (sp2_min=%.1f deg, total_back=%.1f deg, knee_ext_max=%.1f deg)" % [min_sp2_deg, min_total_deg, max_knee_ext_deg])
 	# Wait until pelvis descends into recovery raycast distance (options.recovery = 0.96m)
 	var settle_t := 0
 	while is_instance_valid(actor.physical.anchor) and actor.physical.anchor.global_position.y > 0.88 and settle_t < 150:

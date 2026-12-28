@@ -4182,9 +4182,9 @@
         "speed": 0.0,
         "launch": 0.0,
         "gravity": 9.8,
-        "friction": 0.7,
+        "friction": 0.78,
         "drive": 1.0,
-        "damping": 2.0,
+        "damping": 4.5,
         "ccd": true
       },
       "source": "MCP",
@@ -4875,13 +4875,29 @@
       "tool": "map_graph",
       "arguments": {
         "op": "link",
-        "id": "RunToIdleEv",
+        "id": "RunToIdleDirect",
         "from": "Run",
-        "to": "RunToIdle",
+        "to": "Idle",
         "when": "idle",
         "priority": 11,
-        "blend": 0.18,
+        "blend": 0.22,
         "value": 0.0
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "link",
+        "id": "RunBrakeStopEv",
+        "from": "Run",
+        "to": "RunToIdle",
+        "when": "event",
+        "priority": 30,
+        "blend": 0.16,
+        "value": 0.0,
+        "event_name": "BrakeStop"
       },
       "source": "MCP",
       "delay": 0.0
@@ -8867,7 +8883,7 @@
       "delay": 0.0
     }
   ],
-  "cursor": 651,
+  "cursor": 652,
   "theme": {
     "label": "Grand · Hero MotionStudio",
     "color": "65ffcf",

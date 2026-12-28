@@ -2,14 +2,14 @@
   "anchor": "Pelvis",
   "bodies": {
     "Head": {
-      "angular_damping": 3.2,
-      "friction": 0.72,
+      "angular_damping": 5,
+      "friction": 0.78,
       "inertia": [
         0.04,
         0.04,
         0.04
       ],
-      "linear_damping": 0.22,
+      "linear_damping": 0.35,
       "mass": 4.8,
       "principal": [
         0,
@@ -29,7 +29,7 @@
         0.7071,
         0.7071
       ],
-      "restitution": 0.03,
+      "restitution": 0.02,
       "shapes": [
         {
           "height": 0.23,
@@ -48,14 +48,14 @@
       ]
     },
     "LeftArmForearm": {
-      "angular_damping": 3.2,
-      "friction": 0.72,
+      "angular_damping": 5,
+      "friction": 0.78,
       "inertia": [
         0.015,
         0.015,
         0.015
       ],
-      "linear_damping": 0.22,
+      "linear_damping": 0.35,
       "mass": 1.6,
       "principal": [
         0,
@@ -75,7 +75,7 @@
         0.9211,
         -0.3499
       ],
-      "restitution": 0.03,
+      "restitution": 0.02,
       "shapes": [
         {
           "height": 0.238,
@@ -94,14 +94,14 @@
       ]
     },
     "LeftArmUpperarm": {
-      "angular_damping": 3.2,
-      "friction": 0.72,
+      "angular_damping": 5,
+      "friction": 0.78,
       "inertia": [
         0.025,
         0.025,
         0.025
       ],
-      "linear_damping": 0.22,
+      "linear_damping": 0.35,
       "mass": 2.4,
       "principal": [
         0,
@@ -121,7 +121,7 @@
         0.9423,
         -0.3326
       ],
-      "restitution": 0.03,
+      "restitution": 0.02,
       "shapes": [
         {
           "height": 0.28,
@@ -140,14 +140,14 @@
       ]
     },
     "LeftLegCalf": {
-      "angular_damping": 3.2,
-      "friction": 0.72,
+      "angular_damping": 5,
+      "friction": 0.78,
       "inertia": [
         0.045,
         0.045,
         0.045
       ],
-      "linear_damping": 0.22,
+      "linear_damping": 0.35,
       "mass": 4.2,
       "principal": [
         0,
@@ -167,7 +167,7 @@
         -0.7218,
         0.6875
       ],
-      "restitution": 0.03,
+      "restitution": 0.02,
       "shapes": [
         {
           "height": 0.501,
@@ -186,14 +186,14 @@
       ]
     },
     "LeftLegFoot": {
-      "angular_damping": 3.2,
-      "friction": 0.72,
+      "angular_damping": 5.5,
+      "friction": 0.78,
       "inertia": [
         0.015,
         0.015,
         0.015
       ],
-      "linear_damping": 0.22,
+      "linear_damping": 0.35,
       "mass": 1.5,
       "principal": [
         0,
@@ -213,7 +213,7 @@
         -0.6613,
         0.5954
       ],
-      "restitution": 0.03,
+      "restitution": 0.02,
       "shapes": [
         {
           "height": 0.151,
@@ -232,14 +232,14 @@
       ]
     },
     "LeftLegThigh1": {
-      "angular_damping": 3.2,
-      "friction": 0.72,
+      "angular_damping": 5,
+      "friction": 0.78,
       "inertia": [
         0.08,
         0.08,
         0.08
       ],
-      "linear_damping": 0.22,
+      "linear_damping": 0.35,
       "mass": 7.5,
       "principal": [
         0,
@@ -259,7 +259,7 @@
         -0.7241,
         0.6897
       ],
-      "restitution": 0.03,
+      "restitution": 0.02,
       "shapes": [
         {
           "height": 0.465,
@@ -278,14 +278,14 @@
       ]
     },
     "Pelvis": {
-      "angular_damping": 3.2,
-      "friction": 0.72,
+      "angular_damping": 4,
+      "friction": 0.78,
       "inertia": [
         0.16,
         0.16,
         0.16
       ],
-      "linear_damping": 0.22,
+      "linear_damping": 0.35,
       "mass": 14,
       "principal": [
         0,
@@ -305,7 +305,7 @@
         0.7071,
         0.7071
       ],
-      "restitution": 0.03,
+      "restitution": 0.02,
       "shapes": [
         {
           "height": 0.24,
@@ -324,14 +324,14 @@
       ]
     },
     "Ribcage": {
-      "angular_damping": 3.2,
-      "friction": 0.72,
+      "angular_damping": 5.5,
+      "friction": 0.78,
       "inertia": [
         0.15,
         0.15,
         0.15
       ],
-      "linear_damping": 0.22,
+      "linear_damping": 0.35,
       "mass": 14,
       "principal": [
         0,
@@ -351,7 +351,7 @@
         0.7028,
         0.7028
       ],
-      "restitution": 0.03,
+      "restitution": 0.02,
       "shapes": [
         {
           "height": 0.27,
@@ -370,14 +370,14 @@
       ]
     },
     "RightArmForearm": {
-      "angular_damping": 3.2,
-      "friction": 0.72,
+      "angular_damping": 5,
+      "friction": 0.78,
       "inertia": [
         0.015,
         0.015,
         0.015
       ],
-      "linear_damping": 0.22,
+      "linear_damping": 0.35,
       "mass": 1.6,
       "principal": [
         0,
@@ -397,7 +397,7 @@
         -0.3499,
         0.9211
       ],
-      "restitution": 0.03,
+      "restitution": 0.02,
       "shapes": [
         {
           "height": 0.238,
@@ -416,14 +416,14 @@
       ]
     },
     "RightArmUpperarm": {
-      "angular_damping": 3.2,
-      "friction": 0.72,
+      "angular_damping": 5,
+      "friction": 0.78,
       "inertia": [
         0.025,
         0.025,
         0.025
       ],
-      "linear_damping": 0.22,
+      "linear_damping": 0.35,
       "mass": 2.4,
       "principal": [
         0,
@@ -443,7 +443,7 @@
         -0.3326,
         0.9423
       ],
-      "restitution": 0.03,
+      "restitution": 0.02,
       "shapes": [
         {
           "height": 0.28,
@@ -462,14 +462,14 @@
       ]
     },
     "RightLegCalf": {
-      "angular_damping": 3.2,
-      "friction": 0.72,
+      "angular_damping": 5,
+      "friction": 0.78,
       "inertia": [
         0.045,
         0.045,
         0.045
       ],
-      "linear_damping": 0.22,
+      "linear_damping": 0.35,
       "mass": 4.2,
       "principal": [
         0,
@@ -489,7 +489,7 @@
         -0.6875,
         0.7218
       ],
-      "restitution": 0.03,
+      "restitution": 0.02,
       "shapes": [
         {
           "height": 0.501,
@@ -508,14 +508,14 @@
       ]
     },
     "RightLegFoot": {
-      "angular_damping": 3.2,
-      "friction": 0.72,
+      "angular_damping": 5.5,
+      "friction": 0.78,
       "inertia": [
         0.015,
         0.015,
         0.015
       ],
-      "linear_damping": 0.22,
+      "linear_damping": 0.35,
       "mass": 1.5,
       "principal": [
         0,
@@ -535,7 +535,7 @@
         -0.5954,
         0.6612
       ],
-      "restitution": 0.03,
+      "restitution": 0.02,
       "shapes": [
         {
           "height": 0.151,
@@ -554,14 +554,14 @@
       ]
     },
     "RightLegThigh1": {
-      "angular_damping": 3.2,
-      "friction": 0.72,
+      "angular_damping": 5,
+      "friction": 0.78,
       "inertia": [
         0.08,
         0.08,
         0.08
       ],
-      "linear_damping": 0.22,
+      "linear_damping": 0.35,
       "mass": 7.5,
       "principal": [
         0,
@@ -581,7 +581,7 @@
         -0.6897,
         0.7241
       ],
-      "restitution": 0.03,
+      "restitution": 0.02,
       "shapes": [
         {
           "height": 0.465,
@@ -647,14 +647,14 @@
       "simulated": false
     },
     "Spine2": {
-      "angular_damping": 3.2,
-      "friction": 0.72,
+      "angular_damping": 5.5,
+      "friction": 0.78,
       "inertia": [
         0.1,
         0.1,
         0.1
       ],
-      "linear_damping": 0.22,
+      "linear_damping": 0.35,
       "mass": 10,
       "principal": [
         0,
@@ -674,7 +674,7 @@
         0.703,
         0.703
       ],
-      "restitution": 0.03,
+      "restitution": 0.02,
       "shapes": [
         {
           "height": 0.336,
@@ -810,31 +810,37 @@
     {
       "angular": [
         {
-          "damping": 3.5,
-          "degrees": 28,
+          "damping": 4.5,
+          "degrees": 38,
+          "lower_degrees": -3,
           "motion": "limited",
           "position_drive": true,
           "soft": true,
-          "stiffness": 18,
-          "velocity_drive": false
+          "stiffness": 24,
+          "upper_degrees": 38,
+          "velocity_drive": true
         },
         {
-          "damping": 3.5,
-          "degrees": 22,
-          "motion": "limited",
+          "damping": 4.5,
+          "degrees": 0,
+          "lower_degrees": 0,
+          "motion": "locked",
           "position_drive": true,
           "soft": true,
-          "stiffness": 18,
-          "velocity_drive": false
+          "stiffness": 24,
+          "upper_degrees": 0,
+          "velocity_drive": true
         },
         {
-          "damping": 3.5,
-          "degrees": 25,
+          "damping": 4.5,
+          "degrees": 15,
+          "lower_degrees": -15,
           "motion": "limited",
           "position_drive": true,
           "soft": true,
-          "stiffness": 18,
-          "velocity_drive": false
+          "stiffness": 24,
+          "upper_degrees": 15,
+          "velocity_drive": true
         }
       ],
       "child": "Spine2",
@@ -868,31 +874,37 @@
     {
       "angular": [
         {
-          "damping": 3.5,
-          "degrees": 30,
+          "damping": 4.5,
+          "degrees": 22,
+          "lower_degrees": -3,
           "motion": "limited",
           "position_drive": true,
           "soft": true,
-          "stiffness": 18,
-          "velocity_drive": false
+          "stiffness": 24,
+          "upper_degrees": 22,
+          "velocity_drive": true
         },
         {
-          "damping": 3.5,
-          "degrees": 25,
+          "damping": 4.5,
+          "degrees": 12,
+          "lower_degrees": -12,
           "motion": "limited",
           "position_drive": true,
           "soft": true,
-          "stiffness": 18,
-          "velocity_drive": false
+          "stiffness": 24,
+          "upper_degrees": 12,
+          "velocity_drive": true
         },
         {
-          "damping": 3.5,
-          "degrees": 25,
+          "damping": 4.5,
+          "degrees": 15,
+          "lower_degrees": -15,
           "motion": "limited",
           "position_drive": true,
           "soft": true,
-          "stiffness": 18,
-          "velocity_drive": false
+          "stiffness": 24,
+          "upper_degrees": 15,
+          "velocity_drive": true
         }
       ],
       "child": "Ribcage",
@@ -926,31 +938,37 @@
     {
       "angular": [
         {
-          "damping": 3.5,
-          "degrees": 30,
+          "damping": 4.5,
+          "degrees": 38,
+          "lower_degrees": -20,
           "motion": "limited",
           "position_drive": true,
           "soft": true,
-          "stiffness": 18,
-          "velocity_drive": false
+          "stiffness": 24,
+          "upper_degrees": 38,
+          "velocity_drive": true
         },
         {
-          "damping": 3.5,
-          "degrees": 32,
+          "damping": 4.5,
+          "degrees": 35,
+          "lower_degrees": -35,
           "motion": "limited",
           "position_drive": true,
           "soft": true,
-          "stiffness": 18,
-          "velocity_drive": false
+          "stiffness": 24,
+          "upper_degrees": 35,
+          "velocity_drive": true
         },
         {
-          "damping": 3.5,
-          "degrees": 22,
+          "damping": 4.5,
+          "degrees": 25,
+          "lower_degrees": -25,
           "motion": "limited",
           "position_drive": true,
           "soft": true,
-          "stiffness": 18,
-          "velocity_drive": false
+          "stiffness": 24,
+          "upper_degrees": 25,
+          "velocity_drive": true
         }
       ],
       "child": "Head",
@@ -984,31 +1002,37 @@
     {
       "angular": [
         {
-          "damping": 3.5,
-          "degrees": 68,
+          "damping": 4.5,
+          "degrees": 75,
+          "lower_degrees": -30,
           "motion": "limited",
           "position_drive": true,
           "soft": true,
-          "stiffness": 18,
-          "velocity_drive": false
+          "stiffness": 24,
+          "upper_degrees": 75,
+          "velocity_drive": true
         },
         {
-          "damping": 3.5,
-          "degrees": 48,
+          "damping": 4.5,
+          "degrees": 35,
+          "lower_degrees": -35,
           "motion": "limited",
           "position_drive": true,
           "soft": true,
-          "stiffness": 18,
-          "velocity_drive": false
+          "stiffness": 24,
+          "upper_degrees": 35,
+          "velocity_drive": true
         },
         {
-          "damping": 3.5,
-          "degrees": 38,
+          "damping": 4.5,
+          "degrees": 55,
+          "lower_degrees": -45,
           "motion": "limited",
           "position_drive": true,
           "soft": true,
-          "stiffness": 18,
-          "velocity_drive": false
+          "stiffness": 24,
+          "upper_degrees": 55,
+          "velocity_drive": true
         }
       ],
       "child": "LeftArmUpperarm",
@@ -1042,31 +1066,37 @@
     {
       "angular": [
         {
-          "damping": 3.5,
-          "degrees": 48,
+          "damping": 4.5,
+          "degrees": 120,
+          "lower_degrees": 0,
           "motion": "limited",
           "position_drive": true,
           "soft": true,
-          "stiffness": 18,
-          "velocity_drive": false
+          "stiffness": 24,
+          "upper_degrees": 120,
+          "velocity_drive": true
         },
         {
-          "damping": 3.5,
-          "degrees": 8,
-          "motion": "limited",
+          "damping": 4.5,
+          "degrees": 0,
+          "lower_degrees": 0,
+          "motion": "locked",
           "position_drive": true,
           "soft": true,
-          "stiffness": 18,
-          "velocity_drive": false
+          "stiffness": 24,
+          "upper_degrees": 0,
+          "velocity_drive": true
         },
         {
-          "damping": 3.5,
-          "degrees": 8,
-          "motion": "limited",
+          "damping": 4.5,
+          "degrees": 0,
+          "lower_degrees": 0,
+          "motion": "locked",
           "position_drive": true,
           "soft": true,
-          "stiffness": 18,
-          "velocity_drive": false
+          "stiffness": 24,
+          "upper_degrees": 0,
+          "velocity_drive": true
         }
       ],
       "child": "LeftArmForearm",
@@ -1100,31 +1130,37 @@
     {
       "angular": [
         {
-          "damping": 3.5,
-          "degrees": 68,
+          "damping": 4.5,
+          "degrees": 75,
+          "lower_degrees": -30,
           "motion": "limited",
           "position_drive": true,
           "soft": true,
-          "stiffness": 18,
-          "velocity_drive": false
+          "stiffness": 24,
+          "upper_degrees": 75,
+          "velocity_drive": true
         },
         {
-          "damping": 3.5,
-          "degrees": 48,
+          "damping": 4.5,
+          "degrees": 35,
+          "lower_degrees": -35,
           "motion": "limited",
           "position_drive": true,
           "soft": true,
-          "stiffness": 18,
-          "velocity_drive": false
+          "stiffness": 24,
+          "upper_degrees": 35,
+          "velocity_drive": true
         },
         {
-          "damping": 3.5,
-          "degrees": 38,
+          "damping": 4.5,
+          "degrees": 55,
+          "lower_degrees": -45,
           "motion": "limited",
           "position_drive": true,
           "soft": true,
-          "stiffness": 18,
-          "velocity_drive": false
+          "stiffness": 24,
+          "upper_degrees": 55,
+          "velocity_drive": true
         }
       ],
       "child": "RightArmUpperarm",
@@ -1158,31 +1194,37 @@
     {
       "angular": [
         {
-          "damping": 3.5,
-          "degrees": 48,
+          "damping": 4.5,
+          "degrees": 120,
+          "lower_degrees": 0,
           "motion": "limited",
           "position_drive": true,
           "soft": true,
-          "stiffness": 18,
-          "velocity_drive": false
+          "stiffness": 24,
+          "upper_degrees": 120,
+          "velocity_drive": true
         },
         {
-          "damping": 3.5,
-          "degrees": 8,
-          "motion": "limited",
+          "damping": 4.5,
+          "degrees": 0,
+          "lower_degrees": 0,
+          "motion": "locked",
           "position_drive": true,
           "soft": true,
-          "stiffness": 18,
-          "velocity_drive": false
+          "stiffness": 24,
+          "upper_degrees": 0,
+          "velocity_drive": true
         },
         {
-          "damping": 3.5,
-          "degrees": 8,
-          "motion": "limited",
+          "damping": 4.5,
+          "degrees": 0,
+          "lower_degrees": 0,
+          "motion": "locked",
           "position_drive": true,
           "soft": true,
-          "stiffness": 18,
-          "velocity_drive": false
+          "stiffness": 24,
+          "upper_degrees": 0,
+          "velocity_drive": true
         }
       ],
       "child": "RightArmForearm",
@@ -1216,31 +1258,37 @@
     {
       "angular": [
         {
-          "damping": 3.5,
-          "degrees": 50,
+          "damping": 4.5,
+          "degrees": 95,
+          "lower_degrees": -22,
           "motion": "limited",
           "position_drive": true,
           "soft": true,
-          "stiffness": 18,
-          "velocity_drive": false
+          "stiffness": 24,
+          "upper_degrees": 95,
+          "velocity_drive": true
         },
         {
-          "damping": 3.5,
-          "degrees": 24,
+          "damping": 4.5,
+          "degrees": 25,
+          "lower_degrees": -25,
           "motion": "limited",
           "position_drive": true,
           "soft": true,
-          "stiffness": 18,
-          "velocity_drive": false
+          "stiffness": 24,
+          "upper_degrees": 25,
+          "velocity_drive": true
         },
         {
-          "damping": 3.5,
-          "degrees": 20,
+          "damping": 4.5,
+          "degrees": 28,
+          "lower_degrees": -28,
           "motion": "limited",
           "position_drive": true,
           "soft": true,
-          "stiffness": 18,
-          "velocity_drive": false
+          "stiffness": 24,
+          "upper_degrees": 28,
+          "velocity_drive": true
         }
       ],
       "child": "LeftLegThigh1",
@@ -1274,31 +1322,37 @@
     {
       "angular": [
         {
-          "damping": 3.5,
-          "degrees": 52,
+          "damping": 4.5,
+          "degrees": 120,
+          "lower_degrees": -120,
           "motion": "limited",
           "position_drive": true,
           "soft": true,
-          "stiffness": 18,
-          "velocity_drive": false
+          "stiffness": 24,
+          "upper_degrees": 0,
+          "velocity_drive": true
         },
         {
-          "damping": 3.5,
-          "degrees": 8,
-          "motion": "limited",
+          "damping": 4.5,
+          "degrees": 0,
+          "lower_degrees": 0,
+          "motion": "locked",
           "position_drive": true,
           "soft": true,
-          "stiffness": 18,
-          "velocity_drive": false
+          "stiffness": 24,
+          "upper_degrees": 0,
+          "velocity_drive": true
         },
         {
-          "damping": 3.5,
-          "degrees": 8,
-          "motion": "limited",
+          "damping": 4.5,
+          "degrees": 0,
+          "lower_degrees": 0,
+          "motion": "locked",
           "position_drive": true,
           "soft": true,
-          "stiffness": 18,
-          "velocity_drive": false
+          "stiffness": 24,
+          "upper_degrees": 0,
+          "velocity_drive": true
         }
       ],
       "child": "LeftLegCalf",
@@ -1332,31 +1386,37 @@
     {
       "angular": [
         {
-          "damping": 3.5,
-          "degrees": 30,
+          "damping": 4.5,
+          "degrees": 22,
+          "lower_degrees": -18,
           "motion": "limited",
           "position_drive": true,
           "soft": true,
-          "stiffness": 18,
-          "velocity_drive": false
+          "stiffness": 24,
+          "upper_degrees": 22,
+          "velocity_drive": true
         },
         {
-          "damping": 3.5,
-          "degrees": 20,
-          "motion": "limited",
+          "damping": 4.5,
+          "degrees": 0,
+          "lower_degrees": 0,
+          "motion": "locked",
           "position_drive": true,
           "soft": true,
-          "stiffness": 18,
-          "velocity_drive": false
+          "stiffness": 24,
+          "upper_degrees": 0,
+          "velocity_drive": true
         },
         {
-          "damping": 3.5,
-          "degrees": 15,
+          "damping": 4.5,
+          "degrees": 8,
+          "lower_degrees": -8,
           "motion": "limited",
           "position_drive": true,
           "soft": true,
-          "stiffness": 18,
-          "velocity_drive": false
+          "stiffness": 24,
+          "upper_degrees": 8,
+          "velocity_drive": true
         }
       ],
       "child": "LeftLegFoot",
@@ -1390,31 +1450,37 @@
     {
       "angular": [
         {
-          "damping": 3.5,
-          "degrees": 50,
+          "damping": 4.5,
+          "degrees": 95,
+          "lower_degrees": -22,
           "motion": "limited",
           "position_drive": true,
           "soft": true,
-          "stiffness": 18,
-          "velocity_drive": false
+          "stiffness": 24,
+          "upper_degrees": 95,
+          "velocity_drive": true
         },
         {
-          "damping": 3.5,
-          "degrees": 24,
+          "damping": 4.5,
+          "degrees": 25,
+          "lower_degrees": -25,
           "motion": "limited",
           "position_drive": true,
           "soft": true,
-          "stiffness": 18,
-          "velocity_drive": false
+          "stiffness": 24,
+          "upper_degrees": 25,
+          "velocity_drive": true
         },
         {
-          "damping": 3.5,
-          "degrees": 20,
+          "damping": 4.5,
+          "degrees": 28,
+          "lower_degrees": -28,
           "motion": "limited",
           "position_drive": true,
           "soft": true,
-          "stiffness": 18,
-          "velocity_drive": false
+          "stiffness": 24,
+          "upper_degrees": 28,
+          "velocity_drive": true
         }
       ],
       "child": "RightLegThigh1",
@@ -1448,31 +1514,37 @@
     {
       "angular": [
         {
-          "damping": 3.5,
-          "degrees": 52,
+          "damping": 4.5,
+          "degrees": 120,
+          "lower_degrees": -120,
           "motion": "limited",
           "position_drive": true,
           "soft": true,
-          "stiffness": 18,
-          "velocity_drive": false
+          "stiffness": 24,
+          "upper_degrees": 0,
+          "velocity_drive": true
         },
         {
-          "damping": 3.5,
-          "degrees": 8,
-          "motion": "limited",
+          "damping": 4.5,
+          "degrees": 0,
+          "lower_degrees": 0,
+          "motion": "locked",
           "position_drive": true,
           "soft": true,
-          "stiffness": 18,
-          "velocity_drive": false
+          "stiffness": 24,
+          "upper_degrees": 0,
+          "velocity_drive": true
         },
         {
-          "damping": 3.5,
-          "degrees": 8,
-          "motion": "limited",
+          "damping": 4.5,
+          "degrees": 0,
+          "lower_degrees": 0,
+          "motion": "locked",
           "position_drive": true,
           "soft": true,
-          "stiffness": 18,
-          "velocity_drive": false
+          "stiffness": 24,
+          "upper_degrees": 0,
+          "velocity_drive": true
         }
       ],
       "child": "RightLegCalf",
@@ -1506,31 +1578,37 @@
     {
       "angular": [
         {
-          "damping": 3.5,
-          "degrees": 30,
+          "damping": 4.5,
+          "degrees": 22,
+          "lower_degrees": -18,
           "motion": "limited",
           "position_drive": true,
           "soft": true,
-          "stiffness": 18,
-          "velocity_drive": false
+          "stiffness": 24,
+          "upper_degrees": 22,
+          "velocity_drive": true
         },
         {
-          "damping": 3.5,
-          "degrees": 20,
-          "motion": "limited",
+          "damping": 4.5,
+          "degrees": 0,
+          "lower_degrees": 0,
+          "motion": "locked",
           "position_drive": true,
           "soft": true,
-          "stiffness": 18,
-          "velocity_drive": false
+          "stiffness": 24,
+          "upper_degrees": 0,
+          "velocity_drive": true
         },
         {
-          "damping": 3.5,
-          "degrees": 15,
+          "damping": 4.5,
+          "degrees": 8,
+          "lower_degrees": -8,
           "motion": "limited",
           "position_drive": true,
           "soft": true,
-          "stiffness": 18,
-          "velocity_drive": false
+          "stiffness": 24,
+          "upper_degrees": 8,
+          "velocity_drive": true
         }
       ],
       "child": "RightLegFoot",
@@ -1575,9 +1653,9 @@
     },
     "Normal": {
       "ccd": true,
-      "damping": 2,
+      "damping": 4.5,
       "drive": 1,
-      "friction": 0.7
+      "friction": 0.78
     },
     "Stiff": {
       "ccd": true,

@@ -23,20 +23,20 @@ const ModCodec := preload("res://addons/motion_studio/runtime/motion_modifiers_c
 const Cooker := preload("res://addons/motion_studio/cook/motion_cooker.gd")
 
 const SIM_SPECS := [
-	{"bone": "Pelvis", "parent": "", "child_dir": "Spine2", "mass": 14.0, "inertia": [0.16, 0.16, 0.16], "r": 0.12, "h": 0.28, "lim": [0.0, 0.0, 0.0]},
-	{"bone": "Spine2", "parent": "Pelvis", "child_dir": "Ribcage", "mass": 10.0, "inertia": [0.10, 0.10, 0.10], "r": 0.115, "h": 0.28, "lim": [28.0, 22.0, 25.0]},
-	{"bone": "Ribcage", "parent": "Spine2", "child_dir": "Head", "mass": 14.0, "inertia": [0.15, 0.15, 0.15], "r": 0.135, "h": 0.34, "lim": [30.0, 25.0, 25.0]},
-	{"bone": "Head", "parent": "Ribcage", "child_dir": "", "mass": 4.8, "inertia": [0.04, 0.04, 0.04], "r": 0.105, "h": 0.23, "lim": [30.0, 32.0, 22.0]},
-	{"bone": "LeftArmUpperarm", "parent": "Ribcage", "child_dir": "LeftArmForearm", "mass": 2.4, "inertia": [0.025, 0.025, 0.025], "r": 0.055, "h": 0.28, "lim": [68.0, 48.0, 38.0]},
-	{"bone": "LeftArmForearm", "parent": "LeftArmUpperarm", "child_dir": "LeftArmPalm", "mass": 1.6, "inertia": [0.015, 0.015, 0.015], "r": 0.045, "h": 0.24, "lim": [48.0, 8.0, 8.0]},
-	{"bone": "RightArmUpperarm", "parent": "Ribcage", "child_dir": "RightArmForearm", "mass": 2.4, "inertia": [0.025, 0.025, 0.025], "r": 0.055, "h": 0.28, "lim": [68.0, 48.0, 38.0]},
-	{"bone": "RightArmForearm", "parent": "RightArmUpperarm", "child_dir": "RightArmPalm", "mass": 1.6, "inertia": [0.015, 0.015, 0.015], "r": 0.045, "h": 0.24, "lim": [48.0, 8.0, 8.0]},
-	{"bone": "LeftLegThigh1", "parent": "Pelvis", "child_dir": "LeftLegCalf", "mass": 7.5, "inertia": [0.08, 0.08, 0.08], "r": 0.08, "h": 0.44, "lim": [50.0, 24.0, 20.0]},
-	{"bone": "LeftLegCalf", "parent": "LeftLegThigh1", "child_dir": "LeftLegFoot", "mass": 4.2, "inertia": [0.045, 0.045, 0.045], "r": 0.065, "h": 0.46, "lim": [52.0, 8.0, 8.0]},
-	{"bone": "LeftLegFoot", "parent": "LeftLegCalf", "child_dir": "LeftLegDigit11", "mass": 1.5, "inertia": [0.015, 0.015, 0.015], "r": 0.05, "h": 0.16, "lim": [30.0, 20.0, 15.0]},
-	{"bone": "RightLegThigh1", "parent": "Pelvis", "child_dir": "RightLegCalf", "mass": 7.5, "inertia": [0.08, 0.08, 0.08], "r": 0.08, "h": 0.44, "lim": [50.0, 24.0, 20.0]},
-	{"bone": "RightLegCalf", "parent": "RightLegThigh1", "child_dir": "RightLegFoot", "mass": 4.2, "inertia": [0.045, 0.045, 0.045], "r": 0.065, "h": 0.46, "lim": [52.0, 8.0, 8.0]},
-	{"bone": "RightLegFoot", "parent": "RightLegCalf", "child_dir": "RightLegDigit11", "mass": 1.5, "inertia": [0.015, 0.015, 0.015], "r": 0.05, "h": 0.16, "lim": [30.0, 20.0, 15.0]},
+	{"bone": "Pelvis", "parent": "", "child_dir": "Spine2", "mass": 14.0, "inertia": [0.16, 0.16, 0.16], "r": 0.12, "h": 0.28, "ad": 4.0, "axes": [["locked", 0.0, 0.0], ["locked", 0.0, 0.0], ["locked", 0.0, 0.0]]},
+	{"bone": "Spine2", "parent": "Pelvis", "child_dir": "Ribcage", "mass": 10.0, "inertia": [0.10, 0.10, 0.10], "r": 0.115, "h": 0.28, "ad": 5.5, "axes": [["limited", -3.0, 38.0], ["locked", 0.0, 0.0], ["limited", -15.0, 15.0]]},
+	{"bone": "Ribcage", "parent": "Spine2", "child_dir": "Head", "mass": 14.0, "inertia": [0.15, 0.15, 0.15], "r": 0.135, "h": 0.34, "ad": 5.5, "axes": [["limited", -3.0, 22.0], ["limited", -12.0, 12.0], ["limited", -15.0, 15.0]]},
+	{"bone": "Head", "parent": "Ribcage", "child_dir": "", "mass": 4.8, "inertia": [0.04, 0.04, 0.04], "r": 0.105, "h": 0.23, "ad": 5.0, "axes": [["limited", -20.0, 38.0], ["limited", -35.0, 35.0], ["limited", -25.0, 25.0]]},
+	{"bone": "LeftArmUpperarm", "parent": "Ribcage", "child_dir": "LeftArmForearm", "mass": 2.4, "inertia": [0.025, 0.025, 0.025], "r": 0.055, "h": 0.28, "ad": 5.0, "axes": [["limited", -30.0, 75.0], ["limited", -35.0, 35.0], ["limited", -45.0, 55.0]]},
+	{"bone": "LeftArmForearm", "parent": "LeftArmUpperarm", "child_dir": "LeftArmPalm", "mass": 1.6, "inertia": [0.015, 0.015, 0.015], "r": 0.045, "h": 0.24, "ad": 5.0, "axes": [["limited", 0.0, 120.0], ["locked", 0.0, 0.0], ["locked", 0.0, 0.0]]},
+	{"bone": "RightArmUpperarm", "parent": "Ribcage", "child_dir": "RightArmForearm", "mass": 2.4, "inertia": [0.025, 0.025, 0.025], "r": 0.055, "h": 0.28, "ad": 5.0, "axes": [["limited", -30.0, 75.0], ["limited", -35.0, 35.0], ["limited", -45.0, 55.0]]},
+	{"bone": "RightArmForearm", "parent": "RightArmUpperarm", "child_dir": "RightArmPalm", "mass": 1.6, "inertia": [0.015, 0.015, 0.015], "r": 0.045, "h": 0.24, "ad": 5.0, "axes": [["limited", 0.0, 120.0], ["locked", 0.0, 0.0], ["locked", 0.0, 0.0]]},
+	{"bone": "LeftLegThigh1", "parent": "Pelvis", "child_dir": "LeftLegCalf", "mass": 7.5, "inertia": [0.08, 0.08, 0.08], "r": 0.08, "h": 0.44, "ad": 5.0, "axes": [["limited", -22.0, 95.0], ["limited", -25.0, 25.0], ["limited", -28.0, 28.0]]},
+	{"bone": "LeftLegCalf", "parent": "LeftLegThigh1", "child_dir": "LeftLegFoot", "mass": 4.2, "inertia": [0.045, 0.045, 0.045], "r": 0.065, "h": 0.46, "ad": 5.0, "axes": [["limited", -120.0, 0.0], ["locked", 0.0, 0.0], ["locked", 0.0, 0.0]]},
+	{"bone": "LeftLegFoot", "parent": "LeftLegCalf", "child_dir": "LeftLegDigit11", "mass": 1.5, "inertia": [0.015, 0.015, 0.015], "r": 0.05, "h": 0.16, "ad": 5.5, "axes": [["limited", -18.0, 22.0], ["locked", 0.0, 0.0], ["limited", -8.0, 8.0]]},
+	{"bone": "RightLegThigh1", "parent": "Pelvis", "child_dir": "RightLegCalf", "mass": 7.5, "inertia": [0.08, 0.08, 0.08], "r": 0.08, "h": 0.44, "ad": 5.0, "axes": [["limited", -22.0, 95.0], ["limited", -25.0, 25.0], ["limited", -28.0, 28.0]]},
+	{"bone": "RightLegCalf", "parent": "RightLegThigh1", "child_dir": "RightLegFoot", "mass": 4.2, "inertia": [0.045, 0.045, 0.045], "r": 0.065, "h": 0.46, "ad": 5.0, "axes": [["limited", -120.0, 0.0], ["locked", 0.0, 0.0], ["locked", 0.0, 0.0]]},
+	{"bone": "RightLegFoot", "parent": "RightLegCalf", "child_dir": "RightLegDigit11", "mass": 1.5, "inertia": [0.015, 0.015, 0.015], "r": 0.05, "h": 0.16, "ad": 5.5, "axes": [["limited", -18.0, 22.0], ["locked", 0.0, 0.0], ["limited", -8.0, 8.0]]},
 ]
 
 func _initialize() -> void:
@@ -146,16 +146,16 @@ func _build_hero_ragdoll() -> bool:
 			cap_xf = Transform3D(Basis.IDENTITY, Vector3(0.0, 0.08, 0.0))
 			height = maxf(radius * 2.0, height)
 		bodies[bname] = {
-			"angular_damping": 3.2,
+			"angular_damping": float(spec.get("ad", 5.0)),
 			"ccd": true,
-			"friction": 0.72,
+			"friction": 0.78,
 			"gravity": true,
 			"inertia": spec.inertia,
-			"linear_damping": 0.22,
+			"linear_damping": 0.35,
 			"mass": float(spec.mass),
 			"principal": [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0],
 			"rest": _xf_to_arr(bxf),
-			"restitution": 0.03,
+			"restitution": 0.02,
 			"shapes": [{"height": snappedf(height, 0.001), "radius": snappedf(radius, 0.001), "transform": _xf_to_arr(cap_xf), "type": "cap"}],
 			"simulated": true,
 		}
@@ -165,14 +165,20 @@ func _build_hero_ragdoll() -> bool:
 			var p_frame := pxf.affine_inverse() * bxf
 			var angular := []
 			for ai in 3:
+				var ax: Array = spec.axes[ai]
+				var mot: String = str(ax[0])
+				var lo_d: float = float(ax[1])
+				var hi_d: float = float(ax[2])
 				angular.append({
-					"damping": 3.5,
-					"degrees": float(spec.lim[ai]),
-					"motion": "limited",
+					"damping": 4.5,
+					"degrees": maxf(absf(lo_d), absf(hi_d)),
+					"lower_degrees": lo_d,
+					"motion": mot,
 					"position_drive": true,
 					"soft": true,
-					"stiffness": 18.0,
-					"velocity_drive": false,
+					"stiffness": 24.0,
+					"upper_degrees": hi_d,
+					"velocity_drive": true,
 				})
 			joints.append({
 				"angular": angular,
@@ -206,7 +212,7 @@ func _build_hero_ragdoll() -> bool:
 		"gravity_cutoff": 2.5,
 		"presets": {
 			"Loose": {"ccd": false, "damping": 0.6, "drive": 0.25, "friction": 0.4},
-			"Normal": {"ccd": true, "damping": 2.0, "drive": 1.0, "friction": 0.7},
+			"Normal": {"ccd": true, "damping": 4.5, "drive": 1.0, "friction": 0.78},
 			"Stiff": {"ccd": true, "damping": 6.0, "drive": 2.0, "friction": 0.9},
 		},
 		"bodies": bodies,
@@ -678,7 +684,7 @@ func _build_grand_history_and_v6() -> bool:
 	]})
 
 	# 5. PhysicsRagdoll (name="Ragdoll" matches Grand.modifiers.json NM.Protect scope!)
-	ok = ok and _add_state(b, h, w, "Ragdoll", "Ragdoll", "Falling", 1520, 740, "PhysicsRagdoll", true, "ragdoll", 0.0, 0.0, {}, {"friction": 0.7, "drive": 1.0, "damping": 2.0, "ccd": true})
+	ok = ok and _add_state(b, h, w, "Ragdoll", "Ragdoll", "Falling", 1520, 740, "PhysicsRagdoll", true, "ragdoll", 0.0, 0.0, {}, {"friction": 0.78, "drive": 1.0, "damping": 4.5, "ccd": true})
 	ok = ok and _add_state(b, h, w, "RecoverFront", "Recover Front (ALS)", "ALS_GetUp_Front", 1420, 900, "PhysicsRagdoll", false, "recover", 0.0, 0.0)
 	ok = ok and _add_state(b, h, w, "RecoverBack", "Recover Back (ALS)", "ALS_GetUp_Back", 1620, 900, "PhysicsRagdoll", false, "recover", 0.0, 0.0)
 
@@ -740,7 +746,8 @@ func _build_grand_history_and_v6() -> bool:
 	ok = ok and _link(b, h, w, "WalkToRun", "Walk", "Run", "running", 14, 0.16)
 	ok = ok and _link(b, h, w, "RunToWalk", "Run", "Walk", "walking", 12, 0.16)
 	ok = ok and _link(b, h, w, "WalkToIdle", "Walk", "Idle", "idle", 10, 0.20)
-	ok = ok and _link(b, h, w, "RunToIdleEv", "Run", "RunToIdle", "idle", 11, 0.18)
+	ok = ok and _link(b, h, w, "RunToIdleDirect", "Run", "Idle", "idle", 11, 0.22)
+	ok = ok and _link(b, h, w, "RunBrakeStopEv", "Run", "RunToIdle", "event", 30, 0.16, 0.0, {"event_name": "BrakeStop"})
 	ok = ok and _link(b, h, w, "RunToIdleDone", "RunToIdle", "Idle", "finished", 20, 0.18)
 	ok = ok and _link(b, h, w, "RunToIdleMove", "RunToIdle", "Run", "running", 18, 0.14)
 	ok = ok and _link(b, h, w, "RunToSprint", "Run", "RunSprint", "sensor:sprint", 20, 0.16)
@@ -992,10 +999,10 @@ func _build_grand_history_and_v6() -> bool:
 				"rootBone": "Pelvis",
 				"states": ["Ragdoll"],
 				"parameters": {
-					"stiffness": 30.0,
-					"damping": 3.5,
-					"maxTorque": 40.0,
-					"gravityComp": 0.65,
+					"stiffness": 26.0,
+					"damping": 4.5,
+					"maxTorque": 36.0,
+					"gravityComp": 0.55,
 				},
 			},
 			"nm_protect_grand": {

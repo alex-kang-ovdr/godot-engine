@@ -1020,10 +1020,10 @@ func on_pre_update(actor, state_id: String, dt: float) -> void:
 	elif state_id == "Ragdoll":
 		_sync_arm_injury_gain(actor)
 		_apply_pending_ragdoll_impulse(actor)
-		# ALS-inspired speed-modulated active drive: brace while falling fast, settle softly on floor
+		# ALS-inspired velocity-mapped active drive (0..10 m/s): brace while moving fast, settle softly on floor
 		if ("physical" in actor) and actor.physical != null and is_instance_valid(actor.physical.anchor) and not bool(get_var(actor, "IsBeingCarried", false)):
 			var rspd: float = actor.physical.anchor.linear_velocity.length()
-			actor.physical.drive_strength = clampf(remap(rspd, 0.25, 6.0, 0.25, 1.35), 0.25, 1.35)
+			actor.physical.drive_strength = clampf(remap(rspd, 0.15, 10.0, 0.15, 1.25), 0.15, 1.25)
 	elif state_id in CARRY_STATES:
 		_step_overhead_carry(actor, state_id)
 	elif state_id == "SwordGuard":
