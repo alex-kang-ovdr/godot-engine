@@ -49,6 +49,7 @@ var _last_actor_vel := Vector3.ZERO
 var twist_bone := -1
 var twist_active := false
 var _blend_from_pose: Dictionary = {}
+var _blend_from_pos: Dictionary = {}
 var _blend_duration := 0.0
 var _blend_elapsed := 0.0
 var recovery_blend_active := false
@@ -163,10 +164,17 @@ func configure(body: CharacterBody3D,settings: Dictionary):
 
 func begin_pose_blend(rig: Skeleton3D, duration: float = 0.30) -> void:
 	_blend_from_pose.clear()
+	_blend_from_pos.clear()
 	if not is_instance_valid(rig):
 		return
 	for i in rig.get_bone_count():
 		_blend_from_pose[i] = rig.get_bone_pose_rotation(i).normalized()
+	if pelvis >= 0 and pelvis < rig.get_bone_count():
+		_blend_from_pos[pelvis] = rig.get_bone_pose_position(pelvis)
+		var p_anc := rig.get_bone_parent(pelvis)
+		while p_anc >= 0:
+			_blend_from_pos[p_anc] = rig.get_bone_pose_position(p_anc)
+			p_anc = rig.get_bone_parent(p_anc)
 	_blend_duration = maxf(0.05, duration)
 	_blend_elapsed = 0.0
 	recovery_blend_active = true
@@ -174,6 +182,7 @@ func begin_pose_blend(rig: Skeleton3D, duration: float = 0.30) -> void:
 
 func clear_pose_blend() -> void:
 	_blend_from_pose.clear()
+	_blend_from_pos.clear()
 	_blend_duration = 0.0
 	_blend_elapsed = 0.0
 	recovery_blend_active = false
@@ -330,6 +339,9 @@ func _process_modification_with_delta(delta: float):
 				if cur_q.dot(src_q) < 0.0:
 					src_q = Quaternion(-src_q.x, -src_q.y, -src_q.z, -src_q.w)
 				rig.set_bone_pose_rotation(bi, cur_q.slerp(src_q, alpha).normalized())
+		for bi_p in _blend_from_pos:
+			if bi_p >= 0 and bi_p < rig.get_bone_count():
+				rig.set_bone_pose_position(bi_p, rig.get_bone_pose_position(bi_p).lerp(_blend_from_pos[bi_p], alpha))
 		_blend_elapsed += delta
 		if _blend_elapsed >= _blend_duration:
 			clear_pose_blend()
