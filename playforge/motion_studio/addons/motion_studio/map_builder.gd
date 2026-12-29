@@ -55,10 +55,23 @@ func change_layout(next: Dictionary, advanced: bool, has_rig: bool) -> bool:
 		next.controls = layout
 	return true
 
-func attach_rig(digest: String) -> bool:
-	var path := preload("rig_import.gd").DIRECTORY+digest+".json"
-	if not FileAccess.file_exists(path) or FileAccess.get_sha256(path)!=digest:
-		error = "해당 물리 리그가 없거나 파일이 변경되었습니다."
+func attach_rig(ref: String) -> bool:
+	var path := ""
+	var digest := ""
+	if ref.length() == 64 and ref.is_valid_hex_number(false):
+		path = preload("rig_import.gd").DIRECTORY+ref+".json"
+		if not FileAccess.file_exists(path) or FileAccess.get_sha256(path)!=ref:
+			error = "해당 물리 리그가 없거나 파일이 변경되었습니다."
+			return false
+		digest = ref
+	elif ref.is_valid_filename() and ref.length() <= 100:
+		path = "res://Content/Ragdolls/" + ref + ".ragdoll.json"
+		if not FileAccess.file_exists(path):
+			error = "해당 물리 리그 파일이 없습니다 · " + path
+			return false
+		digest = FileAccess.get_sha256(path)
+	else:
+		error = "물리 리그 참조 형식이 올바르지 않습니다."
 		return false
 	var rig := preload("res://addons/motion_studio/runtime/physics_rig.gd").new()
 	error = rig.load_profile(path)

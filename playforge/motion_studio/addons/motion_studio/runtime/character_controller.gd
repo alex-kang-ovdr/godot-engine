@@ -72,6 +72,7 @@ var _dock_start_xf: Transform3D = Transform3D.IDENTITY
 var _dock_active := false
 var last_pose_match_clip := ""
 var last_pose_match_costs: Dictionary = {}
+var last_pose_match_yaw: float = NAN
 
 func set_dock_target(target_xf: Transform3D) -> void:
 	dock_target = target_xf
@@ -81,11 +82,14 @@ func clear_dock_target() -> void:
 	has_dock_target = false
 	_dock_active = false
 
-func _score_clip_pose_match(skel: Skeleton3D, clip: Animation) -> float:
+func _score_clip_pose_match_aligned(skel: Skeleton3D, clip: Animation) -> Dictionary:
 	if not is_instance_valid(skel) or clip == null:
-		return INF
-	var total := 0.0
-	var matched := 0
+		return {"cost": INF, "yaw": NAN}
+	var rot_tracks := {}
+	var anchor_bi := -1
+	var phys_o = get("physical")
+	if phys_o != null and "anchor_idx" in phys_o and int(phys_o.anchor_idx) >= 0:
+		anchor_bi = int(phys_o.anchor_idx)
 	for ti in clip.get_track_count():
 		if clip.track_get_type(ti) != Animation.TYPE_ROTATION_3D:
 			continue
@@ -96,15 +100,65 @@ func _score_clip_pose_match(skel: Skeleton3D, clip: Animation) -> float:
 		var bi := skel.find_bone(bname)
 		if bi < 0:
 			continue
+		rot_tracks[bi] = ti
+		if anchor_bi < 0:
+			var bl_anc := bname.to_lower()
+			var p_idx := skel.get_bone_parent(bi)
+			if "pelvis" in bl_anc or "hips" in bl_anc or p_idx < 0 or (p_idx >= 0 and skel.get_bone_name(p_idx).to_lower() == "root"):
+				anchor_bi = bi
+	var root_ancestors := {}
+	var total := 0.0
+	var matched := 0
+	var opt_yaw: float = rotation.y
+	if anchor_bi >= 0 and rot_tracks.has(anchor_bi):
+		var ancestors: Array[int] = []
+		var pa := skel.get_bone_parent(anchor_bi)
+		while pa >= 0:
+			ancestors.append(pa)
+			var pan := skel.get_bone_name(pa).to_lower()
+			if pan == "root" or skel.get_bone_parent(pa) < 0:
+				root_ancestors[pa] = true
+			pa = skel.get_bone_parent(pa)
+		ancestors.reverse()
+		var parent_clip_basis := Basis.IDENTITY
+		for ai in ancestors:
+			if rot_tracks.has(ai):
+				parent_clip_basis = (parent_clip_basis * Basis(clip.rotation_track_interpolate(int(rot_tracks[ai]), 0.0).normalized())).orthonormalized()
+			else:
+				parent_clip_basis = (parent_clip_basis * skel.get_bone_rest(ai).basis.orthonormalized()).orthonormalized()
+		var rel_actor_basis: Basis = (global_basis.inverse() * skel.global_basis * parent_clip_basis).orthonormalized()
+		var q_clip_anc: Quaternion = clip.rotation_track_interpolate(int(rot_tracks[anchor_bi]), 0.0).normalized()
+		var b_clip_actor: Basis = (rel_actor_basis * Basis(q_clip_anc)).orthonormalized()
+		var b_cur_world: Basis = (skel.global_basis * skel.get_bone_global_pose(anchor_bi).basis).orthonormalized()
+		var m: Basis = b_cur_world * b_clip_actor.transposed()
+		var c_yaw: float = m.x.x + m.z.z
+		var s_yaw: float = m.z.x - m.x.z
+		opt_yaw = atan2(s_yaw, c_yaw) if (c_yaw * c_yaw + s_yaw * s_yaw) > 1e-6 else rotation.y
+		var b_aligned: Basis = (Basis(Vector3.UP, opt_yaw) * b_clip_actor).orthonormalized()
+		var q_res: Quaternion = (b_aligned.transposed() * b_cur_world).orthonormalized().get_rotation_quaternion()
+		var anc_ang: float = 2.0 * acos(clampf(absf(q_res.w), 0.0, 1.0))
+		var g_cur: Vector3 = (b_cur_world.transposed() * Vector3.UP).normalized()
+		var g_clip: Vector3 = (b_clip_actor.transposed() * Vector3.UP).normalized()
+		var up_ang: float = acos(clampf(g_cur.dot(g_clip), -1.0, 1.0))
+		total += 12.0 * anc_ang * anc_ang + 8.0 * up_ang * up_ang
+		matched += 1
+	for bi_v in rot_tracks:
+		var bi: int = int(bi_v)
+		if bi == anchor_bi or root_ancestors.has(bi):
+			continue
+		var ti: int = int(rot_tracks[bi])
 		var clip_q: Quaternion = clip.rotation_track_interpolate(ti, 0.0).normalized()
 		var cur_q: Quaternion = skel.get_bone_pose_rotation(bi).normalized()
 		var abs_dot := clampf(absf(cur_q.dot(clip_q)), 0.0, 1.0)
 		var ang := 2.0 * acos(abs_dot)
-		var bl := bname.to_lower()
-		var w := 2.0 if ("pelvis" in bl or "spine" in bl or "ribcage" in bl or "chest" in bl or "thigh" in bl or "hip" in bl) else 1.0
+		var bl := skel.get_bone_name(bi).to_lower()
+		var w := 2.0 if ("spine" in bl or "ribcage" in bl or "chest" in bl or "thigh" in bl or "hip" in bl) else 1.0
 		total += w * ang * ang
 		matched += 1
-	return INF if matched == 0 else total
+	return {"cost": (INF if matched == 0 else total), "yaw": opt_yaw}
+
+func _score_clip_pose_match(skel: Skeleton3D, clip: Animation) -> float:
+	return float(_score_clip_pose_match_aligned(skel, clip).get("cost", INF))
 
 func _step_docking_warp(clip_len: float) -> bool:
 	if not _dock_active or not has_dock_target:
@@ -1033,6 +1087,7 @@ func _commit_state_transition(from_state: String, choice: Dictionary, already_bl
 	_dock_active = (str(to_gen.get("kind", "")) == "docking" and has_dock_target)
 	if _dock_active:
 		_dock_start_xf = global_transform
+	last_pose_match_yaw = NAN
 	if str(to_gen.get("kind", "")) == "pose_matching":
 		var pm_clips: Array = to_gen.get("clips", [])
 		if pm_clips.size() >= 2:
@@ -1040,6 +1095,7 @@ func _commit_state_transition(from_state: String, choice: Dictionary, already_bl
 			var in_rag: bool = phys_o != null and is_instance_valid(phys_o.get("anchor"))
 			var use_angle: bool = in_rag or pm_clips.size() > 2 or bool(to_gen.get("params", {}).get("angle_match", false))
 			var chosen_clip := ""
+			var best_yaw := NAN
 			last_pose_match_costs.clear()
 			if use_angle and has_node("Model"):
 				var skels := $Model.find_children("*", "Skeleton3D", true, false)
@@ -1052,11 +1108,13 @@ func _commit_state_transition(from_state: String, choice: Dictionary, already_bl
 						var anim_c: Animation = clip_pool.get(cn, null)
 						if anim_c == null and is_instance_valid(ap_pm) and ap_pm.has_animation(cn):
 							anim_c = ap_pm.get_animation(cn)
-						var cost := _score_clip_pose_match(skel_pm, anim_c)
+						var scored: Dictionary = _score_clip_pose_match_aligned(skel_pm, anim_c)
+						var cost := float(scored.get("cost", INF))
 						last_pose_match_costs[cn] = cost
 						if cost < best_cost:
 							best_cost = cost
 							chosen_clip = cn
+							best_yaw = float(scored.get("yaw", NAN))
 			if chosen_clip == "":
 				var face_up := false
 				if in_rag:
@@ -1065,6 +1123,7 @@ func _commit_state_transition(from_state: String, choice: Dictionary, already_bl
 					face_up = true
 				chosen_clip = str(pm_clips[1] if face_up else pm_clips[0])
 			last_pose_match_clip = chosen_clip
+			last_pose_match_yaw = best_yaw
 			if clip_pool.has(chosen_clip):
 				_apply_clip_overridden_safe({to_state: chosen_clip})
 	if already_blended:

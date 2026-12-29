@@ -2463,7 +2463,7 @@ func describe(id: String, args: Dictionary) -> String:
 		"event": return "이벤트 · " + args.id
 		"bind": return args.slot + "  ·  " + args.clip
 		"character": return args.asset + " 배치"
-		"rig": return "물리 리그 연결 · " + args.sha256.left(10)
+		"rig": return "물리 리그 연결 · " + (str(args.ragdoll) if args.has("ragdoll") else str(args.sha256).left(10))
 		"section": return args.id + " 배치"
 		"speed": return "%.2f m/s" % args.value
 		"input": return args.key + (" 누르기" if args.down else " 떼기")
@@ -2623,7 +2623,7 @@ func apply_step(id: String, args: Dictionary, export_file := false) -> bool:
 			if not args.asset in Builder.catalog(): failure = "등록되지 않은 에셋입니다."
 			elif not builder.add_actor(world, args.asset): failure = builder.error
 		"rig":
-			if not builder.attach_rig(args.sha256): failure = builder.error
+			if not builder.attach_rig(str(args.get("ragdoll", args.get("sha256", "")))): failure = builder.error
 		"bind":
 			if not builder.manifest.clips.has(args.clip): failure = "선택한 클립이 없습니다."
 			elif not builder.bind_motion(args.slot, args.clip): failure = builder.error
@@ -3099,7 +3099,7 @@ func add_scene_character(preset_file: String, offset := Vector3.ZERO, yaw_deg :=
 					if is_instance_valid(cb.actor):
 						cb.actor.run_speed = float(sargs.value)
 				"rig":
-					step_ok = cb.attach_rig(str(sargs.sha256))
+					step_ok = cb.attach_rig(str(sargs.get("ragdoll", sargs.get("sha256", ""))))
 			if not step_ok:
 				if is_instance_valid(cb.actor):
 					cb.actor.free()

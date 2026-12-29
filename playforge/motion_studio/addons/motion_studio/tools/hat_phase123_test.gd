@@ -413,6 +413,9 @@ func run() -> void:
 	# Check N-clip pose matcher picks lowest-error clip among 3+ candidates
 	var skel_pm: Skeleton3D = actor.get_node(studio.builder.skeleton_path)
 	var ap_pm: AnimationPlayer = actor.get_node("AnimationPlayer")
+	ap_pm.play("Idle")
+	ap_pm.seek(0.0, true)
+	ap_pm.pause()
 	var c_idle: float = actor._score_clip_pose_match(skel_pm, ap_pm.get_animation("Idle"))
 	var c_kick: float = actor._score_clip_pose_match(skel_pm, ap_pm.get_animation("MeleeKick0"))
 	var c_roll: float = actor._score_clip_pose_match(skel_pm, ap_pm.get_animation("RunDiveRoll"))

@@ -41,7 +41,11 @@ var style := {
 static func valid(id: String,args: Dictionary) -> bool:
 	if not TITLES.has(id): return false
 	match id:
-		"rig": return args.size()==1 and args.get("sha256") is String and args.sha256.length()==64 and args.sha256.is_valid_hex_number(false)
+		"rig":
+			if args.size() != 1: return false
+			if args.has("ragdoll"):
+				return args.get("ragdoll") is String and args.ragdoll.is_valid_filename() and args.ragdoll.length() <= 100
+			return args.get("sha256") is String and args.sha256.length()==64 and args.sha256.is_valid_hex_number(false)
 		"section": return args.size()==1 and args.get("id") is String and args.id.length()<=200 and args.id.count("/")==1 and args.id.split("/")[0].is_valid_filename() and args.id.split("/")[1].is_valid_filename()
 		"character": return args.size()==1 and args.get("asset") is String and args.asset.is_valid_filename() and args.asset.length()<=100
 		"graph": return preload("res://addons/motion_studio/runtime/motion_graph.gd").valid_edit(args)

@@ -42,7 +42,7 @@ func parameters() -> Dictionary:
 func motion_sensors() -> Array:
 	if not uses_physics(): return []
 	var sensors := ["takeoff","descending","low_ledge","high_ledge","roll","sprint","crouch","sneak","walkback","walkleft","walkright","runback","runleft","runright"]
-	if physics_asset: sensors.append_array(["collapse","rise_front","rise_back","release_air","off_balance"])
+	if physics_asset: sensors.append_array(["collapse","rise_front","rise_back","rise_left","rise_right","rise_ground","release_air","off_balance"])
 	return sensors
 
 func controls_hint() -> String:
@@ -61,7 +61,7 @@ func start():
 		return
 	walking = false
 	crouched = false
-	first_person = false
+	first_person = bool(graph.get("first_person", false))
 	face_view = true
 	shoulder = 1.0
 	since_crouch = 1.0
@@ -268,9 +268,14 @@ func _physics_process(dt):
 			set_variable("BalanceError", bal_err.length())
 		if toggle or jump_requested:
 			recover_hit = get_world_3d().direct_space_state.intersect_ray(PhysicsRayQueryParameters3D.create(pivot,pivot-Vector3.UP*float(options.recovery),1))
-			var face_up := (physical.anchor.global_basis*physical.face_axis).y>0
+			var face_y := (physical.anchor.global_basis * physical.face_axis).y
+			var right_y := (physical.anchor.global_basis * physical.right_axis).y
+			var face_up := face_y > 0.0
 			facts["sensor:rise_back"] = not recover_hit.is_empty() and face_up
 			facts["sensor:rise_front"] = not recover_hit.is_empty() and not face_up
+			facts["sensor:rise_left"] = not recover_hit.is_empty() and absf(right_y) > absf(face_y) and right_y > 0.0
+			facts["sensor:rise_right"] = not recover_hit.is_empty() and absf(right_y) > absf(face_y) and right_y <= 0.0
+			facts["sensor:rise_ground"] = not recover_hit.is_empty()
 			facts["sensor:release_air"] = recover_hit.is_empty()
 	for id in flags: facts["flag:"+id] = flags[id]
 	for id in variables: facts["var:"+id] = variables[id]
@@ -291,9 +296,10 @@ func _physics_process(dt):
 	var accel: float = props.get("gravity",gravity)
 	if rag and mode!="ragdoll":
 		velocity = physical.anchor.linear_velocity
-		var rec_yaw: float = physical.compute_recovery_yaw()
+		var rec_yaw: float = last_pose_match_yaw if is_finite(last_pose_match_yaw) else physical.compute_recovery_yaw()
 		if is_finite(rec_yaw):
 			rotation.y = rec_yaw
+			heading = rec_yaw
 		if recover_hit:
 			global_position = recover_hit.position+Vector3.UP*0.001
 			velocity = Vector3.ZERO
@@ -304,6 +310,8 @@ func _physics_process(dt):
 				global_position = Vector3(global_position.x, float(ghit.position.y) + 0.001, global_position.z)
 			if mode in ["motion", "once"]:
 				velocity = Vector3.ZERO
+		if is_instance_valid(physical.skeleton):
+			physical.sync()
 		if is_instance_valid(modifier) and modifier.has_method("begin_pose_blend") and is_instance_valid(physical.skeleton):
 			var blend_sec := float(graph.nodes[state].get("generator", {}).get("params", {}).get("blend_sec", 0.30))
 			modifier.begin_pose_blend(physical.skeleton, blend_sec)
@@ -349,6 +357,7 @@ func _physics_process(dt):
 		velocity = Vector3.ZERO
 	else:
 		if mode=="roll": heading = atan2(-action_dir.x,-action_dir.z)
+		elif mode=="recover": heading = rotation.y
 		elif strafe: heading = orbit
 		elif moving: heading = atan2(-dir.x,-dir.z)
 		else: heading = rotation.y

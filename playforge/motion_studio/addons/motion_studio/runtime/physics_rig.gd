@@ -6,6 +6,7 @@ var anchor_idx := -1
 var sim_order: Array[int] = []
 var intermediate_bones: Array[int] = []
 var face_axis: Vector3
+var right_axis: Vector3 = Vector3.RIGHT
 var origin_height: float
 var gravity_resume := {}
 var _base_gravity_scales := {}
@@ -44,6 +45,11 @@ func load_profile_dict(raw_data: Dictionary) -> String:
 	source = data
 	slots = source.bodies.keys().filter(func(id): return source.bodies[id].simulated)
 	face_axis = Profile.vector(source.face_axis).normalized()
+	var anc_spec: Dictionary = source.bodies.get(source.anchor, {})
+	if anc_spec.has("rest"):
+		right_axis = (Profile.pose(anc_spec.rest).basis.orthonormalized().inverse() * Vector3.RIGHT).normalized()
+	else:
+		right_axis = Vector3.RIGHT
 	origin_height = Profile.vector(source.bodies[source.origin].rest).y
 	_joint_by_child.clear()
 	for j in source.get("joints", []):
@@ -315,8 +321,8 @@ func compute_recovery_yaw() -> float:
 	if chord.length_squared() < 0.01:
 		return NAN
 	chord = chord.normalized()
-	var face_up: bool = (anchor.global_basis * face_axis).y >= 0.0
-	var dir := -chord if face_up else chord
+	var face_up_y: float = (anchor.global_basis * face_axis).y
+	var dir := -chord if face_up_y > 0.35 else chord
 	return atan2(-dir.x, -dir.z)
 
 func _find_foot_body_key(side: String, explicit_key: String) -> String:
