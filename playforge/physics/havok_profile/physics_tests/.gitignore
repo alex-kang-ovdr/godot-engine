@@ -23,3 +23,12 @@ android/app/build/
 android/local.properties
 *.apk
 *.keystore
+
+# Microbenchmark & Fast Anything local caches/builds
+.fast-anything/
+microbench/build/
+microbench/fa_python_bench/.fast-anything/
+microbench/fa_python_bench/data/
+microbench/fa_cpp_bench/.fast-anything/
+microbench/fa_cpp_bench/*.obj
+microbench/fa_cpp_bench/*.exe
