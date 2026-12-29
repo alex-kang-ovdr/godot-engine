@@ -10,7 +10,10 @@
     "knockback",
     "die",
     "slash",
-    "stab"
+    "stab",
+    "launcher",
+    "airattack",
+    "airslam"
   ],
   "parkour": [
     "vault",

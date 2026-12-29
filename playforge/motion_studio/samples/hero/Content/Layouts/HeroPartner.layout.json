@@ -1,0 +1,220 @@
+{
+  "format": "MotionGraph",
+  "graphId": "st_hero_partner",
+  "kind": "Layout",
+  "nodes": {
+    "AirAttack": {
+      "x": 1300,
+      "y": 560
+    },
+    "AirChase": {
+      "x": 1080,
+      "y": 560
+    },
+    "AirJuggled": {
+      "x": 1080,
+      "y": 870
+    },
+    "AirLauncher": {
+      "x": 860,
+      "y": 560
+    },
+    "AirSlam": {
+      "x": 1520,
+      "y": 560
+    },
+    "ClimbHang": {
+      "x": 1180,
+      "y": 200
+    },
+    "ClimbJumpUp": {
+      "x": 960,
+      "y": 200
+    },
+    "ClimbUp": {
+      "x": 1400,
+      "y": 200
+    },
+    "DropDown": {
+      "x": 1180,
+      "y": 320
+    },
+    "Falling": {
+      "x": 500,
+      "y": 520
+    },
+    "HitStaggerLight": {
+      "x": 860,
+      "y": 740
+    },
+    "Idle": {
+      "x": 80,
+      "y": 180
+    },
+    "IdleSword": {
+      "x": 80,
+      "y": 790
+    },
+    "IdleToRun": {
+      "x": 290,
+      "y": 220
+    },
+    "IdleToWalk": {
+      "x": 290,
+      "y": 80
+    },
+    "InCover": {
+      "x": 1180,
+      "y": 520
+    },
+    "InCoverWalk": {
+      "x": 1400,
+      "y": 520
+    },
+    "IntoCover": {
+      "x": 960,
+      "y": 520
+    },
+    "JumpSpot": {
+      "x": 80,
+      "y": 520
+    },
+    "LandHard": {
+      "x": 1520,
+      "y": 690
+    },
+    "LandRun": {
+      "x": 500,
+      "y": 650
+    },
+    "LandStop": {
+      "x": 290,
+      "y": 650
+    },
+    "Leap": {
+      "x": 1400,
+      "y": 80
+    },
+    "MeleeKick": {
+      "x": 860,
+      "y": 120
+    },
+    "MeleeKick0": {
+      "x": 860,
+      "y": 220
+    },
+    "MeleeKick180": {
+      "x": 1220,
+      "y": 220
+    },
+    "MeleeKick270": {
+      "x": 1400,
+      "y": 220
+    },
+    "MeleeKick90": {
+      "x": 1040,
+      "y": 220
+    },
+    "NMStagger": {
+      "x": 1080,
+      "y": 740
+    },
+    "OutOfCover": {
+      "x": 1180,
+      "y": 650
+    },
+    "Ragdoll": {
+      "x": 1300,
+      "y": 870
+    },
+    "Recover": {
+      "x": 1520,
+      "y": 870
+    },
+    "Run": {
+      "x": 500,
+      "y": 220
+    },
+    "RunJump": {
+      "x": 290,
+      "y": 520
+    },
+    "SpeedBlend": {
+      "x": 500,
+      "y": 10
+    },
+    "Strafe": {
+      "x": 500,
+      "y": 360
+    },
+    "StrafeBack": {
+      "x": 720,
+      "y": 480
+    },
+    "StrafeForward": {
+      "x": 720,
+      "y": 360
+    },
+    "StrafeLeft": {
+      "x": 940,
+      "y": 480
+    },
+    "StrafeRight": {
+      "x": 940,
+      "y": 360
+    },
+    "SwordAttack": {
+      "x": 720,
+      "y": 790
+    },
+    "SwordAttack180": {
+      "x": 640,
+      "y": 500
+    },
+    "SwordAttack270": {
+      "x": 1160,
+      "y": 790
+    },
+    "SwordAttack90": {
+      "x": 940,
+      "y": 790
+    },
+    "SwordDraw": {
+      "x": 290,
+      "y": 790
+    },
+    "SwordExtend": {
+      "x": 860,
+      "y": 340
+    },
+    "SwordExtend0": {
+      "x": 860,
+      "y": 440
+    },
+    "SwordExtend01": {
+      "x": 1040,
+      "y": 440
+    },
+    "SwordExtend02": {
+      "x": 1220,
+      "y": 440
+    },
+    "SwordSheath": {
+      "x": 500,
+      "y": 790
+    },
+    "Turn180": {
+      "x": 720,
+      "y": 220
+    },
+    "VaultWall": {
+      "x": 960,
+      "y": 80
+    },
+    "Walk": {
+      "x": 500,
+      "y": 80
+    }
+  },
+  "version": 1
+}

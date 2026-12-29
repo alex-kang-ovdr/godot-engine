@@ -1,0 +1,67 @@
+{
+  "kind": "Modifiers",
+  "modifiers": {
+    "nm_balance_hero": {
+      "alpha": 1,
+      "enabled": true,
+      "name": "Hero Active Balance",
+      "parameters": {
+        "damping": 6.5,
+        "footDrag": 2.4,
+        "gravityComp": 0.78,
+        "maxTorque": 70,
+        "stiffness": 58,
+        "supportDamping": 92,
+        "supportStiffness": 760,
+        "uprightTorque": 110
+      },
+      "rootBone": "Pelvis",
+      "states": [
+        "NMStagger"
+      ],
+      "type": "NM.ActiveBalance",
+      "version": 1
+    },
+    "nm_drive_hero": {
+      "alpha": 1,
+      "enabled": true,
+      "name": "Hero Powered Drive",
+      "parameters": {
+        "damping": 4.2,
+        "gravityComp": 0.45,
+        "maxTorque": 32,
+        "stiffness": 24
+      },
+      "rootBone": "Pelvis",
+      "states": [
+        "Ragdoll",
+        "AirJuggled"
+      ],
+      "type": "NM.PoweredDrive",
+      "version": 1
+    },
+    "nm_protect_hero": {
+      "alpha": 1,
+      "enabled": true,
+      "name": "Hero Ragdoll Protect",
+      "parameters": {
+        "damping": 3.2,
+        "fallSpeed": 120,
+        "maxTorque": 24,
+        "stiffness": 45
+      },
+      "rootBone": "Ribcage",
+      "states": [
+        "Ragdoll"
+      ],
+      "type": "NM.Protect",
+      "version": 1
+    }
+  },
+  "order": [
+    "nm_balance_hero",
+    "nm_drive_hero",
+    "nm_protect_hero"
+  ],
+  "version": 6
+}

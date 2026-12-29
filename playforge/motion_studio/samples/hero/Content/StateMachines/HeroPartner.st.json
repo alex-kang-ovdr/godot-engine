@@ -1,0 +1,2116 @@
+{
+  "format": "MotionGraph",
+  "id": "st_hero_partner",
+  "initial": "Idle",
+  "inputs": {
+    "AirComboCount": "int",
+    "Airborne": "bool",
+    "AttackDirection": "int",
+    "AutoRecover": "bool",
+    "CoverCrouched": "bool",
+    "FallenDir": "int",
+    "HP": "float",
+    "HandIkOn": "bool",
+    "HandIkWeight": "float",
+    "HitReactionDir": "float",
+    "IsRightFootForward": "bool",
+    "JuggleCount": "int",
+    "LastGetUpDir": "int",
+    "LaunchChainReady": "bool",
+    "LookPitch": "float",
+    "LookYaw": "float",
+    "RagdollSettleTime": "float",
+    "SpeedMode": "int",
+    "WalkDirection": "float",
+    "WalkSpeed": "float",
+    "WeaponDrawn": "bool",
+    "WeaponType": "int"
+  },
+  "kind": "ST",
+  "name": "Hero Partner",
+  "returnPrevEvent": "ReturnPrev",
+  "script": {
+    "enabled": true,
+    "path": "res://scripts/hero_behavior.gd"
+  },
+  "states": {
+    "AirAttack": {
+      "group": "AerialCombat",
+      "mode": "once",
+      "name": "Air Attack Slash",
+      "physics": {
+        "gravity": 2.4,
+        "launch": 0,
+        "mode": "once",
+        "speed": 1.8
+      },
+      "playback": {
+        "clip_speed": 1.05,
+        "launch": 0,
+        "loop": false,
+        "speed": -1
+      },
+      "scriptHooks": {
+        "on_activate": "on_activate",
+        "on_pre_update": "on_pre_update"
+      },
+      "tags": [
+        "airborne",
+        "vulnerable"
+      ]
+    },
+    "AirChase": {
+      "group": "AerialCombat",
+      "mode": "launch",
+      "name": "Air Chase Launch",
+      "physics": {
+        "gravity": 9.8,
+        "launch": 6.4,
+        "mode": "launch",
+        "speed": 2
+      },
+      "playback": {
+        "clip_speed": 1.15,
+        "launch": 0,
+        "loop": false,
+        "speed": -1
+      },
+      "scriptHooks": {
+        "on_activate": "on_activate",
+        "on_pre_update": "on_pre_update"
+      },
+      "tags": [
+        "airborne",
+        "vulnerable"
+      ]
+    },
+    "AirJuggled": {
+      "group": "HitPhysics",
+      "mode": "ragdoll",
+      "name": "AirJuggled",
+      "physics": {
+        "damping": 0.65,
+        "drive": 0.35,
+        "friction": 0.55,
+        "gravity": 9.2,
+        "launch": 0,
+        "mode": "ragdoll",
+        "speed": 0
+      },
+      "playback": {
+        "launch": 0,
+        "loop": true,
+        "speed": -1
+      },
+      "scriptHooks": {
+        "on_activate": "on_activate",
+        "on_pre_update": "on_pre_update"
+      }
+    },
+    "AirLauncher": {
+      "group": "Combat",
+      "mode": "once",
+      "name": "Air Launcher",
+      "physics": {
+        "gravity": 9.8,
+        "launch": 0,
+        "mode": "once",
+        "speed": 0.4
+      },
+      "playback": {
+        "clip_speed": 1,
+        "launch": 0,
+        "loop": false,
+        "speed": -1
+      },
+      "scriptHooks": {
+        "on_activate": "on_activate",
+        "on_pre_update": "on_pre_update"
+      },
+      "tags": [
+        "melee_host",
+        "vulnerable"
+      ]
+    },
+    "AirSlam": {
+      "group": "AerialCombat",
+      "mode": "once",
+      "name": "Air Slam Cleave",
+      "physics": {
+        "gravity": 16.5,
+        "launch": 0,
+        "mode": "once",
+        "speed": 1.2
+      },
+      "playback": {
+        "clip_speed": 1,
+        "launch": 0,
+        "loop": false,
+        "speed": -1
+      },
+      "scriptHooks": {
+        "on_activate": "on_activate",
+        "on_pre_update": "on_pre_update"
+      },
+      "tags": [
+        "airborne",
+        "vulnerable"
+      ]
+    },
+    "ClimbHang": {
+      "group": "Parkour",
+      "mode": "motion",
+      "name": "Hanging Ledge",
+      "physics": {
+        "gravity": 9.8,
+        "launch": 0,
+        "mode": "motion",
+        "speed": 0
+      },
+      "playback": {
+        "launch": 0,
+        "loop": true,
+        "speed": -1
+      },
+      "tags": [
+        "vulnerable"
+      ]
+    },
+    "ClimbJumpUp": {
+      "group": "Parkour",
+      "mode": "once",
+      "name": "Climb Jump Up",
+      "physics": {
+        "gravity": 9.8,
+        "launch": 3,
+        "mode": "once",
+        "speed": 0
+      },
+      "playback": {
+        "launch": 0,
+        "loop": false,
+        "speed": -1
+      },
+      "scriptHooks": {
+        "on_activate": "on_activate_climb"
+      },
+      "tags": [
+        "vulnerable"
+      ]
+    },
+    "ClimbUp": {
+      "group": "Parkour",
+      "mode": "once",
+      "name": "Climb Up",
+      "physics": {
+        "gravity": 9.8,
+        "launch": 0,
+        "mode": "once",
+        "speed": 0
+      },
+      "playback": {
+        "launch": 0,
+        "loop": false,
+        "speed": -1
+      },
+      "tags": [
+        "vulnerable"
+      ]
+    },
+    "DropDown": {
+      "group": "Parkour",
+      "mode": "once",
+      "name": "Drop Down",
+      "physics": {
+        "gravity": 9.8,
+        "launch": 0,
+        "mode": "once",
+        "speed": 0
+      },
+      "playback": {
+        "launch": 0,
+        "loop": false,
+        "speed": -1
+      },
+      "tags": [
+        "vulnerable"
+      ]
+    },
+    "Falling": {
+      "group": "Jump",
+      "mode": "fall",
+      "name": "Falling",
+      "physics": {
+        "gravity": 9.8,
+        "launch": 0,
+        "mode": "fall",
+        "speed": 2.2
+      },
+      "playback": {
+        "launch": 0,
+        "loop": true,
+        "speed": -1
+      },
+      "scriptHooks": {
+        "on_activate": "on_activate_falling"
+      },
+      "tags": [
+        "airborne",
+        "vulnerable"
+      ]
+    },
+    "HitStaggerLight": {
+      "group": "HitPhysics",
+      "mode": "once",
+      "name": "Hit Stagger Light",
+      "physics": {
+        "gravity": 9.8,
+        "launch": 0,
+        "mode": "once",
+        "speed": 0
+      },
+      "playback": {
+        "clip_speed": 1.45,
+        "launch": 0,
+        "loop": false,
+        "speed": -1
+      },
+      "scriptHooks": {
+        "on_activate": "on_activate",
+        "on_pre_update": "on_pre_update"
+      },
+      "tags": [
+        "vulnerable"
+      ]
+    },
+    "Idle": {
+      "group": "Locomotion",
+      "layer": {
+        "additive": false,
+        "bone": "Ribcage",
+        "clip": "IdleSword",
+        "exclude_bones": [
+          "Neck1"
+        ],
+        "weight": 0,
+        "weight_var": "WeaponDrawn"
+      },
+      "mode": "motion",
+      "name": "Idle",
+      "physics": {
+        "gravity": 9.8,
+        "launch": 0,
+        "mode": "motion",
+        "speed": 0
+      },
+      "playback": {
+        "launch": 0,
+        "loop": true,
+        "speed": -1
+      },
+      "scriptHooks": {
+        "on_activate": "on_activate_idle",
+        "on_pre_update": "on_update_idle"
+      },
+      "tags": [
+        "ground_action",
+        "vulnerable"
+      ]
+    },
+    "IdleSword": {
+      "group": "WeaponLayer",
+      "mode": "motion",
+      "name": "Idle Sword Pose",
+      "physics": {
+        "gravity": 9.8,
+        "launch": 0,
+        "mode": "motion",
+        "speed": 0
+      },
+      "playback": {
+        "launch": 0,
+        "loop": true,
+        "speed": -1
+      },
+      "scriptHooks": {
+        "on_activate": "on_activate",
+        "on_pre_update": "on_pre_update"
+      },
+      "tags": [
+        "ground_action",
+        "vulnerable"
+      ]
+    },
+    "IdleToRun": {
+      "group": "Locomotion",
+      "mode": "once",
+      "name": "Idle to Run",
+      "physics": {
+        "gravity": 9.8,
+        "launch": 0,
+        "mode": "once",
+        "speed": 3.8
+      },
+      "playback": {
+        "launch": 0,
+        "loop": false,
+        "speed": -1
+      },
+      "tags": [
+        "ground_action",
+        "vulnerable"
+      ]
+    },
+    "IdleToWalk": {
+      "group": "Locomotion",
+      "mode": "once",
+      "name": "Idle to Walk",
+      "physics": {
+        "gravity": 9.8,
+        "launch": 0,
+        "mode": "once",
+        "speed": 1.5
+      },
+      "playback": {
+        "launch": 0,
+        "loop": false,
+        "speed": -1
+      },
+      "tags": [
+        "ground_action",
+        "vulnerable"
+      ]
+    },
+    "InCover": {
+      "blend": {
+        "clips": [
+          "InCover",
+          "InCoverWalk"
+        ],
+        "max_x": 2.5,
+        "min_x": 0,
+        "mode": "var_1d",
+        "param_x": "WalkSpeed"
+      },
+      "group": "Cover",
+      "mode": "motion",
+      "name": "In Cover (Blend)",
+      "physics": {
+        "gravity": 9.8,
+        "launch": 0,
+        "mode": "motion",
+        "speed": 0
+      },
+      "playback": {
+        "launch": 0,
+        "loop": true,
+        "speed": -1
+      },
+      "scriptHooks": {
+        "on_deactivate": "on_deactivate_cover",
+        "on_pre_update": "on_update_in_cover"
+      },
+      "tags": [
+        "vulnerable"
+      ]
+    },
+    "InCoverWalk": {
+      "group": "Cover",
+      "mode": "motion",
+      "name": "Cover Walk Clip",
+      "physics": {
+        "gravity": 9.8,
+        "launch": 0,
+        "mode": "motion",
+        "speed": 1.4
+      },
+      "playback": {
+        "launch": 0,
+        "loop": true,
+        "speed": -1
+      },
+      "tags": [
+        "vulnerable"
+      ]
+    },
+    "IntoCover": {
+      "enterEvent": "IntoCover",
+      "group": "Cover",
+      "mode": "once",
+      "name": "Into Cover",
+      "physics": {
+        "gravity": 9.8,
+        "launch": 0,
+        "mode": "once",
+        "speed": 0
+      },
+      "playback": {
+        "launch": 0,
+        "loop": false,
+        "speed": -1
+      },
+      "scriptHooks": {
+        "on_activate": "on_activate_cover"
+      },
+      "tags": [
+        "vulnerable"
+      ]
+    },
+    "JumpSpot": {
+      "group": "Jump",
+      "mode": "launch",
+      "name": "Jump On Spot",
+      "physics": {
+        "gravity": 9.8,
+        "launch": 5.6,
+        "mode": "launch",
+        "speed": 0
+      },
+      "playback": {
+        "launch": 0,
+        "loop": false,
+        "speed": -1
+      },
+      "tags": [
+        "airborne",
+        "vulnerable"
+      ]
+    },
+    "LandHard": {
+      "group": "AerialCombat",
+      "mode": "once",
+      "name": "Land Hard",
+      "physics": {
+        "gravity": 9.8,
+        "launch": 0,
+        "mode": "once",
+        "speed": 0
+      },
+      "playback": {
+        "clip_speed": 1.15,
+        "launch": 0,
+        "loop": false,
+        "speed": -1
+      },
+      "scriptHooks": {
+        "on_activate": "on_activate",
+        "on_pre_update": "on_pre_update"
+      },
+      "tags": [
+        "ground_action",
+        "vulnerable"
+      ]
+    },
+    "LandRun": {
+      "group": "Jump",
+      "mode": "once",
+      "name": "Land Run",
+      "physics": {
+        "gravity": 9.8,
+        "launch": 0,
+        "mode": "once",
+        "speed": 3.6
+      },
+      "playback": {
+        "launch": 0,
+        "loop": false,
+        "speed": -1
+      },
+      "scriptHooks": {
+        "on_activate": "on_activate",
+        "on_pre_update": "on_pre_update"
+      },
+      "tags": [
+        "ground_action",
+        "vulnerable"
+      ]
+    },
+    "LandStop": {
+      "group": "Jump",
+      "mode": "once",
+      "name": "Land Stop",
+      "physics": {
+        "gravity": 9.8,
+        "launch": 0,
+        "mode": "once",
+        "speed": 0
+      },
+      "playback": {
+        "launch": 0,
+        "loop": false,
+        "speed": -1
+      },
+      "scriptHooks": {
+        "on_activate": "on_activate",
+        "on_pre_update": "on_pre_update"
+      },
+      "tags": [
+        "ground_action",
+        "vulnerable"
+      ]
+    },
+    "Leap": {
+      "group": "Parkour",
+      "mode": "once",
+      "name": "Leap Roll",
+      "physics": {
+        "gravity": 9.8,
+        "launch": 3.2,
+        "mode": "once",
+        "speed": 5.2
+      },
+      "playback": {
+        "launch": 0,
+        "loop": false,
+        "speed": -1
+      },
+      "tags": [
+        "vulnerable"
+      ]
+    },
+    "MeleeKick": {
+      "group": "Combat",
+      "mode": "once",
+      "name": "Melee Kick (Sel)",
+      "physics": {
+        "gravity": 9.8,
+        "launch": 0,
+        "mode": "once",
+        "speed": 1.1
+      },
+      "playback": {
+        "clip_speed": 1,
+        "launch": 0,
+        "loop": false,
+        "speed": -1
+      },
+      "scriptHooks": {
+        "on_activate": "on_activate",
+        "on_pre_update": "on_pre_update"
+      },
+      "selector": {
+        "clips": [
+          "MeleeKick0",
+          "MeleeKick90",
+          "MeleeKick180",
+          "MeleeKick270"
+        ],
+        "var_id": "AttackDirection"
+      },
+      "tags": [
+        "melee_host",
+        "vulnerable"
+      ]
+    },
+    "MeleeKick0": {
+      "group": "Combat",
+      "mode": "once",
+      "name": "Kick 0",
+      "physics": {
+        "gravity": 9.8,
+        "launch": 0,
+        "mode": "once",
+        "speed": 1.1
+      },
+      "playback": {
+        "launch": 0,
+        "loop": false,
+        "speed": -1
+      }
+    },
+    "MeleeKick180": {
+      "group": "Combat",
+      "mode": "once",
+      "name": "Kick 180",
+      "physics": {
+        "gravity": 9.8,
+        "launch": 0,
+        "mode": "once",
+        "speed": 1.1
+      },
+      "playback": {
+        "launch": 0,
+        "loop": false,
+        "speed": -1
+      }
+    },
+    "MeleeKick270": {
+      "group": "Combat",
+      "mode": "once",
+      "name": "Kick 270",
+      "physics": {
+        "gravity": 9.8,
+        "launch": 0,
+        "mode": "once",
+        "speed": 1.1
+      },
+      "playback": {
+        "launch": 0,
+        "loop": false,
+        "speed": -1
+      }
+    },
+    "MeleeKick90": {
+      "group": "Combat",
+      "mode": "once",
+      "name": "Kick 90",
+      "physics": {
+        "gravity": 9.8,
+        "launch": 0,
+        "mode": "once",
+        "speed": 1.1
+      },
+      "playback": {
+        "launch": 0,
+        "loop": false,
+        "speed": -1
+      }
+    },
+    "NMStagger": {
+      "group": "HitPhysics",
+      "mode": "ragdoll",
+      "name": "NMStagger",
+      "physics": {
+        "damping": 2.4,
+        "drive": 0.85,
+        "friction": 0.92,
+        "gravity": 9.8,
+        "launch": 0,
+        "mode": "ragdoll",
+        "speed": 0
+      },
+      "playback": {
+        "launch": 0,
+        "loop": true,
+        "speed": -1
+      },
+      "scriptHooks": {
+        "on_activate": "on_activate",
+        "on_pre_update": "on_pre_update"
+      }
+    },
+    "OutOfCover": {
+      "exitEvent": "OutOfCover",
+      "group": "Cover",
+      "mode": "once",
+      "name": "Out Of Cover",
+      "physics": {
+        "gravity": 9.8,
+        "launch": 0,
+        "mode": "once",
+        "speed": 0
+      },
+      "playback": {
+        "launch": 0,
+        "loop": false,
+        "speed": -1
+      },
+      "scriptHooks": {
+        "on_activate": "on_deactivate_cover"
+      },
+      "tags": [
+        "vulnerable"
+      ]
+    },
+    "Ragdoll": {
+      "group": "HitPhysics",
+      "mode": "ragdoll",
+      "name": "Ragdoll",
+      "physics": {
+        "damping": 2.8,
+        "drive": 0.45,
+        "friction": 0.86,
+        "gravity": 9.8,
+        "launch": 0,
+        "mode": "ragdoll",
+        "speed": 0
+      },
+      "playback": {
+        "launch": 0,
+        "loop": true,
+        "speed": -1
+      },
+      "scriptHooks": {
+        "on_activate": "on_activate",
+        "on_pre_update": "on_pre_update"
+      }
+    },
+    "Recover": {
+      "generator": {
+        "clips": [
+          "Hero_GetUp_Front",
+          "Hero_GetUp_Back",
+          "Hero_GetUp_Left",
+          "Hero_GetUp_Right"
+        ],
+        "kind": "pose_matching",
+        "params": {
+          "angle_match": true,
+          "blend_sec": 0.28
+        }
+      },
+      "group": "HitPhysics",
+      "mode": "recover",
+      "name": "4-Way PoseMatch Recover",
+      "physics": {
+        "gravity": 9.8,
+        "launch": 0,
+        "mode": "recover",
+        "speed": 0
+      },
+      "playback": {
+        "launch": 0,
+        "loop": false,
+        "speed": -1
+      },
+      "scriptHooks": {
+        "on_activate": "on_activate",
+        "on_pre_update": "on_pre_update"
+      }
+    },
+    "Run": {
+      "group": "Locomotion",
+      "layer": {
+        "additive": false,
+        "bone": "Ribcage",
+        "clip": "IdleSword",
+        "exclude_bones": [
+          "Neck1"
+        ],
+        "weight": 0,
+        "weight_var": "WeaponDrawn"
+      },
+      "name": "Running",
+      "playback": {
+        "launch": 0,
+        "loop": true,
+        "speed": -1
+      },
+      "scriptHooks": {
+        "on_generate": "on_generate_locomotion",
+        "on_pre_update": "on_update_running"
+      },
+      "tags": [
+        "ground_action",
+        "vulnerable"
+      ],
+      "triggers": [
+        {
+          "acyclic": false,
+          "event": "FootDown",
+          "relative_to_end": false,
+          "time": 0.16
+        },
+        {
+          "acyclic": false,
+          "event": "FootDown",
+          "relative_to_end": false,
+          "time": 0.48
+        }
+      ]
+    },
+    "RunJump": {
+      "group": "Jump",
+      "mode": "launch",
+      "name": "Run Jump",
+      "physics": {
+        "gravity": 9.8,
+        "launch": 5.8,
+        "mode": "launch",
+        "speed": 4.6
+      },
+      "playback": {
+        "launch": 0,
+        "loop": false,
+        "speed": -1
+      },
+      "tags": [
+        "airborne",
+        "vulnerable"
+      ]
+    },
+    "SpeedBlend": {
+      "blend": {
+        "clips": [
+          "Idle",
+          "Walk",
+          "Run"
+        ],
+        "max_x": 6,
+        "min_x": 0,
+        "mode": "var_1d",
+        "param_x": "WalkSpeed"
+      },
+      "group": "Locomotion",
+      "layer": {
+        "additive": false,
+        "bone": "Ribcage",
+        "clip": "IdleSword",
+        "exclude_bones": [
+          "Neck1"
+        ],
+        "weight": 0,
+        "weight_var": "WeaponDrawn"
+      },
+      "mode": "motion",
+      "name": "Locomotion Blend (1D)",
+      "physics": {
+        "gravity": 9.8,
+        "launch": 0,
+        "mode": "motion",
+        "speed": 0
+      },
+      "playback": {
+        "launch": 0,
+        "loop": true,
+        "speed": -1
+      },
+      "scriptHooks": {
+        "on_generate": "on_generate_locomotion",
+        "on_pre_update": "on_update_locomotion"
+      },
+      "tags": [
+        "ground_action",
+        "vulnerable"
+      ]
+    },
+    "Strafe": {
+      "blend": {
+        "clips": [
+          "StrafeForward",
+          "StrafeRight",
+          "StrafeBack",
+          "StrafeLeft"
+        ],
+        "mode": "direction"
+      },
+      "group": "Locomotion",
+      "name": "Strafe (2D Blend)",
+      "playback": {
+        "launch": 0,
+        "loop": true,
+        "speed": -1
+      },
+      "scriptHooks": {
+        "on_pre_update": "on_update_strafing"
+      },
+      "tags": [
+        "ground_action",
+        "vulnerable"
+      ]
+    },
+    "StrafeBack": {
+      "group": "Locomotion",
+      "name": "Strafe Back Clip",
+      "playback": {
+        "launch": 0,
+        "loop": true,
+        "speed": -1
+      },
+      "tags": [
+        "ground_action",
+        "vulnerable"
+      ]
+    },
+    "StrafeForward": {
+      "group": "Locomotion",
+      "name": "Strafe Fwd Clip",
+      "playback": {
+        "launch": 0,
+        "loop": true,
+        "speed": -1
+      },
+      "tags": [
+        "ground_action",
+        "vulnerable"
+      ]
+    },
+    "StrafeLeft": {
+      "group": "Locomotion",
+      "name": "Strafe Left Clip",
+      "playback": {
+        "launch": 0,
+        "loop": true,
+        "speed": -1
+      },
+      "tags": [
+        "ground_action",
+        "vulnerable"
+      ]
+    },
+    "StrafeRight": {
+      "group": "Locomotion",
+      "name": "Strafe Right Clip",
+      "playback": {
+        "launch": 0,
+        "loop": true,
+        "speed": -1
+      },
+      "tags": [
+        "ground_action",
+        "vulnerable"
+      ]
+    },
+    "SwordAttack": {
+      "group": "WeaponLayer",
+      "mode": "once",
+      "name": "Sword Attack (Sel)",
+      "physics": {
+        "gravity": 9.8,
+        "launch": 0,
+        "mode": "once",
+        "speed": 0.6
+      },
+      "playback": {
+        "launch": 0,
+        "loop": false,
+        "speed": -1
+      },
+      "scriptHooks": {
+        "on_activate": "on_activate_attack",
+        "on_pre_update": "on_pre_update"
+      },
+      "selector": {
+        "clips": [
+          "SwordAttack",
+          "SwordAttack90",
+          "SwordAttack180",
+          "SwordAttack270"
+        ],
+        "var_id": "AttackDirection"
+      },
+      "tags": [
+        "melee_host",
+        "vulnerable"
+      ]
+    },
+    "SwordAttack180": {
+      "group": "WeaponLayer",
+      "mode": "once",
+      "name": "Attack Back Clip",
+      "physics": {
+        "gravity": 9.8,
+        "launch": 0,
+        "mode": "once",
+        "speed": 0.5
+      },
+      "playback": {
+        "launch": 0,
+        "loop": false,
+        "speed": -1
+      }
+    },
+    "SwordAttack270": {
+      "group": "WeaponLayer",
+      "mode": "once",
+      "name": "Attack Left Clip",
+      "physics": {
+        "gravity": 9.8,
+        "launch": 0,
+        "mode": "once",
+        "speed": 0.5
+      },
+      "playback": {
+        "launch": 0,
+        "loop": false,
+        "speed": -1
+      }
+    },
+    "SwordAttack90": {
+      "group": "WeaponLayer",
+      "mode": "once",
+      "name": "Attack Right Clip",
+      "physics": {
+        "gravity": 9.8,
+        "launch": 0,
+        "mode": "once",
+        "speed": 0.5
+      },
+      "playback": {
+        "launch": 0,
+        "loop": false,
+        "speed": -1
+      }
+    },
+    "SwordDraw": {
+      "enterEvent": "WeaponToggle",
+      "exitEvent": "SwordDrawn",
+      "group": "WeaponLayer",
+      "mode": "once",
+      "name": "Draw Sword",
+      "onEnterSet": {
+        "WeaponDrawn": true,
+        "WeaponType": 1
+      },
+      "physics": {
+        "gravity": 9.8,
+        "launch": 0,
+        "mode": "once",
+        "speed": 0
+      },
+      "playback": {
+        "launch": 0,
+        "loop": false,
+        "speed": -1
+      },
+      "scriptHooks": {
+        "on_activate": "on_activate_weapon_draw",
+        "on_handle_event": "on_handle_weapon_event"
+      },
+      "tags": [
+        "ground_action",
+        "vulnerable"
+      ]
+    },
+    "SwordExtend": {
+      "group": "Combat",
+      "mode": "once",
+      "name": "Sword Extend (Sel)",
+      "physics": {
+        "gravity": 9.8,
+        "launch": 0,
+        "mode": "once",
+        "speed": 0.9
+      },
+      "playback": {
+        "clip_speed": 1,
+        "launch": 0,
+        "loop": false,
+        "speed": -1
+      },
+      "scriptHooks": {
+        "on_activate": "on_activate",
+        "on_pre_update": "on_pre_update"
+      },
+      "selector": {
+        "clips": [
+          "SwordExtend0",
+          "SwordExtend01",
+          "SwordExtend02"
+        ],
+        "var_id": "AttackDirection"
+      },
+      "tags": [
+        "melee_host",
+        "vulnerable"
+      ]
+    },
+    "SwordExtend0": {
+      "group": "Combat",
+      "mode": "once",
+      "name": "Extend 0",
+      "physics": {
+        "gravity": 9.8,
+        "launch": 0,
+        "mode": "once",
+        "speed": 0.9
+      },
+      "playback": {
+        "launch": 0,
+        "loop": false,
+        "speed": -1
+      }
+    },
+    "SwordExtend01": {
+      "group": "Combat",
+      "mode": "once",
+      "name": "Extend 01",
+      "physics": {
+        "gravity": 9.8,
+        "launch": 0,
+        "mode": "once",
+        "speed": 0.9
+      },
+      "playback": {
+        "launch": 0,
+        "loop": false,
+        "speed": -1
+      }
+    },
+    "SwordExtend02": {
+      "group": "Combat",
+      "mode": "once",
+      "name": "Extend 02",
+      "physics": {
+        "gravity": 9.8,
+        "launch": 0,
+        "mode": "once",
+        "speed": 0.9
+      },
+      "playback": {
+        "launch": 0,
+        "loop": false,
+        "speed": -1
+      }
+    },
+    "SwordSheath": {
+      "enterEvent": "WeaponToggle",
+      "exitEvent": "SwordSheathed",
+      "group": "WeaponLayer",
+      "mode": "once",
+      "name": "Sheath Sword",
+      "onEnterSet": {
+        "WeaponDrawn": false,
+        "WeaponType": 0
+      },
+      "physics": {
+        "gravity": 9.8,
+        "launch": 0,
+        "mode": "once",
+        "speed": 0
+      },
+      "playback": {
+        "launch": 0,
+        "loop": false,
+        "speed": -1
+      },
+      "scriptHooks": {
+        "on_activate": "on_activate_weapon_sheath"
+      },
+      "tags": [
+        "ground_action",
+        "vulnerable"
+      ]
+    },
+    "Turn180": {
+      "group": "Locomotion",
+      "mode": "once",
+      "name": "Turn 180",
+      "physics": {
+        "gravity": 9.8,
+        "launch": 0,
+        "mode": "once",
+        "speed": 1
+      },
+      "playback": {
+        "launch": 0,
+        "loop": false,
+        "speed": -1
+      },
+      "tags": [
+        "ground_action",
+        "vulnerable"
+      ]
+    },
+    "VaultWall": {
+      "group": "Parkour",
+      "mode": "once",
+      "name": "Vault Wall",
+      "physics": {
+        "gravity": 9.8,
+        "launch": 0,
+        "mode": "once",
+        "speed": 2.5
+      },
+      "playback": {
+        "launch": 0,
+        "loop": false,
+        "mirror": true,
+        "speed": -1
+      },
+      "scriptHooks": {
+        "on_activate": "on_activate_vault"
+      },
+      "tags": [
+        "vulnerable"
+      ]
+    },
+    "Walk": {
+      "blend": {
+        "clips": [
+          "Walk",
+          "Run"
+        ],
+        "mode": "speed"
+      },
+      "group": "Locomotion",
+      "layer": {
+        "additive": false,
+        "bone": "Ribcage",
+        "clip": "IdleSword",
+        "exclude_bones": [
+          "Neck1"
+        ],
+        "weight": 0,
+        "weight_var": "WeaponDrawn"
+      },
+      "name": "Walking (1D Blend)",
+      "playback": {
+        "launch": 0,
+        "loop": true,
+        "speed": -1
+      },
+      "scriptHooks": {
+        "on_generate": "on_generate_locomotion",
+        "on_pre_update": "on_update_locomotion"
+      },
+      "tags": [
+        "ground_action",
+        "vulnerable"
+      ],
+      "triggers": [
+        {
+          "acyclic": false,
+          "event": "FootDown",
+          "relative_to_end": false,
+          "time": 0.25
+        },
+        {
+          "acyclic": false,
+          "event": "FootUp",
+          "relative_to_end": false,
+          "time": 0.78
+        }
+      ]
+    }
+  },
+  "transitionOrder": [
+    "IdleToWalk",
+    "IdleStepWalkEv",
+    "IdleToWalkDone",
+    "IdleToRun",
+    "IdleStepRunEv",
+    "IdleToRunDone",
+    "StartRunningEv",
+    "WalkToRun",
+    "RunToWalk",
+    "WalkToIdle",
+    "RunToIdle",
+    "StopEv",
+    "SpeedRun",
+    "SpeedStop",
+    "Turn180Ev",
+    "TurnDone",
+    "SpotJump",
+    "SpotJumpEv",
+    "MoveJump",
+    "WalkJump",
+    "SpotToFall",
+    "RunToFall",
+    "FallLandStop",
+    "FallLandRun",
+    "FallLandEv",
+    "LandToIdle",
+    "LandRunToRun",
+    "VaultEv",
+    "VaultDone",
+    "ClimbEv",
+    "ClimbGrab",
+    "ClimbUpEv",
+    "ClimbUpDone",
+    "DropEv",
+    "DropDone",
+    "LeapEv",
+    "LeapDone",
+    "IntoCoverEv",
+    "IntoCoverDone",
+    "OutCoverEv",
+    "OutCoverDone",
+    "DrawSwordEv",
+    "DrawDone",
+    "SheathEv",
+    "SheathDone",
+    "AttackEv",
+    "AttackDone",
+    "PlayStrafeEv",
+    "Any_MeleeKick",
+    "Any_SwordAtk",
+    "SwordToExtend",
+    "Any_AirLaunch",
+    "MeleeKickDone",
+    "SwordExtendDone",
+    "AirLaunchDone",
+    "AirLaunchToChase",
+    "AirLaunchToAirAtk",
+    "AirChaseToFall",
+    "Any_AirAttack",
+    "AirAttackCombo",
+    "AirAttackLand",
+    "AirAttackFall",
+    "Any_AirSlam",
+    "AirSlamLand",
+    "AirSlamFall",
+    "LandHardDone",
+    "Any_HitLight",
+    "Any_HitNMPush",
+    "Any_LaunchAir",
+    "HitLightDone",
+    "NMRecoverSword",
+    "NMRecoverIdle",
+    "AirJuggleTouchDown",
+    "AirJuggleSlamDown",
+    "CollapseSensor",
+    "ImpactRagdollEv",
+    "RiseGround",
+    "RecoverEv",
+    "ReleaseAir",
+    "RecoverDone"
+  ],
+  "transitions": {
+    "AirAttackCombo": {
+      "allowSelf": true,
+      "blendMs": 60,
+      "eventName": "AirAttack",
+      "from": "AirAttack",
+      "priority": 85,
+      "selfMode": "reset",
+      "to": "AirAttack",
+      "triggerEnter": 0.4,
+      "triggerNormalized": true,
+      "when": "event"
+    },
+    "AirAttackFall": {
+      "blendMs": 140,
+      "from": "AirAttack",
+      "priority": 25,
+      "to": "Falling",
+      "when": "finished"
+    },
+    "AirAttackLand": {
+      "blendMs": 120,
+      "from": "AirAttack",
+      "priority": 45,
+      "to": "LandStop",
+      "triggerEnter": 0.28,
+      "triggerNormalized": true,
+      "when": "grounded"
+    },
+    "AirChaseToFall": {
+      "blendMs": 120,
+      "from": "AirChase",
+      "priority": 35,
+      "to": "Falling",
+      "when": "sensor:descending"
+    },
+    "AirJuggleSlamDown": {
+      "blendMs": 60,
+      "eventName": "SlamDown",
+      "from": "AirJuggled",
+      "priority": 93,
+      "to": "Ragdoll",
+      "when": "event"
+    },
+    "AirJuggleTouchDown": {
+      "blendMs": 80,
+      "eventName": "TouchDown",
+      "from": "AirJuggled",
+      "priority": 92,
+      "to": "Ragdoll",
+      "when": "event"
+    },
+    "AirLaunchDone": {
+      "blendMs": 140,
+      "from": "AirLauncher",
+      "priority": 25,
+      "to": "IdleSword",
+      "when": "finished"
+    },
+    "AirLaunchToAirAtk": {
+      "blendMs": 80,
+      "eventName": "AirAttack",
+      "from": "AirLauncher",
+      "priority": 84,
+      "to": "AirAttack",
+      "triggerEnter": 0.28,
+      "triggerNormalized": true,
+      "when": "event"
+    },
+    "AirLaunchToChase": {
+      "blendMs": 80,
+      "eventName": "AirChase",
+      "from": "AirLauncher",
+      "priority": 82,
+      "to": "AirChase",
+      "triggerEnter": 0.28,
+      "triggerNormalized": true,
+      "when": "event"
+    },
+    "AirSlamFall": {
+      "blendMs": 140,
+      "from": "AirSlam",
+      "priority": 25,
+      "to": "Falling",
+      "when": "finished"
+    },
+    "AirSlamLand": {
+      "blendMs": 100,
+      "from": "AirSlam",
+      "priority": 50,
+      "to": "LandHard",
+      "triggerEnter": 0.18,
+      "triggerNormalized": true,
+      "when": "grounded"
+    },
+    "Any_AirAttack": {
+      "blendMs": 80,
+      "eventName": "AirAttack",
+      "from": "*",
+      "guard": "tag('airborne') || LaunchChainReady",
+      "key": "R",
+      "priority": 83,
+      "to": "AirAttack",
+      "when": "event"
+    },
+    "Any_AirLaunch": {
+      "blendMs": 100,
+      "eventName": "AirLaunch",
+      "from": "*",
+      "guard": "tag('ground_action')",
+      "key": "F",
+      "priority": 78,
+      "to": "AirLauncher",
+      "when": "event"
+    },
+    "Any_AirSlam": {
+      "blendMs": 80,
+      "eventName": "AirSlam",
+      "from": "*",
+      "guard": "tag('airborne') || state == 'AirAttack'",
+      "key": "T",
+      "priority": 86,
+      "to": "AirSlam",
+      "when": "event"
+    },
+    "Any_HitLight": {
+      "blendMs": 60,
+      "eventName": "HitLight",
+      "from": "*",
+      "guard": "tag('vulnerable')",
+      "priority": 87,
+      "to": "HitStaggerLight",
+      "when": "event"
+    },
+    "Any_HitNMPush": {
+      "blendMs": 60,
+      "eventName": "HitNMPush",
+      "from": "*",
+      "guard": "tag('vulnerable')",
+      "priority": 89,
+      "to": "NMStagger",
+      "when": "event"
+    },
+    "Any_LaunchAir": {
+      "blendMs": 60,
+      "eventName": "LaunchAir",
+      "from": "*",
+      "guard": "tag('vulnerable') || state == 'NMStagger' || state == 'HitStaggerLight'",
+      "priority": 91,
+      "to": "AirJuggled",
+      "when": "event"
+    },
+    "Any_MeleeKick": {
+      "blendMs": 100,
+      "eventName": "MeleeAttack",
+      "from": "*",
+      "guard": "tag('ground_action')",
+      "key": "Q",
+      "priority": 72,
+      "to": "MeleeKick",
+      "when": "event"
+    },
+    "Any_SwordAtk": {
+      "blendMs": 100,
+      "eventName": "SwordAttack",
+      "from": "*",
+      "guard": "tag('ground_action')",
+      "key": "E",
+      "priority": 76,
+      "to": "SwordAttack",
+      "when": "event"
+    },
+    "AttackDone": {
+      "abutEnd": true,
+      "blendMs": 150,
+      "from": "SwordAttack",
+      "priority": 25,
+      "to": "IdleSword",
+      "when": "finished"
+    },
+    "AttackEv": {
+      "blendMs": 100,
+      "eventName": "Attack",
+      "from": "*",
+      "priority": 70,
+      "to": "SwordAttack",
+      "uninterruptible": true,
+      "when": "event"
+    },
+    "ClimbEv": {
+      "blendMs": 120,
+      "eventName": "Climb",
+      "from": "*",
+      "priority": 60,
+      "to": "ClimbJumpUp",
+      "when": "event"
+    },
+    "ClimbGrab": {
+      "blendMs": 120,
+      "from": "ClimbJumpUp",
+      "priority": 25,
+      "to": "ClimbHang",
+      "when": "finished"
+    },
+    "ClimbUpDone": {
+      "blendMs": 150,
+      "from": "ClimbUp",
+      "priority": 20,
+      "to": "Idle",
+      "when": "finished"
+    },
+    "ClimbUpEv": {
+      "blendMs": 150,
+      "eventName": "Continue",
+      "from": "ClimbHang",
+      "priority": 30,
+      "to": "ClimbUp",
+      "when": "event"
+    },
+    "CollapseSensor": {
+      "blendMs": 80,
+      "from": "*",
+      "priority": 95,
+      "to": "Ragdoll",
+      "when": "sensor:collapse"
+    },
+    "DrawDone": {
+      "blendMs": 150,
+      "from": "SwordDraw",
+      "priority": 25,
+      "to": "IdleSword",
+      "when": "finished"
+    },
+    "DrawSwordEv": {
+      "blendMs": 120,
+      "eventName": "WeaponToggle",
+      "from": "Idle",
+      "priority": 65,
+      "to": "SwordDraw",
+      "when": "event"
+    },
+    "DropDone": {
+      "blendMs": 150,
+      "from": "DropDown",
+      "priority": 20,
+      "to": "Idle",
+      "when": "finished"
+    },
+    "DropEv": {
+      "blendMs": 120,
+      "eventName": "DropDown",
+      "from": "ClimbHang",
+      "priority": 35,
+      "to": "DropDown",
+      "when": "event"
+    },
+    "FallLandEv": {
+      "blendMs": 100,
+      "eventName": "Land",
+      "from": "Falling",
+      "priority": 45,
+      "to": "LandStop",
+      "when": "event"
+    },
+    "FallLandRun": {
+      "blendMs": 100,
+      "from": "Falling",
+      "priority": 38,
+      "to": "LandRun",
+      "when": "grounded"
+    },
+    "FallLandStop": {
+      "blendMs": 100,
+      "from": "Falling",
+      "priority": 42,
+      "to": "LandStop",
+      "when": "landed"
+    },
+    "HitLightDone": {
+      "blendMs": 140,
+      "from": "HitStaggerLight",
+      "priority": 25,
+      "to": "Idle",
+      "when": "finished"
+    },
+    "IdleStepRunEv": {
+      "blendMs": 140,
+      "eventName": "ToRunning",
+      "from": "Idle",
+      "priority": 29,
+      "to": "IdleToRun",
+      "when": "event"
+    },
+    "IdleStepWalkEv": {
+      "blendMs": 140,
+      "eventName": "StartWalking",
+      "from": "Idle",
+      "priority": 28,
+      "to": "IdleToWalk",
+      "when": "event"
+    },
+    "IdleToRun": {
+      "blendMs": 140,
+      "from": "Idle",
+      "priority": 14,
+      "to": "Run",
+      "when": "running"
+    },
+    "IdleToRunDone": {
+      "blendMs": 140,
+      "from": "IdleToRun",
+      "priority": 25,
+      "to": "Run",
+      "when": "finished"
+    },
+    "IdleToWalk": {
+      "blendMs": 160,
+      "from": "Idle",
+      "priority": 12,
+      "to": "Walk",
+      "when": "walking"
+    },
+    "IdleToWalkDone": {
+      "blendMs": 140,
+      "from": "IdleToWalk",
+      "priority": 25,
+      "to": "Walk",
+      "when": "finished"
+    },
+    "ImpactRagdollEv": {
+      "blendMs": 80,
+      "eventName": "ImpactRagdoll",
+      "from": "*",
+      "priority": 95,
+      "to": "Ragdoll",
+      "when": "event"
+    },
+    "IntoCoverDone": {
+      "blendMs": 150,
+      "from": "IntoCover",
+      "priority": 25,
+      "to": "InCover",
+      "when": "finished"
+    },
+    "IntoCoverEv": {
+      "blendMs": 150,
+      "eventName": "IntoCover",
+      "from": "*",
+      "priority": 56,
+      "to": "IntoCover",
+      "when": "event"
+    },
+    "LandHardDone": {
+      "blendMs": 160,
+      "from": "LandHard",
+      "priority": 25,
+      "to": "IdleSword",
+      "when": "finished"
+    },
+    "LandRunToRun": {
+      "blendMs": 150,
+      "from": "LandRun",
+      "priority": 20,
+      "to": "Run",
+      "when": "finished"
+    },
+    "LandToIdle": {
+      "blendMs": 150,
+      "from": "LandStop",
+      "priority": 20,
+      "to": "Idle",
+      "when": "finished"
+    },
+    "LeapDone": {
+      "blendMs": 150,
+      "from": "Leap",
+      "priority": 20,
+      "to": "Idle",
+      "when": "finished"
+    },
+    "LeapEv": {
+      "blendMs": 120,
+      "eventName": "Leap",
+      "from": "*",
+      "priority": 58,
+      "to": "Leap",
+      "when": "event"
+    },
+    "MeleeKickDone": {
+      "blendMs": 140,
+      "from": "MeleeKick",
+      "priority": 25,
+      "to": "Idle",
+      "when": "finished"
+    },
+    "MoveJump": {
+      "blendMs": 80,
+      "from": "Run",
+      "priority": 50,
+      "to": "RunJump",
+      "when": "jumping"
+    },
+    "NMRecoverIdle": {
+      "blendMs": 200,
+      "eventName": "NMRecoverIdle",
+      "from": "NMStagger",
+      "priority": 38,
+      "to": "Idle",
+      "when": "event"
+    },
+    "NMRecoverSword": {
+      "blendMs": 200,
+      "eventName": "NMRecoverSword",
+      "from": "NMStagger",
+      "priority": 40,
+      "to": "IdleSword",
+      "when": "event"
+    },
+    "OutCoverDone": {
+      "blendMs": 150,
+      "from": "OutOfCover",
+      "priority": 25,
+      "to": "Idle",
+      "when": "finished"
+    },
+    "OutCoverEv": {
+      "blendMs": 150,
+      "eventName": "OutOfCover",
+      "from": "InCover",
+      "priority": 56,
+      "to": "OutOfCover",
+      "when": "event"
+    },
+    "PlayStrafeEv": {
+      "blendMs": 150,
+      "eventName": "Strafe",
+      "from": "*",
+      "priority": 48,
+      "to": "Strafe",
+      "when": "event"
+    },
+    "RecoverDone": {
+      "blendMs": 160,
+      "from": "Recover",
+      "priority": 25,
+      "to": "Idle",
+      "when": "finished"
+    },
+    "RecoverEv": {
+      "blendMs": 120,
+      "eventName": "Recover",
+      "from": "Ragdoll",
+      "priority": 90,
+      "to": "Recover",
+      "when": "event"
+    },
+    "ReleaseAir": {
+      "blendMs": 120,
+      "from": "Ragdoll",
+      "priority": 90,
+      "to": "Falling",
+      "when": "sensor:release_air"
+    },
+    "RiseGround": {
+      "blendMs": 120,
+      "from": "Ragdoll",
+      "priority": 90,
+      "to": "Recover",
+      "when": "sensor:rise_ground"
+    },
+    "RunToFall": {
+      "blendMs": 120,
+      "from": "RunJump",
+      "priority": 30,
+      "to": "Falling",
+      "when": "finished"
+    },
+    "RunToIdle": {
+      "blendMs": 220,
+      "from": "Run",
+      "priority": 10,
+      "to": "Idle",
+      "when": "idle"
+    },
+    "RunToWalk": {
+      "blendMs": 180,
+      "from": "Run",
+      "priority": 12,
+      "to": "Walk",
+      "when": "walking"
+    },
+    "SheathDone": {
+      "blendMs": 150,
+      "from": "SwordSheath",
+      "priority": 25,
+      "to": "Idle",
+      "when": "finished"
+    },
+    "SheathEv": {
+      "blendMs": 120,
+      "eventName": "WeaponToggle",
+      "from": "IdleSword",
+      "priority": 65,
+      "to": "SwordSheath",
+      "when": "event"
+    },
+    "SpeedRun": {
+      "blendMs": 180,
+      "from": "Idle",
+      "priority": 16,
+      "to": "SpeedBlend",
+      "value": 0.25,
+      "when": "var_gt:WalkSpeed"
+    },
+    "SpeedStop": {
+      "blendMs": 200,
+      "from": "SpeedBlend",
+      "priority": 15,
+      "to": "Idle",
+      "value": 0.15,
+      "when": "var_lte:WalkSpeed"
+    },
+    "SpotJump": {
+      "blendMs": 80,
+      "from": "Idle",
+      "priority": 50,
+      "to": "JumpSpot",
+      "when": "jumping"
+    },
+    "SpotJumpEv": {
+      "blendMs": 80,
+      "eventName": "Jump",
+      "from": "Idle",
+      "priority": 55,
+      "to": "JumpSpot",
+      "when": "event"
+    },
+    "SpotToFall": {
+      "blendMs": 120,
+      "from": "JumpSpot",
+      "priority": 30,
+      "to": "Falling",
+      "when": "airborne"
+    },
+    "StartRunningEv": {
+      "blendMs": 150,
+      "eventName": "StartRunning",
+      "from": "Idle",
+      "priority": 30,
+      "to": "SpeedBlend",
+      "when": "event"
+    },
+    "StopEv": {
+      "blendMs": 180,
+      "eventName": "Stop",
+      "from": "*",
+      "priority": 45,
+      "to": "Idle",
+      "when": "event"
+    },
+    "SwordExtendDone": {
+      "blendMs": 140,
+      "from": "SwordExtend",
+      "priority": 25,
+      "to": "IdleSword",
+      "when": "finished"
+    },
+    "SwordToExtend": {
+      "blendMs": 100,
+      "eventName": "SwordAttack",
+      "from": "SwordAttack",
+      "priority": 80,
+      "to": "SwordExtend",
+      "triggerEnter": 0.25,
+      "triggerNormalized": true,
+      "when": "event"
+    },
+    "Turn180Ev": {
+      "blendMs": 120,
+      "eventName": "Turn180",
+      "from": "*",
+      "priority": 42,
+      "to": "Turn180",
+      "when": "event"
+    },
+    "TurnDone": {
+      "abutEnd": true,
+      "blendMs": 150,
+      "from": "Turn180",
+      "priority": 20,
+      "to": "Run",
+      "when": "finished"
+    },
+    "VaultDone": {
+      "blendMs": 150,
+      "from": "VaultWall",
+      "priority": 20,
+      "to": "Idle",
+      "when": "finished"
+    },
+    "VaultEv": {
+      "blendMs": 120,
+      "eventName": "Vault",
+      "from": "*",
+      "priority": 60,
+      "to": "VaultWall",
+      "uninterruptible": true,
+      "when": "event"
+    },
+    "WalkJump": {
+      "blendMs": 80,
+      "from": "Walk",
+      "priority": 50,
+      "to": "RunJump",
+      "when": "jumping"
+    },
+    "WalkToIdle": {
+      "blendMs": 200,
+      "from": "Walk",
+      "priority": 10,
+      "to": "Idle",
+      "when": "idle"
+    },
+    "WalkToRun": {
+      "blendMs": 160,
+      "from": "Walk",
+      "priority": 14,
+      "to": "Run",
+      "when": "running"
+    }
+  },
+  "variables": {
+    "AirComboCount": {
+      "max": 32,
+      "min": 0,
+      "name": "AirComboCount",
+      "type": "int",
+      "value": 0
+    },
+    "Airborne": {
+      "name": "Airborne",
+      "value": false
+    },
+    "AttackDirection": {
+      "max": 3,
+      "min": 0,
+      "name": "AttackDir (0:Fwd 1:R 2:Back 3:L)",
+      "type": "int",
+      "value": 0
+    },
+    "AutoRecover": {
+      "name": "AutoRecover",
+      "value": false
+    },
+    "CoverCrouched": {
+      "name": "CoverCrouched",
+      "value": true
+    },
+    "FallenDir": {
+      "max": 3,
+      "min": 0,
+      "name": "FallenDir (0F 1B 2L 3R)",
+      "type": "int",
+      "value": 0
+    },
+    "HP": {
+      "max": 100,
+      "min": 0,
+      "name": "HP (0..100)",
+      "type": "float",
+      "value": 100
+    },
+    "HandIkOn": {
+      "name": "HandIkOn",
+      "value": false
+    },
+    "HandIkWeight": {
+      "max": 1,
+      "min": 0,
+      "name": "HandIkWeight",
+      "type": "float",
+      "value": 0
+    },
+    "HitReactionDir": {
+      "max": 180,
+      "min": -180,
+      "name": "HitReactionDir (deg)",
+      "type": "float",
+      "value": 0
+    },
+    "IsRightFootForward": {
+      "name": "IsRightFootForward",
+      "value": false
+    },
+    "JuggleCount": {
+      "max": 32,
+      "min": 0,
+      "name": "JuggleCount",
+      "type": "int",
+      "value": 0
+    },
+    "LastGetUpDir": {
+      "max": 3,
+      "min": -1,
+      "name": "LastGetUpDir (0F 1B 2L 3R)",
+      "type": "int",
+      "value": -1
+    },
+    "LaunchChainReady": {
+      "name": "LaunchChainReady",
+      "value": false
+    },
+    "LookPitch": {
+      "max": 35,
+      "min": -35,
+      "name": "LookPitch (deg)",
+      "type": "float",
+      "value": 0
+    },
+    "LookYaw": {
+      "max": 60,
+      "min": -60,
+      "name": "LookYaw (deg)",
+      "type": "float",
+      "value": 0
+    },
+    "RagdollSettleTime": {
+      "max": 10,
+      "min": 0,
+      "name": "RagdollSettleTime (s)",
+      "type": "float",
+      "value": 0
+    },
+    "SpeedMode": {
+      "max": 2,
+      "min": 0,
+      "name": "SpeedMode",
+      "type": "int",
+      "value": 1
+    },
+    "WalkDirection": {
+      "max": 180,
+      "min": -180,
+      "name": "WalkDirection (deg)",
+      "type": "float",
+      "value": 0
+    },
+    "WalkSpeed": {
+      "max": 6,
+      "min": 0,
+      "name": "WalkSpeed (m/s)",
+      "type": "float",
+      "value": 0
+    },
+    "WeaponDrawn": {
+      "name": "WeaponDrawn (UpperLayer)",
+      "value": false
+    },
+    "WeaponType": {
+      "max": 2,
+      "min": 0,
+      "name": "WeaponType (0:None 1:Sword)",
+      "type": "int",
+      "value": 1
+    }
+  },
+  "version": 1
+}

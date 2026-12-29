@@ -24,7 +24,7 @@ window/stretch/aspect="expand"
 
 [editor_plugins]
 
-enabled=PackedStringArray("res://addons/motion_studio/plugin.cfg")
+enabled=PackedStringArray("res://addons/motion_studio/plugin.cfg", "res://addons/motion_studio_nm/plugin.cfg")
 
 [motion_studio]
 
