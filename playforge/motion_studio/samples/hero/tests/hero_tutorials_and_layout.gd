@@ -329,8 +329,8 @@ func run():
 	var clips_meta_txt := FileAccess.get_file_as_string("res://Content/Clips/Hero.clips.json")
 	var clips_meta = JSON.parse_string(clips_meta_txt)
 	var clips_dict: Dictionary = clips_meta.get("clips", {}) if clips_meta is Dictionary else {}
-	if not check(clips_dict.size() == 107 and clips_dict.has("IdleToRun45") and clips_dict.has("SwordAttack180") and clips_dict.has("InAirFromBigJump") and clips_dict.has("WallHangShuffleLeft") and clips_dict.has("PlatformClimbToIdle") and clips_dict.has("Hero_GetUp_Front") and clips_dict.has("Hero_GetUp_Back") and clips_dict.has("Hero_GetUp_Left") and clips_dict.has("Hero_GetUp_Right") and clips_dict.has("Hero_AirLauncher") and clips_dict.has("Hero_AirAttack") and clips_dict.has("Hero_AirSlam"),
-		"Hero.clips.json must contain all 107 cooked clips (got %d)" % clips_dict.size()):
+	if not check(clips_dict.size() == 110 and clips_dict.has("IdleToRun45") and clips_dict.has("SwordAttack180") and clips_dict.has("InAirFromBigJump") and clips_dict.has("WallHangShuffleLeft") and clips_dict.has("PlatformClimbToIdle") and clips_dict.has("Hero_GetUp_Front") and clips_dict.has("Hero_GetUp_Back") and clips_dict.has("Hero_GetUp_Left") and clips_dict.has("Hero_GetUp_Right") and clips_dict.has("Hero_AirLauncher") and clips_dict.has("Hero_AirAttack") and clips_dict.has("Hero_AirSlam") and clips_dict.has("Hero_Guard") and clips_dict.has("Hero_HitReact") and clips_dict.has("Hero_AirRecoil"),
+		"Hero.clips.json must contain all 110 cooked clips (got %d)" % clips_dict.size()):
 		cleanup_lock.call(); return
 	studio.action("stop")
 	# Verify Hero_CharacterWithAttachments valid bones (RightArmPalm / LeftArmPalm / SheathBack, no bone-0 fallback)

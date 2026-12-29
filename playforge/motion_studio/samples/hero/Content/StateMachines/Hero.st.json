@@ -7,11 +7,14 @@
     "Airborne": "bool",
     "AttackDirection": "int",
     "AutoRecover": "bool",
+    "ComboExpiry": "float",
+    "ComboStage": "int",
     "CoverCrouched": "bool",
     "FallenDir": "int",
     "HP": "float",
     "HandIkOn": "bool",
     "HandIkWeight": "float",
+    "Hit3Profile": "int",
     "HitReactionDir": "float",
     "IsRightFootForward": "bool",
     "JuggleCount": "int",
@@ -257,6 +260,32 @@
       "tags": [
         "airborne",
         "vulnerable"
+      ]
+    },
+    "GuardIdle": {
+      "group": "Combat",
+      "mode": "motion",
+      "name": "Guard Idle",
+      "physics": {
+        "gravity": 9.8,
+        "launch": 0,
+        "mode": "motion",
+        "speed": 0
+      },
+      "playback": {
+        "clip_speed": 1,
+        "launch": 0,
+        "loop": true,
+        "speed": -1
+      },
+      "scriptHooks": {
+        "on_activate": "on_activate",
+        "on_pre_update": "on_pre_update"
+      },
+      "tags": [
+        "ground_action",
+        "vulnerable",
+        "guarding"
       ]
     },
     "HitStaggerLight": {
@@ -664,6 +693,153 @@
         "launch": 0,
         "loop": false,
         "speed": -1
+      }
+    },
+    "NMAirHitReact": {
+      "group": "HitPhysics",
+      "mode": "ragdoll",
+      "name": "NMAirHitReact",
+      "physics": {
+        "damping": 0.65,
+        "drive": 1,
+        "friction": 0.55,
+        "gravity": 9.2,
+        "launch": 0,
+        "mode": "ragdoll",
+        "physics_root": "",
+        "ragdoll_controls": [
+          {
+            "bones": [
+              "Spine2",
+              "Ribcage",
+              "Head",
+              "LeftArmUpperarm",
+              "LeftArmForearm",
+              "RightArmUpperarm",
+              "RightArmForearm"
+            ],
+            "constantRecoveryVelocity": 2,
+            "damping": 0.42,
+            "maxForce": 28,
+            "proportionalRecoveryVelocity": 9,
+            "tau": 0.24,
+            "type": "Powered"
+          },
+          {
+            "bones": [
+              "LeftLegThigh1",
+              "LeftLegCalf",
+              "LeftLegFoot",
+              "RightLegThigh1",
+              "RightLegCalf",
+              "RightLegFoot"
+            ],
+            "constantRecoveryVelocity": 1.5,
+            "damping": 0.36,
+            "maxForce": 20,
+            "proportionalRecoveryVelocity": 7,
+            "tau": 0.18,
+            "type": "Powered"
+          }
+        ],
+        "speed": 0
+      },
+      "playback": {
+        "clip_speed": 1,
+        "launch": 0,
+        "loop": false,
+        "speed": -1
+      },
+      "scriptHooks": {
+        "on_activate": "on_activate",
+        "on_pre_update": "on_pre_update"
+      }
+    },
+    "NMGuardPush": {
+      "group": "HitPhysics",
+      "mode": "ragdoll",
+      "name": "NMGuardPush",
+      "physics": {
+        "damping": 2.4,
+        "drive": 1,
+        "friction": 0.92,
+        "gravity": 9.8,
+        "launch": 0,
+        "mode": "ragdoll",
+        "physics_root": "Spine2",
+        "ragdoll_controls": [
+          {
+            "bones": [
+              "Spine2",
+              "Ribcage",
+              "Head",
+              "LeftArmUpperarm",
+              "LeftArmForearm",
+              "RightArmUpperarm",
+              "RightArmForearm"
+            ],
+            "constantRecoveryVelocity": 5,
+            "damping": 0.82,
+            "maxForce": 88,
+            "proportionalRecoveryVelocity": 18,
+            "tau": 0.52,
+            "type": "Powered"
+          }
+        ],
+        "speed": 0
+      },
+      "playback": {
+        "launch": 0,
+        "loop": true,
+        "speed": -1
+      },
+      "scriptHooks": {
+        "on_activate": "on_activate",
+        "on_pre_update": "on_pre_update"
+      }
+    },
+    "NMHitReact": {
+      "group": "HitPhysics",
+      "mode": "ragdoll",
+      "name": "NMHitReact",
+      "physics": {
+        "damping": 1.8,
+        "drive": 1,
+        "friction": 0.9,
+        "gravity": 9.8,
+        "launch": 0,
+        "mode": "ragdoll",
+        "physics_root": "Spine2",
+        "ragdoll_controls": [
+          {
+            "bones": [
+              "Spine2",
+              "Ribcage",
+              "Head",
+              "LeftArmUpperarm",
+              "LeftArmForearm",
+              "RightArmUpperarm",
+              "RightArmForearm"
+            ],
+            "constantRecoveryVelocity": 2.5,
+            "damping": 0.5,
+            "maxForce": 34,
+            "proportionalRecoveryVelocity": 10,
+            "tau": 0.24,
+            "type": "Powered"
+          }
+        ],
+        "speed": 0
+      },
+      "playback": {
+        "clip_speed": 1.25,
+        "launch": 0,
+        "loop": false,
+        "speed": -1
+      },
+      "scriptHooks": {
+        "on_activate": "on_activate",
+        "on_pre_update": "on_pre_update"
       }
     },
     "NMStagger": {
@@ -1331,6 +1507,22 @@
     "AirSlamLand",
     "AirSlamFall",
     "LandHardDone",
+    "Any_GuardIdle",
+    "GuardToIdle",
+    "GuardToIdleSword",
+    "Any_NMGuardPush",
+    "Any_NMHitReact",
+    "Any_NMAirHitReact",
+    "NMGuardPushToGuard",
+    "NMGuardPushToIdle",
+    "NMGuardPushToRagdoll",
+    "NMHitReactToGuard",
+    "NMHitReactToIdle",
+    "NMHitReactToRagdoll",
+    "NMAirHitToRagdoll",
+    "NMAirHitSlamRagdoll",
+    "NMAirHitToGuard",
+    "NMAirHitToIdle",
     "Any_HitLight",
     "Any_HitNMPush",
     "Any_LaunchAir",
@@ -1471,6 +1663,16 @@
       "to": "AirSlam",
       "when": "event"
     },
+    "Any_GuardIdle": {
+      "blendMs": 140,
+      "eventName": "PlayGuardIdle",
+      "from": "*",
+      "guard": "tag('ground_action')",
+      "key": "G",
+      "priority": 74,
+      "to": "GuardIdle",
+      "when": "event"
+    },
     "Any_HitLight": {
       "blendMs": 60,
       "eventName": "HitLight",
@@ -1506,6 +1708,33 @@
       "key": "Q",
       "priority": 72,
       "to": "MeleeKick",
+      "when": "event"
+    },
+    "Any_NMAirHitReact": {
+      "blendMs": 50,
+      "eventName": "PlayNMAirHitReact",
+      "from": "*",
+      "guard": "tag('vulnerable') || state == 'NMGuardPush' || state == 'NMHitReact' || state == 'NMStagger' || state == 'Ragdoll'",
+      "priority": 92,
+      "to": "NMAirHitReact",
+      "when": "event"
+    },
+    "Any_NMGuardPush": {
+      "blendMs": 50,
+      "eventName": "PlayNMGuardPush",
+      "from": "*",
+      "guard": "tag('vulnerable')",
+      "priority": 88,
+      "to": "NMGuardPush",
+      "when": "event"
+    },
+    "Any_NMHitReact": {
+      "blendMs": 40,
+      "eventName": "PlayNMHitReact",
+      "from": "*",
+      "guard": "tag('vulnerable') || state == 'NMGuardPush'",
+      "priority": 90,
+      "to": "NMHitReact",
       "when": "event"
     },
     "Any_SwordAtk": {
@@ -1623,6 +1852,22 @@
       "priority": 42,
       "to": "LandStop",
       "when": "landed"
+    },
+    "GuardToIdle": {
+      "blendMs": 140,
+      "eventName": "PlayIdle",
+      "from": "GuardIdle",
+      "priority": 30,
+      "to": "Idle",
+      "when": "event"
+    },
+    "GuardToIdleSword": {
+      "blendMs": 140,
+      "eventName": "PlayIdleSword",
+      "from": "GuardIdle",
+      "priority": 30,
+      "to": "IdleSword",
+      "when": "event"
     },
     "HitLightDone": {
       "blendMs": 140,
@@ -1747,6 +1992,86 @@
       "priority": 50,
       "to": "RunJump",
       "when": "jumping"
+    },
+    "NMAirHitSlamRagdoll": {
+      "blendMs": 60,
+      "eventName": "SlamDown",
+      "from": "NMAirHitReact",
+      "priority": 93,
+      "to": "Ragdoll",
+      "when": "event"
+    },
+    "NMAirHitToGuard": {
+      "blendMs": 140,
+      "eventName": "PlayGuardIdle",
+      "from": "NMAirHitReact",
+      "priority": 38,
+      "to": "GuardIdle",
+      "when": "event"
+    },
+    "NMAirHitToIdle": {
+      "blendMs": 140,
+      "eventName": "PlayIdle",
+      "from": "NMAirHitReact",
+      "priority": 36,
+      "to": "Idle",
+      "when": "event"
+    },
+    "NMAirHitToRagdoll": {
+      "blendMs": 60,
+      "eventName": "TouchDown",
+      "from": "NMAirHitReact",
+      "priority": 92,
+      "to": "Ragdoll",
+      "when": "event"
+    },
+    "NMGuardPushToGuard": {
+      "blendMs": 120,
+      "eventName": "PlayGuardIdle",
+      "from": "NMGuardPush",
+      "priority": 42,
+      "to": "GuardIdle",
+      "when": "event"
+    },
+    "NMGuardPushToIdle": {
+      "blendMs": 140,
+      "eventName": "PlayIdle",
+      "from": "NMGuardPush",
+      "priority": 40,
+      "to": "Idle",
+      "when": "event"
+    },
+    "NMGuardPushToRagdoll": {
+      "blendMs": 40,
+      "eventName": "ImpactRagdoll",
+      "from": "NMGuardPush",
+      "priority": 95,
+      "to": "Ragdoll",
+      "when": "event"
+    },
+    "NMHitReactToGuard": {
+      "blendMs": 120,
+      "eventName": "PlayGuardIdle",
+      "from": "NMHitReact",
+      "priority": 42,
+      "to": "GuardIdle",
+      "when": "event"
+    },
+    "NMHitReactToIdle": {
+      "blendMs": 140,
+      "eventName": "PlayIdle",
+      "from": "NMHitReact",
+      "priority": 40,
+      "to": "Idle",
+      "when": "event"
+    },
+    "NMHitReactToRagdoll": {
+      "blendMs": 40,
+      "eventName": "ImpactRagdoll",
+      "from": "NMHitReact",
+      "priority": 95,
+      "to": "Ragdoll",
+      "when": "event"
     },
     "NMRecoverIdle": {
       "blendMs": 200,
@@ -2000,6 +2325,20 @@
       "name": "AutoRecover",
       "value": false
     },
+    "ComboExpiry": {
+      "max": 10,
+      "min": 0,
+      "name": "ComboExpiry (s)",
+      "type": "float",
+      "value": 0
+    },
+    "ComboStage": {
+      "max": 3,
+      "min": 0,
+      "name": "ComboStage (0..3)",
+      "type": "int",
+      "value": 0
+    },
     "CoverCrouched": {
       "name": "CoverCrouched",
       "value": true
@@ -2027,6 +2366,13 @@
       "min": 0,
       "name": "HandIkWeight",
       "type": "float",
+      "value": 0
+    },
+    "Hit3Profile": {
+      "max": 6,
+      "min": 0,
+      "name": "Hit3Profile (0=Launch 1..6=Spin)",
+      "type": "int",
       "value": 0
     },
     "HitReactionDir": {

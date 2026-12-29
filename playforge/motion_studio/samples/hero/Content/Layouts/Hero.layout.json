@@ -43,6 +43,10 @@
       "x": 500,
       "y": 520
     },
+    "GuardIdle": {
+      "x": 860,
+      "y": 640
+    },
     "HitStaggerLight": {
       "x": 860,
       "y": 740
@@ -114,6 +118,18 @@
     "MeleeKick90": {
       "x": 1040,
       "y": 220
+    },
+    "NMAirHitReact": {
+      "x": 1520,
+      "y": 640
+    },
+    "NMGuardPush": {
+      "x": 1080,
+      "y": 640
+    },
+    "NMHitReact": {
+      "x": 1300,
+      "y": 640
     },
     "NMStagger": {
       "x": 1080,

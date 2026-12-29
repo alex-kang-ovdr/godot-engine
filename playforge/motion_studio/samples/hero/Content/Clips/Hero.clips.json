@@ -1,8 +1,8 @@
 {
   "bundles": {
     "base": {
-      "clipCount": 44,
-      "compressedBytes": 483855,
+      "clipCount": 47,
+      "compressedBytes": 502324,
       "resource": "res://.cooked/Anims/Hero/base.anim.res"
     },
     "combat": {
@@ -55,28 +55,28 @@
     },
     "CoverStandingIdle": {
       "bundle": "base",
-      "compressedBytes": 10997,
+      "compressedBytes": 10688,
       "durationMs": 1500,
       "loop": false,
       "tracks": 82
     },
     "CoverStandingToIdle": {
       "bundle": "base",
-      "compressedBytes": 10997,
+      "compressedBytes": 10688,
       "durationMs": 500,
       "loop": false,
       "tracks": 83
     },
     "CoverStandingWalk": {
       "bundle": "base",
-      "compressedBytes": 10997,
+      "compressedBytes": 10688,
       "durationMs": 900,
       "loop": false,
       "tracks": 78
     },
     "DropDown": {
       "bundle": "base",
-      "compressedBytes": 10997,
+      "compressedBytes": 10688,
       "durationMs": 867,
       "loop": false,
       "tracks": 80
@@ -101,6 +101,13 @@
       "durationMs": 933,
       "loop": false,
       "tracks": 77
+    },
+    "Hero_AirRecoil": {
+      "bundle": "base",
+      "compressedBytes": 10688,
+      "durationMs": 900,
+      "loop": false,
+      "tracks": 75
     },
     "Hero_AirSlam": {
       "bundle": "combat",
@@ -137,9 +144,23 @@
       "loop": false,
       "tracks": 78
     },
+    "Hero_Guard": {
+      "bundle": "base",
+      "compressedBytes": 10688,
+      "durationMs": 367,
+      "loop": false,
+      "tracks": 75
+    },
+    "Hero_HitReact": {
+      "bundle": "base",
+      "compressedBytes": 10688,
+      "durationMs": 400,
+      "loop": false,
+      "tracks": 75
+    },
     "Idle": {
       "bundle": "base",
-      "compressedBytes": 10997,
+      "compressedBytes": 10688,
       "durationMs": 2833,
       "loop": false,
       "tracks": 79
@@ -167,7 +188,7 @@
     },
     "IdleToCoverStanding": {
       "bundle": "base",
-      "compressedBytes": 10997,
+      "compressedBytes": 10688,
       "durationMs": 417,
       "loop": false,
       "tracks": 81
@@ -181,56 +202,56 @@
     },
     "IdleToRun": {
       "bundle": "base",
-      "compressedBytes": 10997,
+      "compressedBytes": 10688,
       "durationMs": 367,
       "loop": false,
       "tracks": 83
     },
     "IdleToRun135": {
       "bundle": "base",
-      "compressedBytes": 10997,
+      "compressedBytes": 10688,
       "durationMs": 533,
       "loop": false,
       "tracks": 82
     },
     "IdleToRun180": {
       "bundle": "base",
-      "compressedBytes": 10997,
+      "compressedBytes": 10688,
       "durationMs": 600,
       "loop": false,
       "tracks": 83
     },
     "IdleToRun225": {
       "bundle": "base",
-      "compressedBytes": 10997,
+      "compressedBytes": 10688,
       "durationMs": 533,
       "loop": false,
       "tracks": 83
     },
     "IdleToRun270": {
       "bundle": "base",
-      "compressedBytes": 10997,
+      "compressedBytes": 10688,
       "durationMs": 467,
       "loop": false,
       "tracks": 83
     },
     "IdleToRun315": {
       "bundle": "base",
-      "compressedBytes": 10997,
+      "compressedBytes": 10688,
       "durationMs": 367,
       "loop": false,
       "tracks": 83
     },
     "IdleToRun45": {
       "bundle": "base",
-      "compressedBytes": 10997,
+      "compressedBytes": 10688,
       "durationMs": 317,
       "loop": false,
       "tracks": 83
     },
     "IdleToRun90": {
       "bundle": "base",
-      "compressedBytes": 10997,
+      "compressedBytes": 10688,
       "durationMs": 350,
       "loop": false,
       "tracks": 83
@@ -244,7 +265,7 @@
     },
     "IdleToWalk": {
       "bundle": "base",
-      "compressedBytes": 10997,
+      "compressedBytes": 10688,
       "durationMs": 560,
       "loop": false,
       "tracks": 78
@@ -279,21 +300,21 @@
     },
     "InCoverIdle": {
       "bundle": "base",
-      "compressedBytes": 10997,
+      "compressedBytes": 10688,
       "durationMs": 1500,
       "loop": false,
       "tracks": 80
     },
     "InCoverWalk": {
       "bundle": "base",
-      "compressedBytes": 10997,
+      "compressedBytes": 10688,
       "durationMs": 1000,
       "loop": false,
       "tracks": 82
     },
     "IntoCover": {
       "bundle": "base",
-      "compressedBytes": 10997,
+      "compressedBytes": 10688,
       "durationMs": 500,
       "loop": false,
       "tracks": 81
@@ -342,49 +363,49 @@
     },
     "Leap": {
       "bundle": "base",
-      "compressedBytes": 10997,
+      "compressedBytes": 10688,
       "durationMs": 950,
       "loop": false,
       "tracks": 84
     },
     "LookAround": {
       "bundle": "base",
-      "compressedBytes": 10997,
+      "compressedBytes": 10688,
       "durationMs": 9167,
       "loop": false,
       "tracks": 80
     },
     "MeleeKick0": {
       "bundle": "base",
-      "compressedBytes": 10997,
+      "compressedBytes": 10688,
       "durationMs": 1200,
       "loop": false,
       "tracks": 81
     },
     "MeleeKick180": {
       "bundle": "base",
-      "compressedBytes": 10997,
+      "compressedBytes": 10688,
       "durationMs": 1320,
       "loop": false,
       "tracks": 81
     },
     "MeleeKick270": {
       "bundle": "base",
-      "compressedBytes": 10997,
+      "compressedBytes": 10688,
       "durationMs": 1200,
       "loop": false,
       "tracks": 81
     },
     "MeleeKick90": {
       "bundle": "base",
-      "compressedBytes": 10997,
+      "compressedBytes": 10688,
       "durationMs": 1160,
       "loop": false,
       "tracks": 81
     },
     "OutOfCover": {
       "bundle": "base",
-      "compressedBytes": 10997,
+      "compressedBytes": 10688,
       "durationMs": 500,
       "loop": false,
       "tracks": 81
@@ -419,7 +440,7 @@
     },
     "Run": {
       "bundle": "base",
-      "compressedBytes": 10997,
+      "compressedBytes": 10688,
       "durationMs": 633,
       "loop": false,
       "tracks": 84
@@ -475,7 +496,7 @@
     },
     "RunSprint": {
       "bundle": "base",
-      "compressedBytes": 10997,
+      "compressedBytes": 10688,
       "durationMs": 633,
       "loop": false,
       "tracks": 84
@@ -489,49 +510,49 @@
     },
     "RunToIdle": {
       "bundle": "base",
-      "compressedBytes": 10997,
+      "compressedBytes": 10688,
       "durationMs": 1117,
       "loop": false,
       "tracks": 84
     },
     "RunToPushAgainstWall": {
       "bundle": "base",
-      "compressedBytes": 10997,
+      "compressedBytes": 10688,
       "durationMs": 500,
       "loop": false,
       "tracks": 85
     },
     "RunUpWall": {
       "bundle": "base",
-      "compressedBytes": 10997,
+      "compressedBytes": 10688,
       "durationMs": 1883,
       "loop": false,
       "tracks": 84
     },
     "StrafeBack": {
       "bundle": "base",
-      "compressedBytes": 10997,
+      "compressedBytes": 10688,
       "durationMs": 840,
       "loop": false,
       "tracks": 82
     },
     "StrafeForward": {
       "bundle": "base",
-      "compressedBytes": 10997,
+      "compressedBytes": 10688,
       "durationMs": 633,
       "loop": false,
       "tracks": 84
     },
     "StrafeLeft": {
       "bundle": "base",
-      "compressedBytes": 10997,
+      "compressedBytes": 10688,
       "durationMs": 840,
       "loop": false,
       "tracks": 83
     },
     "StrafeRight": {
       "bundle": "base",
-      "compressedBytes": 10997,
+      "compressedBytes": 10688,
       "durationMs": 840,
       "loop": false,
       "tracks": 80
@@ -622,7 +643,7 @@
     },
     "Turn180": {
       "bundle": "base",
-      "compressedBytes": 10997,
+      "compressedBytes": 10688,
       "durationMs": 700,
       "loop": false,
       "tracks": 84
@@ -643,56 +664,56 @@
     },
     "Walk": {
       "bundle": "base",
-      "compressedBytes": 10997,
+      "compressedBytes": 10688,
       "durationMs": 900,
       "loop": false,
       "tracks": 81
     },
     "WalkStrafeBack": {
       "bundle": "base",
-      "compressedBytes": 10997,
+      "compressedBytes": 10688,
       "durationMs": 1120,
       "loop": false,
       "tracks": 82
     },
     "WalkStrafeForward": {
       "bundle": "base",
-      "compressedBytes": 10997,
+      "compressedBytes": 10688,
       "durationMs": 1120,
       "loop": false,
       "tracks": 81
     },
     "WalkStrafeLeft": {
       "bundle": "base",
-      "compressedBytes": 10997,
+      "compressedBytes": 10688,
       "durationMs": 1120,
       "loop": false,
       "tracks": 82
     },
     "WalkStrafeRight": {
       "bundle": "base",
-      "compressedBytes": 10997,
+      "compressedBytes": 10688,
       "durationMs": 1120,
       "loop": false,
       "tracks": 82
     },
     "WalkTurn180": {
       "bundle": "base",
-      "compressedBytes": 10997,
+      "compressedBytes": 10688,
       "durationMs": 560,
       "loop": false,
       "tracks": 78
     },
     "WalkTurn270": {
       "bundle": "base",
-      "compressedBytes": 10997,
+      "compressedBytes": 10688,
       "durationMs": 480,
       "loop": false,
       "tracks": 80
     },
     "WalkTurn90": {
       "bundle": "base",
-      "compressedBytes": 10997,
+      "compressedBytes": 10688,
       "durationMs": 440,
       "loop": false,
       "tracks": 78
@@ -762,16 +783,16 @@
     },
     "WallPush": {
       "bundle": "base",
-      "compressedBytes": 10997,
+      "compressedBytes": 10688,
       "durationMs": 1000,
       "loop": false,
       "tracks": 82
     }
   },
-  "cookedModelBytes": 5054181,
+  "cookedModelBytes": 5054182,
   "format": "MotionGraph",
   "kind": "Clips",
   "modelScene": "res://.cooked/Models/Hero/model.scn",
-  "rawGlbBytes": 23872756,
+  "rawGlbBytes": 24229312,
   "version": 1
 }

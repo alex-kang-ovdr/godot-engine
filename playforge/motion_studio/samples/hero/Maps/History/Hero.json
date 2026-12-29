@@ -3452,6 +3452,48 @@
     {
       "tool": "map_graph",
       "arguments": {
+        "op": "variable",
+        "id": "ComboStage",
+        "name": "ComboStage (0..3)",
+        "type": "int",
+        "value": 0,
+        "min": 0,
+        "max": 3
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "variable",
+        "id": "ComboExpiry",
+        "name": "ComboExpiry (s)",
+        "type": "float",
+        "value": 0.0,
+        "min": 0.0,
+        "max": 10.0
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "variable",
+        "id": "Hit3Profile",
+        "name": "Hit3Profile (0=Launch 1..6=Spin)",
+        "type": "int",
+        "value": 0,
+        "min": 0,
+        "max": 6
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
         "op": "state_tags",
         "id": "Idle",
         "tags": [
@@ -4848,6 +4890,332 @@
       "tool": "map_graph",
       "arguments": {
         "op": "state",
+        "id": "GuardIdle",
+        "name": "Guard Idle",
+        "x": 860.0,
+        "y": 640.0
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "playback",
+        "id": "GuardIdle",
+        "loop": true,
+        "speed": -1.0,
+        "launch": 0.0,
+        "clip_speed": 1.0
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "physics",
+        "id": "GuardIdle",
+        "mode": "motion",
+        "gravity": 9.8,
+        "speed": 0.0,
+        "launch": 0.0
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_bind",
+      "arguments": {
+        "slot": "GuardIdle",
+        "clip": "Hero_Guard"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "state_group",
+        "id": "GuardIdle",
+        "group": "Combat"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "state_tags",
+        "id": "GuardIdle",
+        "tags": [
+          "ground_action",
+          "vulnerable",
+          "guarding"
+        ]
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "state",
+        "id": "NMGuardPush",
+        "name": "NMGuardPush",
+        "x": 1080.0,
+        "y": 640.0
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "playback",
+        "id": "NMGuardPush",
+        "loop": true,
+        "speed": -1.0,
+        "launch": 0.0
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "physics",
+        "id": "NMGuardPush",
+        "mode": "ragdoll",
+        "gravity": 9.8,
+        "speed": 0.0,
+        "launch": 0.0,
+        "friction": 0.92,
+        "drive": 1.0,
+        "damping": 2.4,
+        "physics_root": "Spine2",
+        "ragdoll_controls": [
+          {
+            "type": "Powered",
+            "bones": [
+              "Spine2",
+              "Ribcage",
+              "Head",
+              "LeftArmUpperarm",
+              "LeftArmForearm",
+              "RightArmUpperarm",
+              "RightArmForearm"
+            ],
+            "maxForce": 88.0,
+            "tau": 0.52,
+            "damping": 0.82,
+            "proportionalRecoveryVelocity": 18.0,
+            "constantRecoveryVelocity": 5.0
+          }
+        ]
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_bind",
+      "arguments": {
+        "slot": "NMGuardPush",
+        "clip": "Hero_Guard"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "state_group",
+        "id": "NMGuardPush",
+        "group": "HitPhysics"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "state",
+        "id": "NMHitReact",
+        "name": "NMHitReact",
+        "x": 1300.0,
+        "y": 640.0
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "playback",
+        "id": "NMHitReact",
+        "loop": false,
+        "speed": -1.0,
+        "launch": 0.0,
+        "clip_speed": 1.25
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "physics",
+        "id": "NMHitReact",
+        "mode": "ragdoll",
+        "gravity": 9.8,
+        "speed": 0.0,
+        "launch": 0.0,
+        "friction": 0.9,
+        "drive": 1.0,
+        "damping": 1.8,
+        "physics_root": "Spine2",
+        "ragdoll_controls": [
+          {
+            "type": "Powered",
+            "bones": [
+              "Spine2",
+              "Ribcage",
+              "Head",
+              "LeftArmUpperarm",
+              "LeftArmForearm",
+              "RightArmUpperarm",
+              "RightArmForearm"
+            ],
+            "maxForce": 34.0,
+            "tau": 0.24,
+            "damping": 0.5,
+            "proportionalRecoveryVelocity": 10.0,
+            "constantRecoveryVelocity": 2.5
+          }
+        ]
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_bind",
+      "arguments": {
+        "slot": "NMHitReact",
+        "clip": "Hero_HitReact"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "state_group",
+        "id": "NMHitReact",
+        "group": "HitPhysics"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "state",
+        "id": "NMAirHitReact",
+        "name": "NMAirHitReact",
+        "x": 1520.0,
+        "y": 640.0
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "playback",
+        "id": "NMAirHitReact",
+        "loop": false,
+        "speed": -1.0,
+        "launch": 0.0,
+        "clip_speed": 1.0
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "physics",
+        "id": "NMAirHitReact",
+        "mode": "ragdoll",
+        "gravity": 9.2,
+        "speed": 0.0,
+        "launch": 0.0,
+        "friction": 0.55,
+        "drive": 1.0,
+        "damping": 0.65,
+        "physics_root": "",
+        "ragdoll_controls": [
+          {
+            "type": "Powered",
+            "bones": [
+              "Spine2",
+              "Ribcage",
+              "Head",
+              "LeftArmUpperarm",
+              "LeftArmForearm",
+              "RightArmUpperarm",
+              "RightArmForearm"
+            ],
+            "maxForce": 28.0,
+            "tau": 0.24,
+            "damping": 0.42,
+            "proportionalRecoveryVelocity": 9.0,
+            "constantRecoveryVelocity": 2.0
+          },
+          {
+            "type": "Powered",
+            "bones": [
+              "LeftLegThigh1",
+              "LeftLegCalf",
+              "LeftLegFoot",
+              "RightLegThigh1",
+              "RightLegCalf",
+              "RightLegFoot"
+            ],
+            "maxForce": 20.0,
+            "tau": 0.18,
+            "damping": 0.36,
+            "proportionalRecoveryVelocity": 7.0,
+            "constantRecoveryVelocity": 1.5
+          }
+        ]
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_bind",
+      "arguments": {
+        "slot": "NMAirHitReact",
+        "clip": "Hero_AirRecoil"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "state_group",
+        "id": "NMAirHitReact",
+        "group": "HitPhysics"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "state",
         "id": "HitStaggerLight",
         "name": "Hit Stagger Light",
         "x": 860.0,
@@ -5237,6 +5605,50 @@
       "arguments": {
         "op": "state_script",
         "id": "LandHard",
+        "on_activate": "on_activate",
+        "on_pre_update": "on_pre_update"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "state_script",
+        "id": "GuardIdle",
+        "on_activate": "on_activate",
+        "on_pre_update": "on_pre_update"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "state_script",
+        "id": "NMGuardPush",
+        "on_activate": "on_activate",
+        "on_pre_update": "on_pre_update"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "state_script",
+        "id": "NMHitReact",
+        "on_activate": "on_activate",
+        "on_pre_update": "on_pre_update"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "state_script",
+        "id": "NMAirHitReact",
         "on_activate": "on_activate",
         "on_pre_update": "on_pre_update"
       },
@@ -5649,6 +6061,267 @@
       "tool": "map_graph",
       "arguments": {
         "op": "link",
+        "id": "Any_GuardIdle",
+        "from": "*",
+        "to": "GuardIdle",
+        "when": "event",
+        "priority": 74,
+        "blend": 0.14,
+        "value": 0.0,
+        "event_name": "PlayGuardIdle",
+        "key": "G",
+        "guard": "tag('ground_action')"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "link",
+        "id": "GuardToIdle",
+        "from": "GuardIdle",
+        "to": "Idle",
+        "when": "event",
+        "priority": 30,
+        "blend": 0.14,
+        "value": 0.0,
+        "event_name": "PlayIdle"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "link",
+        "id": "GuardToIdleSword",
+        "from": "GuardIdle",
+        "to": "IdleSword",
+        "when": "event",
+        "priority": 30,
+        "blend": 0.14,
+        "value": 0.0,
+        "event_name": "PlayIdleSword"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "link",
+        "id": "Any_NMGuardPush",
+        "from": "*",
+        "to": "NMGuardPush",
+        "when": "event",
+        "priority": 88,
+        "blend": 0.05,
+        "value": 0.0,
+        "event_name": "PlayNMGuardPush",
+        "guard": "tag('vulnerable')"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "link",
+        "id": "Any_NMHitReact",
+        "from": "*",
+        "to": "NMHitReact",
+        "when": "event",
+        "priority": 90,
+        "blend": 0.04,
+        "value": 0.0,
+        "event_name": "PlayNMHitReact",
+        "guard": "tag('vulnerable') || state == 'NMGuardPush'"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "link",
+        "id": "Any_NMAirHitReact",
+        "from": "*",
+        "to": "NMAirHitReact",
+        "when": "event",
+        "priority": 92,
+        "blend": 0.05,
+        "value": 0.0,
+        "event_name": "PlayNMAirHitReact",
+        "guard": "tag('vulnerable') || state == 'NMGuardPush' || state == 'NMHitReact' || state == 'NMStagger' || state == 'Ragdoll'"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "link",
+        "id": "NMGuardPushToGuard",
+        "from": "NMGuardPush",
+        "to": "GuardIdle",
+        "when": "event",
+        "priority": 42,
+        "blend": 0.12,
+        "value": 0.0,
+        "event_name": "PlayGuardIdle"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "link",
+        "id": "NMGuardPushToIdle",
+        "from": "NMGuardPush",
+        "to": "Idle",
+        "when": "event",
+        "priority": 40,
+        "blend": 0.14,
+        "value": 0.0,
+        "event_name": "PlayIdle"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "link",
+        "id": "NMGuardPushToRagdoll",
+        "from": "NMGuardPush",
+        "to": "Ragdoll",
+        "when": "event",
+        "priority": 95,
+        "blend": 0.04,
+        "value": 0.0,
+        "event_name": "ImpactRagdoll"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "link",
+        "id": "NMHitReactToGuard",
+        "from": "NMHitReact",
+        "to": "GuardIdle",
+        "when": "event",
+        "priority": 42,
+        "blend": 0.12,
+        "value": 0.0,
+        "event_name": "PlayGuardIdle"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "link",
+        "id": "NMHitReactToIdle",
+        "from": "NMHitReact",
+        "to": "Idle",
+        "when": "event",
+        "priority": 40,
+        "blend": 0.14,
+        "value": 0.0,
+        "event_name": "PlayIdle"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "link",
+        "id": "NMHitReactToRagdoll",
+        "from": "NMHitReact",
+        "to": "Ragdoll",
+        "when": "event",
+        "priority": 95,
+        "blend": 0.04,
+        "value": 0.0,
+        "event_name": "ImpactRagdoll"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "link",
+        "id": "NMAirHitToRagdoll",
+        "from": "NMAirHitReact",
+        "to": "Ragdoll",
+        "when": "event",
+        "priority": 92,
+        "blend": 0.06,
+        "value": 0.0,
+        "event_name": "TouchDown"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "link",
+        "id": "NMAirHitSlamRagdoll",
+        "from": "NMAirHitReact",
+        "to": "Ragdoll",
+        "when": "event",
+        "priority": 93,
+        "blend": 0.06,
+        "value": 0.0,
+        "event_name": "SlamDown"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "link",
+        "id": "NMAirHitToGuard",
+        "from": "NMAirHitReact",
+        "to": "GuardIdle",
+        "when": "event",
+        "priority": 38,
+        "blend": 0.14,
+        "value": 0.0,
+        "event_name": "PlayGuardIdle"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "link",
+        "id": "NMAirHitToIdle",
+        "from": "NMAirHitReact",
+        "to": "Idle",
+        "when": "event",
+        "priority": 36,
+        "blend": 0.14,
+        "value": 0.0,
+        "event_name": "PlayIdle"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "link",
         "id": "Any_HitLight",
         "from": "*",
         "to": "HitStaggerLight",
@@ -5868,7 +6541,7 @@
       "delay": 0.0
     }
   ],
-  "cursor": 471,
+  "cursor": 515,
   "theme": {
     "label": "Hero · Combat & 4-Dir Recovery",
     "color": "65ffcf",

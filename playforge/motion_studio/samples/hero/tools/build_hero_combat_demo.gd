@@ -25,6 +25,9 @@ const EXTRA_CLIPS := [
 	"Hero_AirLauncher",
 	"Hero_AirAttack",
 	"Hero_AirSlam",
+	"Hero_Guard",
+	"Hero_HitReact",
+	"Hero_AirRecoil",
 	"MeleeKick0",
 	"MeleeKick90",
 	"MeleeKick180",
@@ -34,6 +37,16 @@ const EXTRA_CLIPS := [
 	"SwordExtend02",
 	"InAirToLandHard",
 	"InAirFromBigJump",
+]
+
+const UPPER_7_BONES := [
+	"Spine2", "Ribcage", "Head",
+	"LeftArmUpperarm", "LeftArmForearm",
+	"RightArmUpperarm", "RightArmForearm",
+]
+const LOWER_6_BONES := [
+	"LeftLegThigh1", "LeftLegCalf", "LeftLegFoot",
+	"RightLegThigh1", "RightLegCalf", "RightLegFoot",
 ]
 
 func _write_utf8(res_path: String, text: String) -> void:
@@ -77,7 +90,7 @@ func _add_state(b: Builder, h: History, w: Node3D, id: String, nm: String, clip:
 	if not _g(b, h, w, pb):
 		return false
 	var phys := {"op": "physics", "id": id, "mode": mode, "gravity": float(extra_phys.get("gravity", 9.8)), "speed": maxf(0.0, speed), "launch": launch}
-	for k in ["ccd", "friction", "drive", "damping", "keep_attachments"]:
+	for k in ["ccd", "friction", "drive", "damping", "keep_attachments", "physics_root", "ragdoll_controls"]:
 		if extra_phys.has(k):
 			phys[k] = extra_phys[k]
 	if not _g(b, h, w, phys):
@@ -184,6 +197,9 @@ func run() -> void:
 		{"id": "AutoRecover", "name": "AutoRecover", "type": "bool", "value": false},
 		{"id": "HandIkOn", "name": "HandIkOn", "type": "bool", "value": false},
 		{"id": "HandIkWeight", "name": "HandIkWeight", "type": "float", "value": 0.0, "min": 0.0, "max": 1.0},
+		{"id": "ComboStage", "name": "ComboStage (0..3)", "type": "int", "value": 0, "min": 0, "max": 3},
+		{"id": "ComboExpiry", "name": "ComboExpiry (s)", "type": "float", "value": 0.0, "min": 0.0, "max": 10.0},
+		{"id": "Hit3Profile", "name": "Hit3Profile (0=Launch 1..6=Spin)", "type": "int", "value": 0, "min": 0, "max": 6},
 	]
 	for v in new_vars:
 		var va := {"op": "variable", "id": v.id, "name": v.name, "type": v.type, "value": v.value}
@@ -242,7 +258,58 @@ func run() -> void:
 	ok = ok and _add_state(b, h, w, "AirSlam", "Air Slam Cleave", "Hero_AirSlam", 1520, 560, "AerialCombat", false, "once", 1.2, 0.0, {"clip_speed": 1.0}, {"gravity": 16.5}, ["airborne", "vulnerable"])
 	ok = ok and _add_state(b, h, w, "LandHard", "Land Hard", "InAirToLandHard", 1520, 690, "AerialCombat", false, "once", 0.0, 0.0, {"clip_speed": 1.15}, {"gravity": 9.8}, ["ground_action", "vulnerable"])
 
-	# 5. Add Hit Physics & 4-Way Pose-Matched Recovery States
+	# 5. Add Hit Physics & 4-Way Pose-Matched Recovery States (incl. OVDR Combat v2 Guard + Partial/Full Powered)
+	ok = ok and _add_state(b, h, w, "GuardIdle", "Guard Idle", "Hero_Guard", 860, 640, "Combat", true, "motion", 0.0, 0.0, {"clip_speed": 1.0}, {"gravity": 9.8}, ["ground_action", "vulnerable", "guarding"])
+	ok = ok and _add_state(b, h, w, "NMGuardPush", "NMGuardPush", "Hero_Guard", 1080, 640, "HitPhysics", true, "ragdoll", 0.0, 0.0, {}, {
+		"gravity": 9.8, "damping": 2.4, "friction": 0.92, "drive": 1.0,
+		"physics_root": "Spine2",
+		"ragdoll_controls": [{
+			"type": "Powered",
+			"bones": UPPER_7_BONES.duplicate(),
+			"maxForce": 88.0,
+			"tau": 0.52,
+			"damping": 0.82,
+			"proportionalRecoveryVelocity": 18.0,
+			"constantRecoveryVelocity": 5.0,
+		}],
+	})
+	ok = ok and _add_state(b, h, w, "NMHitReact", "NMHitReact", "Hero_HitReact", 1300, 640, "HitPhysics", false, "ragdoll", 0.0, 0.0, {"clip_speed": 1.25}, {
+		"gravity": 9.8, "damping": 1.8, "friction": 0.90, "drive": 1.0,
+		"physics_root": "Spine2",
+		"ragdoll_controls": [{
+			"type": "Powered",
+			"bones": UPPER_7_BONES.duplicate(),
+			"maxForce": 34.0,
+			"tau": 0.24,
+			"damping": 0.50,
+			"proportionalRecoveryVelocity": 10.0,
+			"constantRecoveryVelocity": 2.5,
+		}],
+	})
+	ok = ok and _add_state(b, h, w, "NMAirHitReact", "NMAirHitReact", "Hero_AirRecoil", 1520, 640, "HitPhysics", false, "ragdoll", 0.0, 0.0, {"clip_speed": 1.0}, {
+		"gravity": 9.2, "damping": 0.65, "friction": 0.55, "drive": 1.0,
+		"physics_root": "",
+		"ragdoll_controls": [
+			{
+				"type": "Powered",
+				"bones": UPPER_7_BONES.duplicate(),
+				"maxForce": 28.0,
+				"tau": 0.24,
+				"damping": 0.42,
+				"proportionalRecoveryVelocity": 9.0,
+				"constantRecoveryVelocity": 2.0,
+			},
+			{
+				"type": "Powered",
+				"bones": LOWER_6_BONES.duplicate(),
+				"maxForce": 20.0,
+				"tau": 0.18,
+				"damping": 0.36,
+				"proportionalRecoveryVelocity": 7.0,
+				"constantRecoveryVelocity": 1.5,
+			},
+		],
+	})
 	ok = ok and _add_state(b, h, w, "HitStaggerLight", "Hit Stagger Light", "LandStop", 860, 740, "HitPhysics", false, "once", 0.0, 0.0, {"clip_speed": 1.45}, {"gravity": 9.8}, ["vulnerable"])
 	ok = ok and _add_state(b, h, w, "NMStagger", "NMStagger", "Idle", 1080, 740, "HitPhysics", true, "ragdoll", 0.0, 0.0, {}, {"gravity": 9.8, "damping": 2.4, "friction": 0.92, "drive": 0.85})
 	ok = ok and _add_state(b, h, w, "AirJuggled", "AirJuggled", "Falling", 1080, 870, "HitPhysics", true, "ragdoll", 0.0, 0.0, {}, {"gravity": 9.2, "damping": 0.65, "friction": 0.55, "drive": 0.35})
@@ -257,7 +324,7 @@ func run() -> void:
 	})
 
 	# Attach script hooks on combat / physics / recovery states, preserving any existing hooks
-	for sid in ["MeleeKick", "SwordExtend", "AirLauncher", "AirChase", "AirAttack", "AirSlam", "LandHard", "HitStaggerLight", "NMStagger", "AirJuggled", "Ragdoll", "Recover", "Idle", "IdleSword", "LandStop", "LandRun"]:
+	for sid in ["MeleeKick", "SwordExtend", "AirLauncher", "AirChase", "AirAttack", "AirSlam", "LandHard", "GuardIdle", "NMGuardPush", "NMHitReact", "NMAirHitReact", "HitStaggerLight", "NMStagger", "AirJuggled", "Ragdoll", "Recover", "Idle", "IdleSword", "LandStop", "LandRun"]:
 		if b.actor.graph.nodes.has(sid):
 			var scr: Dictionary = (b.actor.graph.nodes[sid].get("script", {}) as Dictionary).duplicate(true)
 			scr["op"] = "state_script"; scr["id"] = sid
@@ -287,6 +354,23 @@ func run() -> void:
 	ok = ok and _link(b, h, w, "AirSlamLand", "AirSlam", "LandHard", "grounded", 50, 0.10, 0.0, {"trigger_enter": 0.18, "trigger_normalized": true})
 	ok = ok and _link(b, h, w, "AirSlamFall", "AirSlam", "Falling", "finished", 25, 0.14)
 	ok = ok and _link(b, h, w, "LandHardDone", "LandHard", "IdleSword", "finished", 25, 0.16)
+
+	ok = ok and _link(b, h, w, "Any_GuardIdle", "*", "GuardIdle", "event", 74, 0.14, 0.0, {"event_name": "PlayGuardIdle", "key": "G", "guard": "tag('ground_action')"})
+	ok = ok and _link(b, h, w, "GuardToIdle", "GuardIdle", "Idle", "event", 30, 0.14, 0.0, {"event_name": "PlayIdle"})
+	ok = ok and _link(b, h, w, "GuardToIdleSword", "GuardIdle", "IdleSword", "event", 30, 0.14, 0.0, {"event_name": "PlayIdleSword"})
+	ok = ok and _link(b, h, w, "Any_NMGuardPush", "*", "NMGuardPush", "event", 88, 0.05, 0.0, {"event_name": "PlayNMGuardPush", "guard": "tag('vulnerable')"})
+	ok = ok and _link(b, h, w, "Any_NMHitReact", "*", "NMHitReact", "event", 90, 0.04, 0.0, {"event_name": "PlayNMHitReact", "guard": "tag('vulnerable') || state == 'NMGuardPush'"})
+	ok = ok and _link(b, h, w, "Any_NMAirHitReact", "*", "NMAirHitReact", "event", 92, 0.05, 0.0, {"event_name": "PlayNMAirHitReact", "guard": "tag('vulnerable') || state == 'NMGuardPush' || state == 'NMHitReact' || state == 'NMStagger' || state == 'Ragdoll'"})
+	ok = ok and _link(b, h, w, "NMGuardPushToGuard", "NMGuardPush", "GuardIdle", "event", 42, 0.12, 0.0, {"event_name": "PlayGuardIdle"})
+	ok = ok and _link(b, h, w, "NMGuardPushToIdle", "NMGuardPush", "Idle", "event", 40, 0.14, 0.0, {"event_name": "PlayIdle"})
+	ok = ok and _link(b, h, w, "NMGuardPushToRagdoll", "NMGuardPush", "Ragdoll", "event", 95, 0.04, 0.0, {"event_name": "ImpactRagdoll"})
+	ok = ok and _link(b, h, w, "NMHitReactToGuard", "NMHitReact", "GuardIdle", "event", 42, 0.12, 0.0, {"event_name": "PlayGuardIdle"})
+	ok = ok and _link(b, h, w, "NMHitReactToIdle", "NMHitReact", "Idle", "event", 40, 0.14, 0.0, {"event_name": "PlayIdle"})
+	ok = ok and _link(b, h, w, "NMHitReactToRagdoll", "NMHitReact", "Ragdoll", "event", 95, 0.04, 0.0, {"event_name": "ImpactRagdoll"})
+	ok = ok and _link(b, h, w, "NMAirHitToRagdoll", "NMAirHitReact", "Ragdoll", "event", 92, 0.06, 0.0, {"event_name": "TouchDown"})
+	ok = ok and _link(b, h, w, "NMAirHitSlamRagdoll", "NMAirHitReact", "Ragdoll", "event", 93, 0.06, 0.0, {"event_name": "SlamDown"})
+	ok = ok and _link(b, h, w, "NMAirHitToGuard", "NMAirHitReact", "GuardIdle", "event", 38, 0.14, 0.0, {"event_name": "PlayGuardIdle"})
+	ok = ok and _link(b, h, w, "NMAirHitToIdle", "NMAirHitReact", "Idle", "event", 36, 0.14, 0.0, {"event_name": "PlayIdle"})
 
 	ok = ok and _link(b, h, w, "Any_HitLight", "*", "HitStaggerLight", "event", 87, 0.06, 0.0, {"event_name": "HitLight", "guard": "tag('vulnerable')"})
 	ok = ok and _link(b, h, w, "Any_HitNMPush", "*", "NMStagger", "event", 89, 0.06, 0.0, {"event_name": "HitNMPush", "guard": "tag('vulnerable')"})

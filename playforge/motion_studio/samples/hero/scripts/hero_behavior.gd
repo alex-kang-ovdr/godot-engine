@@ -28,6 +28,7 @@ var _swing_hit_done := {}
 var _launch_chain_window := {}
 static var _pending_impulses := {}
 static var _nm_stagger_window := {}
+static var _slides := {}
 
 func _aid(actor) -> int:
 	return actor.get_instance_id() if is_instance_valid(actor) else 0
@@ -136,6 +137,27 @@ func _classify_fallen_dir(actor) -> int:
 		return 1 if face_y > 0.0 else 0
 	return 2 if right_y > 0.0 else 3
 
+func _apply_hit3_profile(opp: CharacterBody3D, prof_idx: int, hit_dir: Vector3, right_w: Vector3, up_w: Vector3) -> void:
+	var tilt_ax := up_w.cross(hit_dir).normalized()
+	var id := _aid(opp)
+	var p := {}
+	match prof_idx:
+		1: # ForcePush
+			p = {"target_state": "Ragdoll", "kind": "ovdr_force", "bone": "Ribcage", "spread": 0.72, "dur": 0.18, "accel": hit_dir * 48.0 + up_w * 11.5, "ang": tilt_ax * 5.5}
+		2: # SpinKickYaw
+			p = {"target_state": "Ragdoll", "kind": "ovdr_impulse", "bone": "Ribcage", "spread": 0.62, "replace": false, "offset": right_w * 0.18 + up_w * 0.10, "vel": (hit_dir * 0.90 + right_w * 0.42).normalized() * 7.40 + up_w * 2.40, "ang": up_w * 18.5}
+		3: # LeftFlankCross
+			p = {"target_state": "Ragdoll", "kind": "ovdr_impulse", "bone": "Ribcage", "spread": 0.60, "replace": false, "offset": -right_w * 0.18 + up_w * 0.10, "vel": (hit_dir * 0.85 - right_w * 0.52).normalized() * 6.80 + up_w * 2.10, "ang": -up_w * 16.0 + hit_dir * 6.5}
+		4: # UppercutBackflip
+			p = {"target_state": "Ragdoll", "kind": "ovdr_impulse", "bone": "Ribcage", "spread": 0.68, "replace": false, "offset": Vector3.ZERO, "vel": hit_dir * 3.80 + up_w * 7.40, "ang": tilt_ax * 15.0}
+		5: # LowLegSweep
+			p = {"target_state": "Ragdoll", "kind": "ovdr_impulse", "bone": "LeftLegCalf", "spread": 0.22, "replace": false, "offset": Vector3.ZERO, "vel": hit_dir * 5.80 + up_w * 1.90, "ang": -tilt_ax * 13.5 + up_w * 8.0}
+		6: # CorkscrewForce
+			p = {"target_state": "Ragdoll", "kind": "ovdr_force", "bone": "Ribcage", "spread": 0.66, "dur": 0.16, "accel": (hit_dir * 0.86 + right_w * 0.50).normalized() * 49.0 + up_w * 17.5, "ang": up_w * 13.5 + hit_dir * 11.0}
+		_:
+			return
+	_pending_impulses[id] = p
+
 func _apply_pending_impulse(actor, state_id: String) -> void:
 	var id := _aid(actor)
 	if not _pending_impulses.has(id):
@@ -145,9 +167,31 @@ func _apply_pending_impulse(actor, state_id: String) -> void:
 		return
 	if not ("physical" in actor) or actor.physical == null or actor.physical.bodies.is_empty():
 		return
+	var wait_ticks := int(info.get("delay_ticks", 0))
+	if wait_ticks > 0:
+		info["delay_ticks"] = wait_ticks - 1
+		_pending_impulses[id] = info
+		return
 	_pending_impulses.erase(id)
 	var kind: String = str(info.get("kind", "knockdown"))
-	var target_bone: String = str(info.get("hit_bone", "Ribcage"))
+	var target_bone: String = str(info.get("hit_bone", info.get("bone", "Ribcage")))
+	if kind == "ovdr_impulse":
+		var dv: Vector3 = info.get("vel", Vector3.ZERO)
+		var sp: float = float(info.get("spread", 0.5))
+		var rep: bool = bool(info.get("replace", false))
+		var off: Vector3 = info.get("offset", Vector3.ZERO)
+		var ang: Vector3 = info.get("ang", Vector3.ZERO)
+		actor.physical.apply_combat_impulse(target_bone, dv, sp, rep, off, ang)
+		log_script(actor, "Hero: OVDR impulse (%s) bone=%s dv=%s ang=%s" % [state_id, target_bone, str(dv), str(ang)])
+		return
+	if kind == "ovdr_force":
+		var acc: Vector3 = info.get("accel", Vector3.ZERO)
+		var sp_f: float = float(info.get("spread", 0.6))
+		var dur_f: float = float(info.get("dur", 0.16))
+		var ang_f: Vector3 = info.get("ang", Vector3.ZERO)
+		actor.physical.queue_combat_force(target_bone, acc, sp_f, dur_f, ang_f)
+		log_script(actor, "Hero: OVDR force (%s) bone=%s acc=%s dur=%.2f" % [state_id, target_bone, str(acc), dur_f])
+		return
 	if kind == "nm_push":
 		var pdir: Vector3 = info.get("dir", Vector3.FORWARD)
 		var pside: Vector3 = info.get("side", Vector3.RIGHT)
@@ -240,7 +284,7 @@ func _check_combat_hit(actor, state_id: String) -> void:
 
 	if state_id == "AirAttack":
 		var opp_py := opp_pos.y
-		var opp_airborne := (opp_st in ["AirJuggled", "Falling", "JumpSpot", "RunJump"]) or (opp_st == "Ragdoll" and opp_py >= 0.78)
+		var opp_airborne := (opp_st in ["AirJuggled", "NMAirHitReact", "Falling", "JumpSpot", "RunJump"]) or (opp_st == "Ragdoll" and opp_py >= 0.78)
 		if not opp_airborne:
 			return
 		if delta_3d.length() > 3.20 or absf(delta_3d.y) > 2.60:
@@ -256,23 +300,31 @@ func _check_combat_hit(actor, state_id: String) -> void:
 			actor.active_camera_shake = 0.36
 		if actor is CharacterBody3D:
 			(actor as CharacterBody3D).velocity.y = maxf((actor as CharacterBody3D).velocity.y, 2.2)
+		var tilt_ax_a := Vector3.UP.cross(hit_dir).normalized()
 		if opp_has_phys:
-			var jug_spin: Vector3 = actor3.global_basis.x * 1.3 + Vector3.UP * 0.7
-			for bk in opp.physical.bodies:
-				var rb: RigidBody3D = opp.physical.bodies[bk]
-				if is_instance_valid(rb):
-					var vy_new := maxf(rb.linear_velocity.y, 0.0) * 0.25 + 5.2
-					rb.linear_velocity = Vector3(hit_dir.x * 1.2, vy_new, hit_dir.z * 1.2)
-					rb.angular_velocity = jug_spin
+			if opp_st == "NMAirHitReact":
+				opp.physical.apply_combat_impulse("Ribcage", hit_dir * 5.20 + Vector3.UP * 2.40, 0.58, false, Vector3.ZERO, Vector3.UP * 12.5 + tilt_ax_a * 6.0)
+			else:
+				var jug_spin: Vector3 = tilt_ax_a * 1.3 + Vector3.UP * 0.7
+				for bk in opp.physical.bodies:
+					var rb: RigidBody3D = opp.physical.bodies[bk]
+					if is_instance_valid(rb):
+						var vy_new := maxf(rb.linear_velocity.y, 0.0) * 0.25 + 5.2
+						rb.linear_velocity = Vector3(hit_dir.x * 1.2, vy_new, hit_dir.z * 1.2)
+						rb.angular_velocity = jug_spin
 		else:
 			_pending_impulses[_aid(opp)] = {
-				"target_state": "AirJuggled",
-				"kind": "air_launch",
-				"vel": hit_dir * 1.2 + Vector3.UP * 5.8,
-				"spin": actor3.global_basis.x * 1.1,
+				"target_state": "NMAirHitReact",
+				"kind": "ovdr_impulse",
+				"bone": "Ribcage",
+				"spread": 0.58,
+				"replace": false,
+				"vel": hit_dir * 5.20 + Vector3.UP * 2.40,
+				"ang": Vector3.UP * 12.5 + tilt_ax_a * 6.0,
+				"delay_ticks": 1,
 			}
-			fire_event(opp, "LaunchAir")
-		log_script(actor, "Hero: AirAttack HIT %s (air_combo=%d, opp_y=%.2f)" % [opp.name, int(get_var(actor, "AirComboCount", 0)), opp_py])
+			fire_event(opp, "PlayNMAirHitReact")
+		log_script(actor, "Hero: AirAttack HIT %s (air_combo=%d, opp_y=%.2f, opp_st=%s)" % [opp.name, int(get_var(actor, "AirComboCount", 0)), opp_py, opp_st])
 		return
 
 	if state_id == "AirSlam":
@@ -310,9 +362,9 @@ func _check_combat_hit(actor, state_id: String) -> void:
 		return
 
 	# Ground attacks: MeleeKick, SwordAttack, SwordExtend, AirLauncher
-	if opp_st in ["Ragdoll", "AirJuggled"]:
+	if opp_st in ["Ragdoll", "AirJuggled", "NMAirHitReact"]:
 		return
-	var reach := 1.80 if state_id == "MeleeKick" else (2.65 if state_id == "AirLauncher" else 2.50)
+	var reach := 1.85 if state_id == "MeleeKick" else (2.65 if state_id == "AirLauncher" else 2.50)
 	if horiz_dist < 0.05 or horiz_dist > reach:
 		return
 	if fwd_n.dot(hit_dir) < (0.15 if state_id == "AirLauncher" else 0.20):
@@ -323,77 +375,121 @@ func _check_combat_hit(actor, state_id: String) -> void:
 	if "active_camera_shake" in actor and not bool(actor.suppress_camera):
 		actor.active_camera_shake = 0.42 if state_id == "AirLauncher" else 0.38
 	var hit_bone := _find_closest_hit_bone(actor, opp, state_id)
-	var opp_staggered := (opp_st in ["HitStaggerLight", "NMStagger"]) or _nm_stagger_window.has(_aid(opp))
+	var up_w := Vector3.UP
+	var right_w := hit_dir.cross(up_w).normalized()
+	var tilt_ax := up_w.cross(hit_dir).normalized()
 	if opp_st != "NMStagger":
-		opp.rotation.y = atan2(hit_dir.x, hit_dir.z)
+		opp.rotation.y = atan2(-hit_dir.x, -hit_dir.z)
 		if "orbit" in opp:
 			opp.orbit = opp.rotation.y
 
 	if state_id == "AirLauncher":
 		_nm_stagger_window.erase(_aid(opp))
+		_slides.erase(_aid(opp))
+		set_var(opp, "ComboStage", 0)
+		set_var(opp, "ComboExpiry", 0.0)
 		set_var(actor, "LaunchChainReady", true)
-		_launch_chain_window[id] = 0.90
+		_launch_chain_window[id] = 1.10
 		var hp_l := clampf(float(get_var(opp, "HP", 100.0)) - 20.0, 0.0, 100.0)
 		set_var(opp, "HP", hp_l)
 		set_var(opp, "JuggleCount", int(get_var(opp, "JuggleCount", 0)) + 1)
 		apply_hit_reaction(opp, hit_bone, Vector3.UP * 10.0 + hit_dir * 4.5, 1.2)
-		var launch_vel := Vector3.UP * 7.8 + hit_dir * 1.4
-		var launch_spin: Vector3 = actor3.global_basis.x * 1.15
-		if opp_has_phys:
-			for bk in opp.physical.bodies:
-				var rb: RigidBody3D = opp.physical.bodies[bk]
-				if is_instance_valid(rb):
-					rb.linear_velocity = launch_vel
-					rb.angular_velocity = launch_spin
-		else:
-			_pending_impulses[_aid(opp)] = {
-				"target_state": "AirJuggled",
-				"kind": "air_launch",
-				"vel": launch_vel,
-				"spin": launch_spin,
+		var launch_vel := Vector3.UP * 7.0 + hit_dir * 0.95
+		var launch_ang := tilt_ax * 4.2
+		_pending_impulses[_aid(opp)] = {
+			"target_state": "NMAirHitReact",
+			"kind": "ovdr_impulse",
+			"bone": "Ribcage",
+			"spread": 0.68,
+			"replace": true,
+			"vel": launch_vel,
+			"ang": launch_ang,
+			"delay_ticks": 1,
+		}
+		fire_event(opp, "PlayNMAirHitReact")
+		log_script(actor, "Hero: AirLauncher HIT %s -> NMAirHitReact vel=%s" % [opp.name, str(launch_vel)])
+		return
+
+	# OVDR Combat v2 3-Hit Stagger -> Launch Combo ("3단 피격 띄우기"):
+	# Hit 1 (Stage 0) -> NMGuardPush (UpperTorso01, maxForce=88, slide 0.24m/0.28s, rec 0.46s)
+	# Hit 2 (Stage 1) -> NMHitReact  (UpperTorso01, maxForce=34, slide 0.42m/0.36s, rec 0.62s)
+	# Hit 3 (Stage 2) -> NMAirHitReact (Launch: +7.0m/s up, +0.95m/s fwd, 2 Powered groups) OR Ragdoll profile 1..6
+	var opp_id := _aid(opp)
+	var stage := int(get_var(opp, "ComboStage", 0))
+	if opp_st == "NMGuardPush":
+		stage = 1
+	elif opp_st == "NMHitReact":
+		stage = 2
+
+	if state_id == "MeleeKick" or state_id in SWORD_GROUND_STATES:
+		if stage == 0:
+			var hp_1 := clampf(float(get_var(opp, "HP", 100.0)) - 14.0, 0.0, 100.0)
+			set_var(opp, "HP", hp_1)
+			set_var(opp, "ComboStage", 0)
+			set_var(opp, "ComboExpiry", 0.0)
+			_slides[opp_id] = {"dir": hit_dir, "dist": 0.24, "dur": 0.28, "t": 0.0, "prev": 0.0}
+			_pending_impulses[opp_id] = {
+				"target_state": "NMGuardPush",
+				"kind": "ovdr_impulse",
+				"bone": "Ribcage",
+				"spread": 0.35,
+				"replace": false,
+				"offset": Vector3.ZERO,
+				"vel": hit_dir * 1.45,
+				"ang": tilt_ax * 1.6,
+				"delay_ticks": 1,
 			}
-		fire_event(opp, "LaunchAir")
-		log_script(actor, "Hero: AirLauncher HIT %s -> AirJuggled vel=%s" % [opp.name, str(launch_vel)])
-		return
-
-	if state_id == "MeleeKick":
-		var hp_k := clampf(float(get_var(opp, "HP", 100.0)) - 16.0, 0.0, 100.0)
-		set_var(opp, "HP", hp_k)
-		opp.velocity += hit_dir * 4.5
-		if "modifier" in opp and is_instance_valid(opp.modifier):
-			opp.modifier.impulse(-4.5)
-		apply_hit_reaction(opp, hit_bone, hit_dir * 7.5 + Vector3.UP * 1.5, 1.0)
-		fire_event(opp, "HitLight")
-		log_script(actor, "Hero: MeleeKick HIT Light -> %s bone=%s hp=%.0f" % [opp.name, hit_bone, hp_k])
-		return
-
-	# SwordAttack / SwordExtend
-	var dmg := 40.0 if state_id == "SwordAttack" else 48.0
-	var hp_after := clampf(float(get_var(opp, "HP", 100.0)) - dmg, 0.0, 100.0)
-	set_var(opp, "HP", hp_after)
-	if state_id == "SwordAttack" and not opp_staggered and hp_after > 45.0:
-		_nm_stagger_window[_aid(opp)] = 3.5
-		_pending_impulses[_aid(opp)] = {
-			"target_state": "NMStagger",
-			"kind": "nm_push",
-			"dir": hit_dir,
-			"side": actor3.global_basis.x,
-			"hit_bone": hit_bone,
-		}
-		fire_event(opp, "HitNMPush")
-		log_script(actor, "Hero: SwordAttack HIT #1 NM Pushback -> %s hp=%.0f" % [opp.name, hp_after])
-	else:
-		_nm_stagger_window.erase(_aid(opp))
-		apply_hit_reaction(opp, hit_bone, hit_dir * 11.0 + Vector3.UP * 2.0, 1.3)
-		_pending_impulses[_aid(opp)] = {
-			"target_state": "Ragdoll",
-			"kind": "knockdown",
-			"vel": hit_dir * 46.0 + Vector3.UP * 14.0,
-			"hit_bone": hit_bone,
-		}
-		set_var(opp, "HP", 100.0)
-		fire_event(opp, "ImpactRagdoll")
-		log_script(actor, "Hero: Sword HIT #2 Knockdown Ragdoll -> %s" % opp.name)
+			fire_event(opp, "PlayNMGuardPush")
+			log_script(actor, "Hero: Combat Hit #1 (Guard Push) -> %s hp=%.0f" % [opp.name, hp_1])
+			return
+		elif stage == 1:
+			var hp_2 := clampf(float(get_var(opp, "HP", 100.0)) - 22.0, 0.0, 100.0)
+			set_var(opp, "HP", hp_2)
+			set_var(opp, "ComboStage", 1)
+			set_var(opp, "ComboExpiry", 0.0)
+			_slides[opp_id] = {"dir": hit_dir, "dist": 0.42, "dur": 0.36, "t": 0.0, "prev": 0.0}
+			_pending_impulses[opp_id] = {
+				"target_state": "NMHitReact",
+				"kind": "ovdr_impulse",
+				"bone": "Ribcage",
+				"spread": 0.30,
+				"replace": false,
+				"offset": right_w * 0.14 + up_w * 0.10,
+				"vel": hit_dir * 2.40,
+				"ang": up_w * 3.8 + tilt_ax * 3.2,
+				"delay_ticks": 1,
+			}
+			fire_event(opp, "PlayNMHitReact")
+			log_script(actor, "Hero: Combat Hit #2 (NMHitReact) -> %s hp=%.0f" % [opp.name, hp_2])
+			return
+		else:
+			_slides.erase(opp_id)
+			_nm_stagger_window.erase(opp_id)
+			set_var(opp, "ComboStage", 0)
+			set_var(opp, "ComboExpiry", 0.0)
+			var prof_idx := int(get_var(actor, "Hit3Profile", 0))
+			if prof_idx >= 1 and prof_idx <= 6:
+				set_var(opp, "HP", 100.0)
+				_apply_hit3_profile(opp, prof_idx, hit_dir, right_w, up_w)
+				fire_event(opp, "ImpactRagdoll")
+				log_script(actor, "Hero: Combat Hit #3 (Ragdoll profile=%d) -> %s" % [prof_idx, opp.name])
+			else:
+				set_var(actor, "LaunchChainReady", true)
+				_launch_chain_window[id] = 1.10
+				set_var(opp, "JuggleCount", int(get_var(opp, "JuggleCount", 0)) + 1)
+				_pending_impulses[opp_id] = {
+					"target_state": "NMAirHitReact",
+					"kind": "ovdr_impulse",
+					"bone": "Ribcage",
+					"spread": 0.68,
+					"replace": true,
+					"vel": up_w * 7.0 + hit_dir * 0.95,
+					"ang": tilt_ax * 4.2,
+					"delay_ticks": 1,
+				}
+				fire_event(opp, "PlayNMAirHitReact")
+				log_script(actor, "Hero: Combat Hit #3 (3-Hit Air Launch!) -> %s NMAirHitReact" % opp.name)
+			return
 
 func _tick_housekeeping(actor, dt: float) -> void:
 	var id := _aid(actor)
@@ -410,6 +506,27 @@ func _tick_housekeeping(actor, dt: float) -> void:
 			set_var(actor, "LaunchChainReady", false)
 		else:
 			_launch_chain_window[id] = lw
+	if _slides.has(id) and actor is CharacterBody3D:
+		var sl: Dictionary = _slides[id]
+		var nt := float(sl.t) + dt
+		var dur := maxf(0.01, float(sl.dur))
+		var u := clampf(nt / dur, 0.0, 1.0)
+		var d_cur := float(sl.dist) * u * (2.0 - u)
+		var step := d_cur - float(sl.prev)
+		sl.t = nt
+		sl.prev = d_cur
+		if step > 0.0001:
+			(actor as CharacterBody3D).move_and_collide((sl.dir as Vector3) * step)
+		if u >= 1.0:
+			_slides.erase(id)
+	var exp_t := float(get_var(actor, "ComboExpiry", 0.0))
+	if exp_t > 0.0:
+		exp_t -= dt
+		if exp_t <= 0.0:
+			set_var(actor, "ComboExpiry", 0.0)
+			set_var(actor, "ComboStage", 0)
+		else:
+			set_var(actor, "ComboExpiry", exp_t)
 
 func on_activate(actor, state_id: String) -> void:
 	if not is_instance_valid(actor):
@@ -453,6 +570,13 @@ func on_activate(actor, state_id: String) -> void:
 			set_var(actor, "AirComboCount", 0)
 	elif state_id == "NMStagger":
 		set_var(actor, "RagdollSettleTime", 0.0)
+	elif state_id == "NMGuardPush":
+		set_var(actor, "RagdollSettleTime", 0.0)
+	elif state_id == "NMHitReact":
+		set_var(actor, "RagdollSettleTime", 0.0)
+	elif state_id == "NMAirHitReact":
+		set_var(actor, "Airborne", true)
+		set_var(actor, "RagdollSettleTime", 0.0)
 	elif state_id == "AirJuggled":
 		set_var(actor, "Airborne", true)
 		set_var(actor, "RagdollSettleTime", 0.0)
@@ -477,6 +601,26 @@ func on_pre_update(actor, state_id: String, dt: float) -> void:
 	_tick_housekeeping(actor, dt)
 	if state_id in COMBAT_STATES:
 		_check_combat_hit(actor, state_id)
+	elif state_id == "NMGuardPush":
+		_apply_pending_impulse(actor, state_id)
+		if float(actor.state_time) >= 0.46:
+			_slides.erase(_aid(actor))
+			set_var(actor, "ComboStage", 1)
+			set_var(actor, "ComboExpiry", 3.0)
+			fire_event(actor, "PlayGuardIdle")
+	elif state_id == "NMHitReact":
+		_apply_pending_impulse(actor, state_id)
+		if float(actor.state_time) >= 0.62:
+			_slides.erase(_aid(actor))
+			set_var(actor, "ComboStage", 2)
+			set_var(actor, "ComboExpiry", 3.0)
+			fire_event(actor, "PlayGuardIdle")
+	elif state_id == "NMAirHitReact":
+		_apply_pending_impulse(actor, state_id)
+		if ("physical" in actor) and actor.physical != null and is_instance_valid(actor.physical.anchor):
+			var py_a: float = float(actor.physical.anchor.global_position.y)
+			if float(actor.state_time) >= 0.88 or (float(actor.state_time) >= 0.48 and py_a <= 0.68):
+				fire_event(actor, "TouchDown")
 	elif state_id == "NMStagger":
 		_apply_pending_impulse(actor, state_id)
 		var py := 1.0

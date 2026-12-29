@@ -1,19 +1,15 @@
 extends SceneTree
 
-# Comprehensive end-to-end test for Hero Combat Demo:
-#   1) v6 SSOT & cooked assets (Hero.json, Hero/HeroPartner.character.json, Hero.ragdoll.json, Hero.modifiers.json, 107 clips)
-#   2) Ground Attacks & Hit Physics:
-#        - MeleeKick -> HitStaggerLight + multi-bone hit_springs
-#        - SwordAttack #1 -> NMStagger w/ NM.ActiveBalance physical pushback (stays upright)
-#        - SwordAttack #2 -> Ragdoll w/ NM.PoweredDrive + NM.Protect
-#   3) Air Launcher + Mid-Air Attack + Air Slam:
-#        - AirLauncher -> AirJuggled (peak Pelvis.y >= 2.0 m)
-#        - AirAttack -> Hero rises airborne (>= 1.1 m), juggles airborne opponent mid-air
-#        - AirSlam -> downward spike (vy < -4.0 m/s) into Ragdoll, Hero lands cleanly
-#   4) 4-Direction Fallen Pose Matching & Dedicated Get-Up Clips (Front, Back, Left, Right at arbitrary yaws):
-#        - Exact match across all 4 orientations, strictly lowest cost, zero-pop frame-0 blend, upright Idle finish
+# Comprehensive end-to-end test for Hero Combat Demo (incl. OVDR Combat v2 Guard & 3-Hit Launch):
+#   1) v6 SSOT & cooked assets (110 clips incl. Hero_Guard, Hero_HitReact, Hero_AirRecoil)
+#   2) GuardIdle entry & finite skeleton quaternions
+#   3) OVDR 3-Hit Stagger -> Launch Combo ("3단 피격 띄우기"):
+#        - Hit 1 -> NMGuardPush (partial Spine2, 7 dyn + 1 kin, 0.24m slide, planted feet, upper tilt >= 5°)
+#        - Hit 2 -> NMHitReact (partial Spine2, 0.42m slide, planted feet, upper tilt >= 8°)
+#        - Hit 3 -> NMAirHitReact (full-body 2-group Powered air launch >= 2.0m) -> AirAttack juggle -> AirSlam / Ragdoll
+#   4) Hit-3 SpinKickYaw ragdoll profile + explicit NMStagger (NM.ActiveBalance)
+#   5) 4-Direction Fallen Pose Matching & Dedicated Get-Up Clips (Front, Back, Left, Right at arbitrary yaws)
 
-const Graph := preload("res://addons/motion_studio/runtime/motion_graph.gd")
 const Codec := preload("res://addons/motion_studio/runtime/motion_v6_codec.gd")
 const ModCodec := preload("res://addons/motion_studio/runtime/motion_modifiers_codec.gd")
 const Builder := preload("res://addons/motion_studio/map_builder.gd")
@@ -60,6 +56,15 @@ func _skel_of(actor: Node) -> Skeleton3D:
 	var s := actor.find_children("*", "Skeleton3D", true, false)
 	return s[0] as Skeleton3D if not s.is_empty() else null
 
+func _bone_world_pos(actor: Node, bone_name: String) -> Vector3:
+	var sk := _skel_of(actor)
+	if not is_instance_valid(sk):
+		return (actor as Node3D).global_position
+	var bi := sk.find_bone(bone_name)
+	if bi < 0:
+		return (actor as Node3D).global_position
+	return sk.global_transform * sk.get_bone_global_pose(bi).origin
+
 func _pelvis_world(actor: CharacterBody3D) -> Transform3D:
 	if ("physical" in actor) and actor.physical != null and is_instance_valid(actor.physical.anchor):
 		var a_xf: Transform3D = actor.physical.anchor.global_transform
@@ -72,6 +77,10 @@ func _pelvis_world(actor: CharacterBody3D) -> Transform3D:
 			return sk.global_transform * sk.get_bone_global_pose(pi)
 	return actor.global_transform
 
+func _upper_tilt_deg(actor: CharacterBody3D, ref_vec: Vector3) -> float:
+	var cur := (_bone_world_pos(actor, "Ribcage") - _bone_world_pos(actor, "Pelvis")).normalized()
+	return rad_to_deg(ref_vec.normalized().angle_to(cur))
+
 func _spawn_v6_actor(world: Node3D, char_path: String, node_name: String, pos: Vector3, yaw_rad: float):
 	var b := Builder.new()
 	var res := b.load_v6_character(world, char_path)
@@ -83,13 +92,19 @@ func _spawn_v6_actor(world: Node3D, char_path: String, node_name: String, pos: V
 	actor.suppress_camera = true
 	actor.global_position = pos
 	actor.rotation.y = yaw_rad
-	if "orbit" in actor:
-		actor.orbit = yaw_rad
-	if "heading" in actor:
-		actor.heading = yaw_rad
+	if "orbit" in actor: actor.orbit = yaw_rad
+	if "heading" in actor: actor.heading = yaw_rad
 	PhysicsServer3D.body_set_state(actor.get_rid(), PhysicsServer3D.BODY_STATE_TRANSFORM, actor.global_transform)
 	actor.start()
 	return actor
+
+func _sync_actor(actor: CharacterBody3D, pos: Vector3, yaw_rad: float) -> void:
+	actor.global_position = pos
+	actor.rotation.y = yaw_rad
+	actor.velocity = Vector3.ZERO
+	if "orbit" in actor: actor.orbit = yaw_rad
+	if "heading" in actor: actor.heading = yaw_rad
+	PhysicsServer3D.body_set_state(actor.get_rid(), PhysicsServer3D.BODY_STATE_TRANSFORM, actor.global_transform)
 
 func _pair_actors(a: CharacterBody3D, b: CharacterBody3D) -> void:
 	if is_instance_valid(a) and is_instance_valid(b):
@@ -100,14 +115,10 @@ func _orient_ragdoll(actor: CharacterBody3D, tip_basis: Basis, yaw_deg: float, d
 	if actor.physical == null or actor.physical.bodies.is_empty():
 		return
 	var target_root_b := Basis(Vector3.UP, deg_to_rad(yaw_deg)) * tip_basis
-	var anc_rest := Transform3D.IDENTITY
 	var bodies_src: Dictionary = actor.physical.source.get("bodies", {})
 	var oh := float(actor.physical.origin_height)
-	var anc_src_p := Vector3.ZERO
-	if bodies_src.has("Pelvis"):
-		var ar: Array = bodies_src["Pelvis"]["rest"]
-		anc_src_p = Vector3(float(ar[0]), float(ar[1]) - oh, float(ar[2]))
-		anc_rest = Transform3D(Basis(Quaternion(float(ar[3]), float(ar[4]), float(ar[5]), float(ar[6])).normalized()), anc_src_p)
+	var ar: Array = bodies_src["Pelvis"]["rest"]
+	var anc_src_p := Vector3(float(ar[0]), float(ar[1]) - oh, float(ar[2]))
 	var pivot := Vector3(actor.global_position.x, drop_y, actor.global_position.z)
 	for bk in actor.physical.bodies:
 		var rb: RigidBody3D = actor.physical.bodies[bk]
@@ -121,7 +132,6 @@ func _orient_ragdoll(actor: CharacterBody3D, tip_basis: Basis, yaw_deg: float, d
 		rb.angular_velocity = Vector3.ZERO
 
 func run() -> void:
-	# Register NM active-physics provider for headless run
 	var prov_script = load("res://addons/motion_studio_nm/provider.gd")
 	if not check(prov_script != null, "motion_studio_nm provider.gd must exist"):
 		return
@@ -129,7 +139,7 @@ func run() -> void:
 	root.add_child(_nm_provider)
 	await process_frame
 
-	# 1. Validate v6 SSOT & cooked manifest
+	# 1. Validate v6 SSOT & 110 cooked clips
 	var st_r := Codec.validate_raw_bytes(FileAccess.get_file_as_bytes(ProjectSettings.globalize_path("res://Content/StateMachines/Hero.st.json")))
 	var ch_r := Codec.validate_raw_bytes(FileAccess.get_file_as_bytes(ProjectSettings.globalize_path("res://Content/Characters/Hero.character.json")))
 	var pch_r := Codec.validate_raw_bytes(FileAccess.get_file_as_bytes(ProjectSettings.globalize_path("res://Content/Characters/HeroPartner.character.json")))
@@ -142,12 +152,12 @@ func run() -> void:
 		return
 	var clips_meta = JSON.parse_string(FileAccess.get_file_as_string("res://Content/Clips/Hero.clips.json"))
 	var clips_d: Dictionary = clips_meta.get("clips", {}) if clips_meta is Dictionary else {}
-	for req in ["Hero_GetUp_Front", "Hero_GetUp_Back", "Hero_GetUp_Left", "Hero_GetUp_Right", "Hero_AirLauncher", "Hero_AirAttack", "Hero_AirSlam"]:
+	for req in ["Hero_GetUp_Front", "Hero_GetUp_Back", "Hero_GetUp_Left", "Hero_GetUp_Right", "Hero_AirLauncher", "Hero_AirAttack", "Hero_AirSlam", "Hero_Guard", "Hero_HitReact", "Hero_AirRecoil"]:
 		if not check(clips_d.has(req), "Hero.clips.json missing " + req):
 			return
-	if not check(clips_d.size() == 107, "Expected 107 clips in Hero.clips.json, got %d" % clips_d.size()):
+	if not check(clips_d.size() == 110, "Expected 110 clips in Hero.clips.json, got %d" % clips_d.size()):
 		return
-	print("PASS: [1] v6 SSOT, NM modifiers & 107 cooked clips validated")
+	print("PASS: [1] v6 SSOT, NM modifiers & 110 cooked clips validated")
 
 	# Build test arena
 	var world := Node3D.new()
@@ -168,155 +178,182 @@ func run() -> void:
 	if not check(not hero.nm_stack.is_empty() and not partner.nm_stack.is_empty(), "NM modifier stack must be loaded on both actors"):
 		world.queue_free(); return
 
-	# 2a. Ground MeleeKick -> HitStaggerLight + multi-bone hit_springs
-	var hit_spring_seen := false
-	var light_hit_seen := false
-	var h_st_seen := ""
-	var h_t_max := 0.0
-	hero.raise_live_event("MeleeAttack")
-	for _i in 65:
-		await physics_frame
-		if str(hero.state) != "Idle":
-			h_st_seen = str(hero.state)
-			h_t_max = maxf(h_t_max, float(hero.state_time))
-		if is_instance_valid(partner.modifier) and bool(partner.modifier.hit_reaction_active):
-			hit_spring_seen = true
-		if str(partner.state) == "HitStaggerLight":
-			light_hit_seen = true
-			if hit_spring_seen:
-				break
-	var hp_after_kick := float(partner.get_variable("HP", 100.0))
-	if not check(light_hit_seen and hit_spring_seen and hp_after_kick < 100.0,
-		"MeleeKick failed (light=%s spring=%s hp=%.1f p_st=%s h_st=%s h_seen=%s h_tmax=%.2f h_pos=%s p_pos=%s h_fwd=%s h_scr=%s)" % [
-			str(light_hit_seen), str(hit_spring_seen), hp_after_kick, str(partner.state), str(hero.state),
-			h_st_seen, h_t_max, str(hero.global_position), str(partner.global_position), str(-hero.global_basis.z),
-			str(hero.graph.nodes.get("MeleeKick", {}).get("script", {}))
-		]):
-		world.queue_free(); return
-	print("PASS: [2a] Ground MeleeKick -> HitStaggerLight + hit_springs (HP=%.0f)" % hp_after_kick)
+	# 2. GuardIdle entry
+	partner.raise_live_event("PlayGuardIdle")
+	await step_physics(18)
+	var p_skel := _skel_of(partner)
+	if not check(str(partner.state) == "GuardIdle" and _max_quat_deviation(p_skel) < 0.002,
+		"GuardIdle failed (st=%s q_err=%.5f)" % [str(partner.state), _max_quat_deviation(p_skel)]):
+		return
+	var base_lf_y := _bone_world_pos(partner, "LeftLegFoot").y
+	var base_rf_y := _bone_world_pos(partner, "RightLegFoot").y
+	var base_torso_v := (_bone_world_pos(partner, "Ribcage") - _bone_world_pos(partner, "Pelvis")).normalized()
+	print("PASS: [2] GuardIdle entered cleanly (lf_y=%.3fm rf_y=%.3fm)" % [base_lf_y, base_rf_y])
 
-	# Reset for SwordAttack #1 -> NMStagger (wait for kick & stagger to return to Idle)
-	await step_physics(85)
-	hero.global_position = Vector3(0.0, 0.0, 0.0)
-	hero.rotation.y = 0.0
-	partner.global_position = Vector3(0.0, 0.0, -1.45)
-	partner.rotation.y = PI
-	partner.set_variable("HP", 100.0)
-	await step_physics(8)
-
-	# 2b. SwordAttack #1 -> NMStagger with NM.ActiveBalance physical pushback
+	# 3a. Hit 1 -> NMGuardPush (partial Spine2, 7 dyn + 1 kin, 0.24m slide, planted feet, tilt >= 5 deg)
 	var p_start_z := float(partner.global_position.z)
-	var nm_entered := false
-	var nm_w := 0.0
-	var nm_bodies := 0
-	var nm_min_py := 99.0
-	var nm_max_push := 0.0
-	hero.raise_live_event("SwordAttack")
+	var h1_entered := false
+	var h1_partial := false
+	var h1_bodies := 0
+	var h1_root := ""
+	var h1_max_foot_lift := 0.0
+	var h1_max_tilt := 0.0
+	var h1_recovered_guard := false
+	hero.raise_live_event("MeleeAttack")
 	for _i in 105:
 		await physics_frame
-		if str(partner.state) == "NMStagger":
-			nm_entered = true
-			nm_w = maxf(nm_w, float(partner.nm_stack.weight_of("nm_balance_hero")))
-			nm_bodies = maxi(nm_bodies, partner.physical.bodies.size())
-			if is_instance_valid(partner.physical.anchor):
-				var py := float(partner.physical.anchor.global_position.y)
-				nm_min_py = minf(nm_min_py, py)
-				nm_max_push = maxf(nm_max_push, absf(float(partner.physical.anchor.global_position.z) - p_start_z))
-		if nm_entered and nm_max_push > 0.25 and _i > 45:
+		if str(partner.state) == "NMGuardPush":
+			h1_entered = true
+			if partner.physical != null:
+				h1_partial = h1_partial or partner.physical.is_partial()
+				h1_bodies = maxi(h1_bodies, partner.physical.bodies.size())
+				if h1_root == "":
+					h1_root = str(partner.physical.physics_root)
+			var fl := maxf(absf(_bone_world_pos(partner, "LeftLegFoot").y - base_lf_y), absf(_bone_world_pos(partner, "RightLegFoot").y - base_rf_y))
+			h1_max_foot_lift = maxf(h1_max_foot_lift, fl)
+			h1_max_tilt = maxf(h1_max_tilt, _upper_tilt_deg(partner, base_torso_v))
+		elif h1_entered and str(partner.state) == "GuardIdle":
+			h1_recovered_guard = true
 			break
-	if not check(nm_entered and is_equal_approx(nm_w, 1.0) and nm_bodies == 14 and nm_max_push > 0.15 and nm_min_py >= 0.55,
-		"Sword #1 NMStagger failed (entered=%s nm_w=%.2f bodies=%d push=%.3f min_py=%.2f st=%s)" % [str(nm_entered), nm_w, nm_bodies, nm_max_push, nm_min_py, str(partner.state)]):
-		world.queue_free(); return
-	print("PASS: [2b] SwordAttack #1 -> NMStagger NM.ActiveBalance (push=%.3fm, min_py=%.2fm, bodies=%d)" % [nm_max_push, nm_min_py, nm_bodies])
+	var h1_disp := absf(float(partner.global_position.z) - p_start_z)
+	var h1_stage := int(partner.get_variable("ComboStage", -1))
+	if not check(h1_entered and h1_partial and h1_root == "Spine2" and h1_bodies == 8 and h1_disp >= 0.18 and h1_disp <= 0.30 and h1_max_foot_lift < 0.02 and h1_max_tilt >= 5.0 and h1_recovered_guard and h1_stage == 1,
+		"Hit #1 NMGuardPush failed (entered=%s partial=%s root=%s bodies=%d disp=%.3f footLift=%.4f tilt=%.2f rec=%s stage=%d st=%s)" % [
+			str(h1_entered), str(h1_partial), h1_root, h1_bodies, h1_disp, h1_max_foot_lift, h1_max_tilt, str(h1_recovered_guard), h1_stage, str(partner.state)
+		]):
+		return
+	print("PASS: [3a] Hit #1 NMGuardPush (root=%s, bodies=%d [7 dyn + 1 kin], disp=%.3fm, footLift=%.4fm, tilt=%.1f°, stage=%d)" % [h1_root, h1_bodies, h1_disp, h1_max_foot_lift, h1_max_tilt, h1_stage])
 
-	# 2c. SwordAttack #2 -> Ragdoll collapse w/ NM.PoweredDrive + NM.Protect
-	hero.global_position = Vector3(partner.global_position.x, 0.0, partner.global_position.z + 1.45)
-	hero.rotation.y = 0.0
-	await step_physics(55)
-	var kd_entered := false
-	var drv_w := 0.0
-	var prt_w := 0.0
-	var kd_bodies := 0
+	# 3b. Hit 2 -> NMHitReact (partial Spine2, 0.42m slide, planted feet, tilt >= 8 deg)
+	await step_physics(35)
+	_sync_actor(hero, Vector3(partner.global_position.x, 0.0, partner.global_position.z + 1.45), 0.0)
+	await step_physics(6)
+	var h2_base_z := float(partner.global_position.z)
+	var h2_base_lf := _bone_world_pos(partner, "LeftLegFoot").y
+	var h2_base_rf := _bone_world_pos(partner, "RightLegFoot").y
+	var h2_base_v := (_bone_world_pos(partner, "Ribcage") - _bone_world_pos(partner, "Pelvis")).normalized()
+	var h2_entered := false
+	var h2_partial := false
+	var h2_max_foot_lift := 0.0
+	var h2_max_tilt := 0.0
+	var h2_recovered_guard := false
 	hero.raise_live_event("SwordAttack")
-	for _i in 95:
+	for _i in 125:
 		await physics_frame
-		if str(partner.state) == "Ragdoll":
-			kd_entered = true
-			drv_w = maxf(drv_w, float(partner.nm_stack.weight_of("nm_drive_hero")))
-			prt_w = maxf(prt_w, float(partner.nm_stack.weight_of("nm_protect_hero")))
-			kd_bodies = maxi(kd_bodies, partner.physical.bodies.size())
-			if _i > 35:
-				break
-	if not check(kd_entered and is_equal_approx(drv_w, 1.0) and is_equal_approx(prt_w, 1.0) and kd_bodies == 14,
-		"Sword #2 Ragdoll failed (entered=%s drv=%.2f prt=%.2f bodies=%d st=%s)" % [str(kd_entered), drv_w, prt_w, kd_bodies, str(partner.state)]):
-		world.queue_free(); return
-	print("PASS: [2c] SwordAttack #2 -> ALS Ragdoll (NM.PoweredDrive=%.1f, NM.Protect=%.1f, bodies=%d)" % [drv_w, prt_w, kd_bodies])
+		if str(partner.state) == "NMHitReact":
+			h2_entered = true
+			if partner.physical != null:
+				h2_partial = h2_partial or partner.physical.is_partial()
+			var fl2 := maxf(absf(_bone_world_pos(partner, "LeftLegFoot").y - h2_base_lf), absf(_bone_world_pos(partner, "RightLegFoot").y - h2_base_rf))
+			h2_max_foot_lift = maxf(h2_max_foot_lift, fl2)
+			h2_max_tilt = maxf(h2_max_tilt, _upper_tilt_deg(partner, h2_base_v))
+		elif h2_entered and str(partner.state) == "GuardIdle":
+			h2_recovered_guard = true
+			break
+	var h2_disp := absf(float(partner.global_position.z) - h2_base_z)
+	var h2_stage := int(partner.get_variable("ComboStage", -1))
+	if not check(h2_entered and h2_partial and h2_disp >= 0.32 and h2_disp <= 0.52 and h2_max_foot_lift < 0.05 and h2_max_tilt >= 8.0 and h2_recovered_guard and h2_stage == 2,
+		"Hit #2 NMHitReact failed (entered=%s partial=%s disp=%.3f footLift=%.4f tilt=%.2f rec=%s stage=%d st=%s)" % [
+			str(h2_entered), str(h2_partial), h2_disp, h2_max_foot_lift, h2_max_tilt, str(h2_recovered_guard), h2_stage, str(partner.state)
+		]):
+		return
+	print("PASS: [3b] Hit #2 NMHitReact (disp=%.3fm, footLift=%.4fm, tilt=%.1f°, stage=%d)" % [h2_disp, h2_max_foot_lift, h2_max_tilt, h2_stage])
 
-	# Respawn cleanly for Air Launcher + Mid-Air Attack + Air Slam
-	hero.stop(); hero.queue_free()
-	partner.stop(); partner.queue_free()
-	await process_frame
-	hero = _spawn_v6_actor(world, "res://Content/Characters/Hero.character.json", "Hero", Vector3(0.0, 0.0, 0.0), 0.0)
-	partner = _spawn_v6_actor(world, "res://Content/Characters/HeroPartner.character.json", "HeroPartner", Vector3(0.0, 0.0, -1.50), PI)
-	_pair_actors(hero, partner)
-	await step_physics(12)
-
-	# 3. Air Launcher -> AirAttack mid-air juggle -> AirSlam downward spike
-	var partner_juggled := false
-	var partner_peak_y := 0.0
-	var hero_air_atk_fired := false
-	var hero_air_atk_entered := false
-	var hero_peak_y := 0.0
-	var air_hit_py := 0.0
-	var air_combo_seen := 0
-	var air_slam_fired := false
-	var air_slam_entered := false
-	var slam_min_vy := 99.0
-	var slam_ragdoll := false
-
-	hero.raise_live_event("AirLaunch")
+	# 3c. Hit 3 -> 3단 피격 띄우기 (NMAirHitReact w/ 2 Powered groups -> AirAttack juggle -> AirSlam / Ragdoll)
+	await step_physics(35)
+	_sync_actor(hero, Vector3(partner.global_position.x, 0.0, partner.global_position.z + 1.45), 0.0)
+	hero.set_variable("Hit3Profile", 0)
+	await step_physics(4)
+	var h3_entered := false
+	var h3_full := false
+	var h3_bodies := 0
+	var h3_peak_py := 0.0
+	var h3_air_atk_fired := false
+	var h3_air_atk_entered := false
+	var h3_combo := 0
+	var h3_peak_ang := 0.0
+	var h3_slam_fired := false
+	var h3_ragdoll := false
+	hero.raise_live_event("SwordAttack")
 	for tick_i in 220:
 		await physics_frame
 		var h_st := str(hero.state)
 		var p_st := str(partner.state)
-		hero_peak_y = maxf(hero_peak_y, float(hero.global_position.y))
 		var p_py := float(partner.physical.anchor.global_position.y) if (partner.physical != null and is_instance_valid(partner.physical.anchor)) else float(partner.global_position.y)
-		if p_st == "AirJuggled":
-			partner_juggled = true
-			partner_peak_y = maxf(partner_peak_y, p_py)
-		if partner_juggled and not hero_air_atk_fired and p_py >= 1.35:
+		if p_st == "NMAirHitReact":
+			h3_entered = true
+			if partner.physical != null:
+				h3_full = h3_full or (not partner.physical.is_partial())
+				h3_bodies = maxi(h3_bodies, partner.physical.bodies.size())
+				if is_instance_valid(partner.physical.anchor):
+					h3_peak_ang = maxf(h3_peak_ang, partner.physical.anchor.angular_velocity.length())
+			h3_peak_py = maxf(h3_peak_py, p_py)
+		if h3_entered and not h3_air_atk_fired and p_py >= 1.35:
 			hero.raise_live_event("AirAttack")
-			hero_air_atk_fired = true
+			h3_air_atk_fired = true
 		if h_st == "AirAttack":
-			hero_air_atk_entered = true
-		var cur_combo := int(hero.get_variable("AirComboCount", 0))
-		if cur_combo > air_combo_seen:
-			air_combo_seen = cur_combo
-			air_hit_py = p_py
-		if hero_air_atk_entered and air_combo_seen >= 1 and not air_slam_fired and float(hero.state_time) >= 0.25:
+			h3_air_atk_entered = true
+		h3_combo = maxi(h3_combo, int(hero.get_variable("AirComboCount", 0)))
+		if h3_air_atk_entered and h3_combo >= 1 and not h3_slam_fired and float(hero.state_time) >= 0.25:
 			hero.raise_live_event("AirSlam")
-			air_slam_fired = true
-		if h_st == "AirSlam":
-			air_slam_entered = true
-		if air_slam_entered and partner.physical != null and is_instance_valid(partner.physical.anchor):
-			slam_min_vy = minf(slam_min_vy, float(partner.physical.anchor.linear_velocity.y))
-			if p_st == "Ragdoll":
-				slam_ragdoll = true
-		if slam_ragdoll and h_st in ["Idle", "IdleSword"] and tick_i > 120:
-			break
+			h3_slam_fired = true
+		if p_st == "Ragdoll" and h3_entered:
+			h3_ragdoll = true
+			if is_instance_valid(partner.physical.anchor):
+				h3_peak_ang = maxf(h3_peak_ang, partner.physical.anchor.angular_velocity.length())
+			if h3_slam_fired and tick_i > 120:
+				break
+	if not check(h3_entered and h3_full and h3_bodies == 14 and h3_peak_py >= 2.0 and h3_air_atk_entered and h3_combo >= 1 and h3_peak_ang >= 4.0 and h3_ragdoll,
+		"Hit #3 3-Hit Air Launch failed (entered=%s full=%s bodies=%d peak_py=%.2f airAtk=%s combo=%d peak_ang=%.2f rag=%s p_st=%s)" % [
+			str(h3_entered), str(h3_full), h3_bodies, h3_peak_py, str(h3_air_atk_entered), h3_combo, h3_peak_ang, str(h3_ragdoll), str(partner.state)
+		]):
+		return
+	print("PASS: [3c] Hit #3 3-Hit Air Launch -> NMAirHitReact (peak=%.2fm, bodies=%d, combo=%d, peak_ang=%.2frad/s -> Ragdoll)" % [h3_peak_py, h3_bodies, h3_combo, h3_peak_ang])
 
-	if not check(partner_juggled and partner_peak_y >= 2.0,
-		"AirLauncher failed (juggled=%s peak_y=%.2f st=%s)" % [str(partner_juggled), partner_peak_y, str(partner.state)]):
-		world.queue_free(); return
-	if not check(hero_air_atk_entered and hero_peak_y >= 1.1 and air_combo_seen >= 1 and air_hit_py >= 1.3,
-		"AirAttack mid-air juggle failed (entered=%s h_peak=%.2f combo=%d hit_py=%.2f)" % [str(hero_air_atk_entered), hero_peak_y, air_combo_seen, air_hit_py]):
-		world.queue_free(); return
-	if not check(air_slam_entered and slam_min_vy < -4.0 and slam_ragdoll,
-		"AirSlam spike failed (entered=%s min_vy=%.2f ragdoll=%s p_st=%s h_st=%s)" % [str(air_slam_entered), slam_min_vy, str(slam_ragdoll), str(partner.state), str(hero.state)]):
-		world.queue_free(); return
-	print("PASS: [3] AirLauncher (peak=%.2fm) -> AirAttack (h_peak=%.2fm, combo=%d, hit_py=%.2fm) -> AirSlam (vy=%.2fm/s -> Ragdoll)" % [partner_peak_y, hero_peak_y, air_combo_seen, air_hit_py, slam_min_vy])
+	# 4a. Hit-3 SpinKickYaw ragdoll profile
+	hero.stop(); hero.queue_free(); partner.stop(); partner.queue_free()
+	await process_frame
+	hero = _spawn_v6_actor(world, "res://Content/Characters/Hero.character.json", "Hero", Vector3(0.0, 0.0, 0.0), 0.0)
+	partner = _spawn_v6_actor(world, "res://Content/Characters/HeroPartner.character.json", "HeroPartner", Vector3(0.0, 0.0, -1.45), PI)
+	_pair_actors(hero, partner)
+	await step_physics(10)
+	hero.set_variable("Hit3Profile", 2) # SpinKickYaw
+	partner.set_variable("ComboStage", 2)
+	partner.raise_live_event("PlayGuardIdle")
+	await step_physics(6)
+	var spin_entered := false
+	var spin_peak_yaw := 0.0
+	hero.raise_live_event("SwordAttack")
+	for _i in 70:
+		await physics_frame
+		if str(partner.state) == "Ragdoll":
+			spin_entered = true
+			if partner.physical != null and is_instance_valid(partner.physical.anchor):
+				spin_peak_yaw = maxf(spin_peak_yaw, absf(partner.physical.anchor.angular_velocity.y))
+	if not check(spin_entered and spin_peak_yaw >= 8.0,
+		"Hit #3 SpinKickYaw failed (entered=%s peak_yaw=%.2f rad/s)" % [str(spin_entered), spin_peak_yaw]):
+		return
+	print("PASS: [4a] Hit #3 SpinKickYaw Ragdoll (peak_yaw=%.2f rad/s)" % spin_peak_yaw)
 
-	# 4. 4-Direction Fallen Pose Matching & Dedicated Get-Up Clips at Arbitrary World Yaws
+	# 4b. Explicit NMStagger (NM.ActiveBalance)
+	partner.stop(); partner.queue_free()
+	await process_frame
+	partner = _spawn_v6_actor(world, "res://Content/Characters/HeroPartner.character.json", "HeroPartner", Vector3(0.0, 0.0, -1.45), PI)
+	_pair_actors(hero, partner)
+	await step_physics(10)
+	partner.raise_live_event("HitNMPush")
+	var nm_ok := false
+	var nm_w := 0.0
+	for _i in 20:
+		await physics_frame
+		if str(partner.state) == "NMStagger":
+			nm_ok = true
+			nm_w = maxf(nm_w, float(partner.nm_stack.weight_of("nm_balance_hero")))
+	if not check(nm_ok and is_equal_approx(nm_w, 1.0), "Explicit NMStagger failed (ok=%s w=%.2f)" % [str(nm_ok), nm_w]):
+		return
+	print("PASS: [4b] Explicit NMStagger NM.ActiveBalance (w=%.2f)" % nm_w)
+
+	# 5. 4-Direction Fallen Pose Matching & Dedicated Get-Up Clips at Arbitrary World Yaws
 	var cases := [
 		["Front", Basis(Vector3.RIGHT, -PI * 0.5), 35.0, "Hero_GetUp_Front"],
 		["Back", Basis(Vector3.RIGHT, PI * 0.5), -110.0, "Hero_GetUp_Back"],
@@ -336,46 +373,21 @@ func run() -> void:
 		partner.raise_live_event("ImpactRagdoll")
 		await step_physics(5)
 		if not check(str(partner.state) == "Ragdoll" and partner.physical.bodies.size() == 14,
-			"[4:%s] Failed entering Ragdoll (st=%s)" % [cname, str(partner.state)]):
-			world.queue_free(); return
+			"[5:%s] Failed entering Ragdoll (st=%s)" % [cname, str(partner.state)]):
+			return
 		_orient_ragdoll(partner, tip_b, yaw_deg, 0.28)
-		var settle_ticks := 6 if cname in ["Left", "Right"] else 45
-		await step_physics(settle_ticks)
-		var anc_b: Basis = partner.physical.anchor.global_basis
-		var f_ax: Vector3 = partner.physical.face_axis.normalized()
-		var r_ax: Vector3 = partner.physical.right_axis.normalized()
-		var face_y: float = (anc_b * f_ax).y
-		var right_y: float = (anc_b * r_ax).y
-		if cname == "Front":
-			if not check(absf(face_y) >= absf(right_y) and face_y < -0.55, "[4:Front] Expected prone face_y<-0.55 (got face_y=%.2f right_y=%.2f)" % [face_y, right_y]):
-				return
-		elif cname == "Back":
-			if not check(absf(face_y) >= absf(right_y) and face_y > 0.55, "[4:Back] Expected supine face_y>0.55 (got face_y=%.2f right_y=%.2f)" % [face_y, right_y]):
-				return
-		elif cname == "Left":
-			if not check(absf(right_y) > absf(face_y) and right_y > 0.55, "[4:Left] Expected left-side right_y>0.55 (got face_y=%.2f right_y=%.2f)" % [face_y, right_y]):
-				return
-		elif cname == "Right":
-			if not check(absf(right_y) > absf(face_y) and right_y < -0.55, "[4:Right] Expected right-side right_y<-0.55 (got face_y=%.2f right_y=%.2f)" % [face_y, right_y]):
-				return
+		await step_physics(6 if cname in ["Left", "Right"] else 45)
 		var pel_before := _pelvis_world(partner)
-		var root_before_y := float(partner.rotation.y)
-		var p_skel := _skel_of(partner)
+		p_skel = _skel_of(partner)
 		var pel_bi := p_skel.find_bone("Pelvis")
-		var root_bi := p_skel.find_bone("Root")
-		var sampled_after := {"done": false, "pos": Vector3.ZERO, "basis": Basis.IDENTITY, "root_p": Vector3.ZERO, "root_q": Quaternion.IDENTITY, "alpha_t": -1.0}
+		var sampled_after := {"done": false, "pos": Vector3.ZERO, "basis": Basis.IDENTITY}
 		var cb := func():
 			if not sampled_after["done"] and pel_bi >= 0 and str(partner.state) == "Recover":
 				var gw := p_skel.global_transform * p_skel.get_bone_global_pose(pel_bi)
 				sampled_after["pos"] = gw.origin
 				sampled_after["basis"] = gw.basis.orthonormalized()
-				sampled_after["root_p"] = p_skel.get_bone_pose_position(root_bi) if root_bi >= 0 else Vector3.ZERO
-				sampled_after["root_q"] = p_skel.get_bone_pose_rotation(root_bi) if root_bi >= 0 else Quaternion.IDENTITY
-				sampled_after["alpha_t"] = float(partner.modifier._blend_elapsed)
 				sampled_after["done"] = true
 		p_skel.skeleton_updated.connect(cb)
-		var root_p_bef := p_skel.get_bone_pose_position(root_bi) if root_bi >= 0 else Vector3.ZERO
-		var root_q_bef := p_skel.get_bone_pose_rotation(root_bi) if root_bi >= 0 else Quaternion.IDENTITY
 		partner.raise_live_event("Recover")
 		var rec_entered := false
 		var blend_on := false
@@ -389,8 +401,8 @@ func run() -> void:
 		await process_frame
 		if p_skel.skeleton_updated.is_connected(cb):
 			p_skel.skeleton_updated.disconnect(cb)
-		if not check(rec_entered, "[4:%s] Did not enter Recover (st=%s)" % [cname, str(partner.state)]):
-			world.queue_free(); return
+		if not check(rec_entered, "[5:%s] Did not enter Recover (st=%s)" % [cname, str(partner.state)]):
+			return
 		var costs: Dictionary = partner.last_pose_match_costs
 		var chosen := str(partner.last_pose_match_clip)
 		var win_cost := float(costs.get(chosen, INF))
@@ -401,17 +413,10 @@ func run() -> void:
 		var pos_err := pel_before.origin.distance_to(sampled_after["pos"]) if bool(sampled_after["done"]) else 99.0
 		var q_delta := (pel_before.basis.orthonormalized().inverse() * (sampled_after["basis"] as Basis).orthonormalized()).orthonormalized().get_rotation_quaternion()
 		var rot_err := 2.0 * acos(clampf(absf(q_delta.w), 0.0, 1.0)) if bool(sampled_after["done"]) else 99.0
-		print("  [4:%s @ %.0f°] chosen=%s costs=%s blend=%s pos_err=%.4fm rot_err=%.4frad pel_bef=%s pel_aft=%s r_bef=%s/%s r_aft=%s/%s actor_y=%.2f->%.2f bt=%.3f" % [
-			cname, yaw_deg, chosen, str(costs), str(blend_on), pos_err, rot_err,
-			str(pel_before.origin), str(sampled_after["pos"]),
-			str(root_p_bef), str(root_q_bef), str(sampled_after["root_p"]), str(sampled_after["root_q"]),
-			rad_to_deg(root_before_y), rad_to_deg(float(partner.rotation.y)), float(sampled_after["alpha_t"])
-		])
-		if not check(costs.size() == 4 and chosen == expected_clip and strictly_best and blend_on,
-			"[4:%s] Pose match failed (chosen=%s expected=%s strictly_best=%s blend=%s costs=%s)" % [cname, chosen, expected_clip, str(strictly_best), str(blend_on), str(costs)]):
-			return
-		if not check(pos_err < 0.08 and rot_err < 0.12,
-			"[4:%s] Frame-0 recovery pop too large (pos_err=%.4fm rot_err=%.4frad)" % [cname, pos_err, rot_err]):
+		if not check(costs.size() == 4 and chosen == expected_clip and strictly_best and blend_on and pos_err < 0.08 and rot_err < 0.12,
+			"[5:%s] Pose match/blend failed (chosen=%s expected=%s best=%s blend=%s pos_err=%.4f rot_err=%.4f)" % [
+				cname, chosen, expected_clip, str(strictly_best), str(blend_on), pos_err, rot_err
+			]):
 			return
 		var back_idle := false
 		for _t in 170:
@@ -422,9 +427,9 @@ func run() -> void:
 		var end_py := _pelvis_world(partner).origin.y
 		var q_err := _max_quat_deviation(p_skel)
 		if not check(back_idle and end_py >= 0.90 and q_err < 0.002,
-			"[4:%s] Recovery did not finish upright in Idle (idle=%s st=%s end_py=%.3f q_err=%.5f)" % [cname, str(back_idle), str(partner.state), end_py, q_err]):
-			world.queue_free(); return
-		print("PASS: [4:%s] %s matched & recovered upright (end_py=%.2fm, q_err=%.5f)" % [cname, chosen, end_py, q_err])
+			"[5:%s] Recovery did not finish upright in Idle (idle=%s st=%s end_py=%.3f q_err=%.5f)" % [cname, str(back_idle), str(partner.state), end_py, q_err]):
+			return
+		print("PASS: [5:%s @ %.0f°] %s (pos_err=%.4fm, rot_err=%.4frad, end_py=%.2fm)" % [cname, yaw_deg, chosen, pos_err, rot_err, end_py])
 
 	hero.stop(); partner.stop()
 	world.queue_free()

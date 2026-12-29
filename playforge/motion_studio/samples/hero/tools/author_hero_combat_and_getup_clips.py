@@ -20,9 +20,13 @@ BASE_HERO_GLB = os.environ.get(
     r"C:\Users\taru0\.t3\userdata\providers\antigravity\ac0a3dfd6dddb20962cecff6ee5fe65e19d3923be20e52c5ab52ff877f7e4c32\antigravity-acp\brain\2873dc17-5f5b-4cf6-9b45-72fb6ff645d5\scratch\hero_rig_100_backup.glb",
 )
 ALS_EXPORTS_DIR = r"D:\Github\output\motion-studio-grand-demo-kit\scratch_ue_als\exports"
+OVDR_CLIPS_JSON = os.environ.get(
+    "OVDR_CLIPS_JSON",
+    r"D:\Github\GoDotProjects-worktrees\Godot-Refactoring-MotionStudio\playforge\motion_studio\samples\hero\.local-assets\ovdr_guard_and_hit_clips.json",
+)
 OUT_EXTRA_GLB = os.environ.get(
     "HERO_OUT_EXTRA_GLB",
-    r"C:\Users\taru0\.t3\userdata\providers\antigravity\ac0a3dfd6dddb20962cecff6ee5fe65e19d3923be20e52c5ab52ff877f7e4c32\antigravity-acp\brain\2873dc17-5f5b-4cf6-9b45-72fb6ff645d5\scratch\hero_extra_7_anims.glb",
+    r"C:\Users\taru0\.t3\userdata\providers\antigravity\ac0a3dfd6dddb20962cecff6ee5fe65e19d3923be20e52c5ab52ff877f7e4c32\antigravity-acp\brain\2873dc17-5f5b-4cf6-9b45-72fb6ff645d5\scratch\hero_extra_10_anims.glb",
 )
 
 FPS = 30
@@ -661,6 +665,223 @@ def mirror_side_pose(pose: dict) -> dict:
     return m
 
 
+import json
+
+
+def ue_to_mat_and_pos(arr):
+    px, py, pz, qx, qy, qz, qw = [float(x) for x in arr]
+    # UE cm -> m, Blender Quaternion takes (w, x, y, z)
+    q = Quaternion((qw, qx, qy, qz)).normalized()
+    return Vector((px * 0.01, py * 0.01, pz * 0.01)), q.to_matrix()
+
+
+def retarget_oda_json_clip(
+    hero_arm,
+    hero_topo,
+    oda_data: dict,
+    clip_key: str,
+    action_name: str,
+    hero_fwd: Vector,
+    loop_close: bool = False,
+    ground_feet: bool = True,
+    fist_grip: float = 0.0,
+    unrotate_stance_yaw: bool = False,
+):
+    clip = oda_data["clips"][clip_key]
+    frames = clip["frames"]
+    print(f"\n=== Retargeting ODA {clip_key} -> {action_name} ({len(frames)} keys @ {clip.get('fps', 30)}fps) ===")
+
+    up = Vector((0.0, 0.0, 1.0))
+    right = hero_fwd.cross(up).normalized()
+    # UE left-handed Z-up: (+1,0,0)=Left, (0,+1,0)=Fwd, (0,0,+1)=Up.
+    # Reflection matrix M maps UE vectors into Blender hero frame (-right, hero_fwd, up).
+    # Conjugation M @ dR_ue @ M.T stays a proper SO(3) rotation (det = +1).
+    M = Matrix((
+        (-right.x, hero_fwd.x, up.x),
+        (-right.y, hero_fwd.y, up.y),
+        (-right.z, hero_fwd.z, up.z),
+    ))
+    assert abs(abs(M.determinant()) - 1.0) < 1e-4, f"Unexpected M det={M.determinant()}"
+    MT = M.transposed()
+
+    oda_rest = {}
+    for bn, arr in oda_data["rest_world"].items():
+        oda_rest[bn] = ue_to_mat_and_pos(arr)
+
+    oda_to_hero = {
+        "LowerTorso": "Pelvis",
+        "UpperTorso01": "Spine2",
+        "UpperTorso02": "Ribcage",
+        "Head": "Head",
+        "LeftUpperArm": "LeftArmUpperarm",
+        "LeftLowerArm": "LeftArmForearm",
+        "LeftHand": "LeftArmPalm",
+        "RightUpperArm": "RightArmUpperarm",
+        "RightLowerArm": "RightArmForearm",
+        "RightHand": "RightArmPalm",
+        "LeftUpperLeg": "LeftLegThigh1",
+        "LeftLowerLeg": "LeftLegCalf",
+        "LeftFoot": "LeftLegFoot",
+        "RightUpperLeg": "RightLegThigh1",
+        "RightLowerLeg": "RightLegCalf",
+        "RightFoot": "RightLegFoot",
+    }
+    limb_children = {
+        "LeftUpperArm": ("LeftLowerArm", "LeftArmForearm"),
+        "LeftLowerArm": ("LeftHand", "LeftArmPalm"),
+        "RightUpperArm": ("RightLowerArm", "RightArmForearm"),
+        "RightLowerArm": ("RightHand", "RightArmPalm"),
+        "LeftUpperLeg": ("LeftLowerLeg", "LeftLegCalf"),
+        "LeftLowerLeg": ("LeftFoot", "LeftLegFoot"),
+        "RightUpperLeg": ("RightLowerLeg", "RightLegCalf"),
+        "RightLowerLeg": ("RightFoot", "RightLegFoot"),
+    }
+
+    hero_rest_pos = {b.name: bone_world_pos(hero_arm, b.name) for b in hero_topo}
+    hero_rest_r3 = {b.name: (hero_arm.matrix_world @ b.matrix_local).to_3x3().normalized() for b in hero_topo}
+    rest_min_foot_z = min(hero_rest_pos["LeftLegFoot"].z, hero_rest_pos["RightLegFoot"].z)
+
+    r_corr = {}
+    for oda_b, (oda_ch, hero_ch) in limb_children.items():
+        hero_b = oda_to_hero[oda_b]
+        if hero_b in hero_rest_pos and hero_ch in hero_rest_pos:
+            v_oda = M @ (oda_rest[oda_ch][0] - oda_rest[oda_b][0])
+            v_hero = hero_rest_pos[hero_ch] - hero_rest_pos[hero_b]
+            r_corr[hero_b] = align_vec_rot(v_hero, v_oda)
+
+    # Optional stance yaw alignment (e.g. align side-bladed guard toward opponent straight ahead)
+    yaw_fix = Matrix.Identity(3)
+    if unrotate_stance_yaw and frames:
+        f0 = frames[0]
+        lu_p, _ = ue_to_mat_and_pos(f0["LeftUpperArm"])
+        ru_p, _ = ue_to_mat_and_pos(f0["RightUpperArm"])
+        cur_right_b = M @ (ru_p - lu_p)
+        cur_right_b.z = 0.0
+        if cur_right_b.length > 1e-4:
+            cur_right_b.normalize()
+            # Keep a subtle ~20 deg bladed martial arts stance instead of unnatural 0 deg square-on
+            ang = math.atan2(
+                cur_right_b.x * right.y - cur_right_b.y * right.x,
+                cur_right_b.x * right.x + cur_right_b.y * right.y,
+            )
+            yaw_fix = Matrix.Rotation(ang * 0.65, 3, "Z")
+
+    oda_pel_rest = oda_rest["LowerTorso"][0]
+    hero_pel_rest = hero_rest_pos["Pelvis"]
+    height_scale = hero_pel_rest.z / max(0.05, oda_pel_rest.z)
+
+    reset_pose(hero_arm)
+    hero_arm.animation_data_create()
+    dst_act = bpy.data.actions.new(name=action_name)
+    hero_arm.animation_data.action = dst_act
+    prev_q = {}
+
+    f0_quats = {}
+    f0_pel_loc = None
+
+    for fi, fdata in enumerate(frames):
+        world_deltas = {}
+        for oda_b, hero_b in oda_to_hero.items():
+            if oda_b not in fdata:
+                continue
+            _, r_anim = ue_to_mat_and_pos(fdata[oda_b])
+            _, r_ref = oda_rest[oda_b]
+            d_ue = r_anim @ r_ref.transposed()
+            d_b = yaw_fix @ M @ d_ue @ MT @ yaw_fix.transposed()
+            world_deltas[hero_b] = d_b
+
+        if "Pelvis" in world_deltas and "Spine2" in world_deltas:
+            qp = world_deltas["Pelvis"].to_quaternion().normalized()
+            qs2 = world_deltas["Spine2"].to_quaternion().normalized()
+            if qp.dot(qs2) < 0.0:
+                qs2 = -qs2
+            world_deltas["Spine1"] = qp.slerp(qs2, 0.50).to_matrix()
+        if "Spine2" in world_deltas and "Ribcage" in world_deltas:
+            qs2 = world_deltas["Spine2"].to_quaternion().normalized()
+            qrb = world_deltas["Ribcage"].to_quaternion().normalized()
+            if qs2.dot(qrb) < 0.0:
+                qrb = -qrb
+            world_deltas["Spine3"] = qs2.slerp(qrb, 0.35).to_matrix()
+            world_deltas["Spine4"] = qs2.slerp(qrb, 0.70).to_matrix()
+        if "Ribcage" in world_deltas and "Head" in world_deltas:
+            qrb = world_deltas["Ribcage"].to_quaternion().normalized()
+            qhd = world_deltas["Head"].to_quaternion().normalized()
+            if qrb.dot(qhd) < 0.0:
+                qhd = -qhd
+            world_deltas["Neck1"] = qrb.slerp(qhd, 0.35).to_matrix()
+
+        oda_pel_p, _ = ue_to_mat_and_pos(fdata["LowerTorso"])
+        pel_delta_b = yaw_fix @ M @ (oda_pel_p - oda_pel_rest)
+        dst_p_w = Vector((
+            hero_pel_rest.x + pel_delta_b.x * height_scale,
+            hero_pel_rest.y + pel_delta_b.y * height_scale,
+            max(0.15, hero_pel_rest.z + pel_delta_b.z * height_scale),
+        ))
+
+        arm_rots_cache = {}
+        cur_quats = {}
+        for b in hero_topo:
+            pb = hero_arm.pose.bones[b.name]
+            if b.name == "Root":
+                arm_rots_cache["Root"] = b.matrix_local.to_3x3().normalized()
+                pb.rotation_quaternion = Quaternion((1.0, 0.0, 0.0, 0.0))
+                pb.location = (0.0, 0.0, 0.0)
+                continue
+            if b.name in world_deltas:
+                corr = r_corr.get(b.name, Matrix.Identity(3))
+                desired_w = world_deltas[b.name] @ corr @ hero_rest_r3[b.name]
+                q = compute_local_quat_from_world_rot(hero_arm, b, desired_w, arm_rots_cache)
+                cur_quats[b.name] = q
+                pb.rotation_quaternion = q
+            else:
+                if b.parent and b.parent.name in arm_rots_cache:
+                    local_rest = b.parent.matrix_local.to_3x3().normalized().transposed() @ b.matrix_local.to_3x3().normalized()
+                    arm_rots_cache[b.name] = arm_rots_cache[b.parent.name] @ local_rest
+                else:
+                    arm_rots_cache[b.name] = b.matrix_local.to_3x3().normalized()
+                # Optional relaxed fist curl for Guard stance
+                if fist_grip > 0.0 and ("Digit" in b.name) and ("Leg" not in b.name):
+                    curl_deg = 48.0 * fist_grip if b.name.endswith("1") else 58.0 * fist_grip
+                    if "Digit1" in b.name:
+                        curl_deg *= 0.45
+                    pb.rotation_quaternion = Quaternion(Vector((0.0, 0.0, 1.0)), math.radians(curl_deg))
+                else:
+                    pb.rotation_quaternion = Quaternion((1.0, 0.0, 0.0, 0.0))
+            if b.name == "Pelvis":
+                pb.location = world_to_pose_location(hero_arm, b, dst_p_w)
+
+        if ground_feet:
+            bpy.context.view_layer.update()
+            lf_z = pose_bone_world_pos(hero_arm, "LeftLegFoot").z
+            rf_z = pose_bone_world_pos(hero_arm, "RightLegFoot").z
+            dz = rest_min_foot_z - min(lf_z, rf_z)
+            dst_p_w.z = max(0.15, dst_p_w.z + dz)
+            hero_arm.pose.bones["Pelvis"].location = world_to_pose_location(hero_arm, hero_arm.data.bones["Pelvis"], dst_p_w)
+
+        if loop_close and fi == len(frames) - 1 and f0_quats:
+            for bn, q0 in f0_quats.items():
+                hero_arm.pose.bones[bn].rotation_quaternion = q0.copy()
+            hero_arm.pose.bones["Pelvis"].location = f0_pel_loc.copy()
+
+        for b in hero_topo:
+            pb = hero_arm.pose.bones[b.name]
+            if b.name in cur_quats:
+                q_s = shortest_arc(pb.rotation_quaternion, prev_q, b.name)
+                pb.rotation_quaternion = q_s
+                if fi == 0:
+                    f0_quats[b.name] = q_s.copy()
+            pb.keyframe_insert(data_path="rotation_quaternion", frame=fi)
+            if b.name == "Root" or b.name == "Pelvis":
+                if b.name == "Pelvis" and fi == 0:
+                    f0_pel_loc = pb.location.copy()
+                pb.keyframe_insert(data_path="location", frame=fi)
+
+    tot = len(frames) - 1
+    print_diag(hero_arm, action_name, [0, tot // 3, (tot * 2) // 3, tot], hero_fwd)
+    dst_act.use_fake_user = True
+    return dst_act
+
+
 def main():
     clear_scene()
     bpy.context.scene.render.fps = FPS
@@ -959,7 +1180,27 @@ def main():
     ]
     new_actions.append(author_clip(hero_arm, hero_topo, "Hero_AirSlam", 26, hero_fwd, lambda u, f: sample_keyframes(air_slam_kfs, u)))
 
-    # Push all 7 new actions onto NLA tracks for clean glTF export
+    # 8-10. Retarget real OVDR Combat v2 clips (AS_UGC_ODA_Defence, AS_UGC_ODA_Hit, ODAPlus_AirRecoil)
+    if os.path.exists(OVDR_CLIPS_JSON):
+        with open(OVDR_CLIPS_JSON, "r", encoding="utf-8") as fp:
+            oda_data = json.load(fp)
+        act_guard = retarget_oda_json_clip(
+            hero_arm, hero_topo, oda_data, "AS_UGC_ODA_Defence", "Hero_Guard", hero_fwd,
+            loop_close=True, ground_feet=True, fist_grip=0.85, unrotate_stance_yaw=True,
+        )
+        act_hit = retarget_oda_json_clip(
+            hero_arm, hero_topo, oda_data, "AS_UGC_ODA_Hit", "Hero_HitReact", hero_fwd,
+            loop_close=False, ground_feet=True, fist_grip=0.45, unrotate_stance_yaw=False,
+        )
+        act_air_rec = retarget_oda_json_clip(
+            hero_arm, hero_topo, oda_data, "ODAPlus_AirRecoil", "Hero_AirRecoil", hero_fwd,
+            loop_close=False, ground_feet=False, fist_grip=0.30, unrotate_stance_yaw=False,
+        )
+        new_actions.extend([act_guard, act_hit, act_air_rec])
+    else:
+        raise RuntimeError(f"Missing OVDR_CLIPS_JSON: {OVDR_CLIPS_JSON}")
+
+    # Push all 10 new actions onto NLA tracks for clean glTF export
     hero_arm.animation_data_create()
     hero_arm.animation_data.action = None
     for act in new_actions:
