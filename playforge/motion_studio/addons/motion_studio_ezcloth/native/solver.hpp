@@ -305,6 +305,7 @@ public:
         // Project before springs and contacts, so the surrounding mesh reacts
         // in the same substep and the target cannot override collision limits.
         for (const auto &a:dynamic_attachments) {
+            if (!inv_mass[a.index]) continue;
             Vec &p=current[a.index];
             const float blend=a.strength==1.f ? 1.f : 1.f-std::pow(1.f-a.strength,60.f*dt);
             p+=(a.target-p)*blend;
@@ -340,13 +341,14 @@ public:
         if (!std::isfinite(scale) || scale < .01f || scale > 100.f ||
             particles.empty() || particles.size() != inv_mass.size()) return false;
         if (scale == mass_scale) return true;
-        if (dry_inv_mass.empty()) dry_inv_mass = inv_mass;
+        if (dry_inv_mass.empty()) dry_inv_mass = layer_mass.empty() ? inv_mass : layer_mass;
         if (dry_inv_mass.size() != inv_mass.size()) return false;
         for (int i : movable) {
             float w = dry_inv_mass[i] / scale;
             inv_mass[i] = particles[i].InverseMass = w;
             particles[i].Mass = 1.f / w;
         }
+        if (!layer_mass.empty()) for (size_t i=0;i<layer_mass.size();++i) layer_mass[i]=dry_inv_mass[i]/scale;
         mass_scale = scale;
         return true;
     }
@@ -432,6 +434,13 @@ public:
         }), external_layered.end());
         layered_stats.internal_count = static_cast<int>(layered.size());
         layered_stats.external_count = static_cast<int>(external_layered.size());
+        refresh_standard();
+    }
+
+    // Topology and spring arrays remain intact while a layer pins particles.
+    // Rebuild only mass-dependent indices and the packed Standard plan.
+    void refresh_standard() {
+        const auto count=current.size();
         pairs.clear();
         rests.clear();
         for (const Link &link : standard) {
@@ -452,6 +461,55 @@ public:
 #endif
     }
 
+    std::vector<float> layer_mass;
+    std::vector<int> layer_counts;
+    std::vector<int> sleeping;
+    bool layer_sleep_mode=false;
+
+    void refresh_layer_pressure(bool sleep) {
+        if (!sleep && layer_mass.empty()) {
+            layer_sleep_mode=false;
+            layer_counts.clear();
+            return;
+        }
+        layer_counts.assign(current.size(),0);
+        for (const auto &link:external_layered) ++layer_counts[link.outer];
+        layer_sleep_mode=sleep;
+        if (layer_mass.empty()) layer_mass=inv_mass;
+        bool changed=false;
+        sleeping.clear();
+        for (size_t i=0;i<current.size();++i) {
+            const bool held=sleep && layer_counts[i] && layer_mass[i]>0;
+            if (held) sleeping.push_back(int(i));
+            const float w=held ? 0.f : layer_mass[i];
+            if (inv_mass[i]==w) continue;
+            changed=true;
+            inv_mass[i]=particles[i].InverseMass=w;
+            particles[i].Mass=w>0 ? 1.f/w : 0.f;
+            previous[i]=current[i];
+        }
+        if (sleeping.empty()) layer_mass.clear();
+        if (!changed) return;
+        movable.clear();
+        collidable.clear();
+        for (size_t i=0;i<current.size();++i) if (inv_mass[i]>0) {
+            movable.push_back(int(i));
+            if (collision_enabled.empty() || collision_enabled[i]) collidable.push_back(int(i));
+        }
+        refresh_standard();
+    }
+
+    // A sleeping anchor follows its animated target subject to the live
+    // minimum normal gap. It has no independent velocity or integration.
+    void pose_sleeping(std::vector<Vec> &targets) {
+        if (sleeping.empty()) return;
+        // Reuse the same signed-normal projection as PRESS, once per frame.
+        // The reference positions were already validated before publication.
+        solve_layered_constraints(current,previous,layer_mass,{},external_layered,
+            external_ref_pos,layered_stats,true);
+        for (int i:sleeping) targets[i]=previous[i]=current[i];
+    }
+
     int active_standard_count() const { return static_cast<int>(pairs.size()); }
     int active_stretch_count() const { return static_cast<int>(stretch.size()); }
     int active_bend_count() const { return static_cast<int>(bend.size()); }
@@ -465,7 +523,7 @@ public:
 
     // LayeredSpring 법선 분리 제약 실행. 등록된 링크가 없으면 즉시 반환한다.
     void solve_layered(bool record_stats = true) {
-        if (layered.empty() && external_layered.empty()) return;
+        if (layered.empty() && (external_layered.empty() || layer_sleep_mode)) return;
         solve_layered_constraints(current, previous, inv_mass, layered, external_layered,
             external_ref_pos, layered_stats, record_stats);
     }

@@ -216,3 +216,10 @@ test('spring passes round trip and prior selector values migrate on read', async
   writeFileSync(legacy,JSON.stringify({graphs:{eve:{tie:{volume_enabled:false,volume_iterations:5,standard_iterations:8}}}}));
   assert.deepEqual(readProfile(legacy).graphs.eve.tie,{volume_enabled:false,volume_iterations:3,standard_iterations:3});
 });
+
+test('Shogun chest Cloth profile persists only supported tuning data', async () => {
+  const chest = {standard:0.31, volume_enabled:true, volume_iterations:2, reference_pose:curve};
+  assert.equal((await post({role:'shogun',graphs:{chest}})).status,200);
+  assert.deepEqual(readProfile(file).graphs.shogun.chest, chest);
+  assert.equal((await post({role:'shogun',graphs:{chest:{preview:true}}})).status,400);
+});

@@ -551,9 +551,10 @@ func stroke(camera: Camera3D, start: Vector2, end: Vector2) -> bool:
 		return true
 	return false
 
-func advance(dt: float) -> void:
+func advance(dt: float, repair_dt := -1.0) -> void:
 	if not available or dt <= 0: return
-	if count > 0: _repair(dt)
+	if repair_dt < 0: repair_dt = dt
+	if count > 0 and repair_dt>0: _repair(repair_dt)
 	var frame := _frame()
 	var inv := frame.affine_inverse()
 	if ten == null: return

@@ -7,7 +7,7 @@ const ROLES = ['eve', 'tachy', 'shogun'];
 const PARTS = {
   eve: new Set(['hair', 'fringe', 'tie', 'chest']),
   tachy: new Set(['hair', 'chest']),
-  shogun: new Set(['hair', 'armor', 'tassel']),
+  shogun: new Set(['hair', 'armor', 'tassel', 'chest']),
 };
 const CURVES = new Set(['base', 'reference_pose', 'bend']);
 const PARAMS = new Set(['standard_iterations','volume_iterations','stretch_iterations','bend_iterations','ref_iterations','wind_scale', 'fixed_pct', 'fixed_cm', 'standard', 'stretch', 'volume', 'volume_enabled', 'standard_enabled', 'stretch_enabled', 'ref_enabled', 'use_rest_pos', 'reference_mode', 'bend_enabled', 'bend_angle', 'min_normal', 'min_cm']);

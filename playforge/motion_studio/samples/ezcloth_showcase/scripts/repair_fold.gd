@@ -1,5 +1,5 @@
 extends RefCounted
-## Render-only hinge data. Every connected repair piece shares one seam hinge.
+## Repair overlays use continuous growth, whole triangles, or hinged tie rows.
 const FoldCode = preload("res://scripts/repair_fold.gdshaderinc")
 static var _shaders := {}
 
@@ -30,9 +30,9 @@ static func piece_hinge(v: PackedVector3Array, ids: PackedInt32Array, depth: Pac
 
 # Keep the original shader and uniforms for the intact mesh. Compile a
 # temporary variant once per source shader, including shaders without vertex().
-static func prewarm(source: ShaderMaterial, triangle_reveal := false) -> Shader:
+static func prewarm(source: ShaderMaterial) -> Shader:
 	var base := source.shader
-	var key := [base, triangle_reveal]
+	var key := base
 	if not _shaders.has(key):
 		var code := base.code
 		if not base.resource_path.is_empty():
@@ -45,14 +45,13 @@ static func prewarm(source: ShaderMaterial, triangle_reveal := false) -> Shader:
 			code = code.replace("void fragment() {", "void vertex() {\n}\nvoid fragment() {")
 		var shader := Shader.new()
 		code = code.replace("void fragment() {","void fragment() {\n	if (repair_reveal < 0.0) discard;")
-		var variant := "#define ARMOR_TRIANGLES\n" if triangle_reveal else ""
-		shader.code = code.replace(marker, variant + FoldCode.code + "\n" + marker + "\n" + call)
+		shader.code = code.replace(marker, FoldCode.code + "\n" + marker + "\n" + call)
 		_shaders[key] = shader
 	return _shaders[key]
 
-static func material_for(source: ShaderMaterial, triangle_reveal := false) -> ShaderMaterial:
+static func material_for(source: ShaderMaterial) -> ShaderMaterial:
 	var mat := source.duplicate() as ShaderMaterial
-	mat.shader = prewarm(source, triangle_reveal)
+	mat.shader = prewarm(source)
 	return mat
 
 # Work is split across the existing repair delay, including on single-threaded
@@ -75,12 +74,11 @@ var _tie_row := -1
 var result := {}
 var _mesh := ArrayMesh.new()
 var _mat: ShaderMaterial
-var _upload := false
-var _grow := false
+var _triangles := false
+var _last_corner := false
 var _growth_depth := PackedFloat32Array()
 var _corners := {}
 var _hinge := {}
-const CHUNK := 6144
 
 
 func setup(src: Array, fmt: int, material: ShaderMaterial, kept: PackedInt32Array, strips: Dictionary, tie_row := -1, grow := false) -> void:
@@ -92,8 +90,11 @@ func setup(src: Array, fmt: int, material: ShaderMaterial, kept: PackedInt32Arra
 	if _tie_row >= 0:
 		_radial.resize(src[Mesh.ARRAY_VERTEX].size()*4)
 		_axes.resize(_radial.size())
-	_grow = grow
-	if grow:
+	_triangles = _tie_row < 0 and not grow
+	if _triangles:
+		_last_corner = RenderingServer.get_current_rendering_method() == "gl_compatibility"
+		material.set_shader_parameter("growth_triangles", true)
+	if _tie_row < 0:
 		_growth_depth.resize(src[Mesh.ARRAY_VERTEX].size())
 		_format &= ~(Mesh.ARRAY_FORMAT_CUSTOM_MASK << Mesh.ARRAY_FORMAT_CUSTOM2_SHIFT)
 		_format |= Mesh.ARRAY_CUSTOM_R_FLOAT << Mesh.ARRAY_FORMAT_CUSTOM2_SHIFT
@@ -101,7 +102,7 @@ func setup(src: Array, fmt: int, material: ShaderMaterial, kept: PackedInt32Arra
 		_format |= Mesh.ARRAY_CUSTOM_RGBA_FLOAT << Mesh.ARRAY_FORMAT_CUSTOM2_SHIFT
 		_format |= Mesh.ARRAY_CUSTOM_RGBA_FLOAT << Mesh.ARRAY_FORMAT_CUSTOM3_SHIFT
 	_mat = material
-	_mat.set_shader_parameter("growth_clock" if grow else "repair_clock",0.0)
+	_mat.set_shader_parameter("growth_clock" if _tie_row < 0 else "repair_clock",0.0)
 	# All strips start together. Within each strip, regrow successive cuts
 	# from the most recent seam out toward the old tip.
 	for pieces in strips.values():
@@ -115,8 +116,7 @@ func setup(src: Array, fmt: int, material: ShaderMaterial, kept: PackedInt32Arra
 # Process source triangles in bounded batches and reuse each source vertex once
 # per disconnected repair piece.
 func _batch() -> void:
-	if _tie_row < 0 and _face_cursor == 0 and _remap.size() >= CHUNK: _upload = true
-	if not _upload and not _pieces.is_empty():
+	if not _pieces.is_empty():
 		_piece = _pieces.back()
 		if _hinge.is_empty():
 			_hinge = piece_hinge(_src[Mesh.ARRAY_VERTEX], _piece.ids, _piece.depth)
@@ -135,13 +135,13 @@ func _batch() -> void:
 			continue
 		var buf: Variant = _data[_slot]
 		if _cursor == 0:
-			buf = _src[_slot].duplicate() if _tie_row >= 0 else _src[_slot].slice(0,0)
+			buf = _src[_slot].duplicate()
 		_data[_slot] = null
 		var original: Variant = _src[_slot]
 		var stride := int(original.size()/_src[Mesh.ARRAY_VERTEX].size())
 		var end := mini(_cursor+1024,_remap.size())
 		if _cursor == 0: buf.resize(buf.size()+_remap.size()*stride)
-		var base: int = _src[_slot].size() if _tie_row >= 0 else 0
+		var base: int = _src[_slot].size()
 		if stride == 1:
 			for i in range(_cursor,end):
 				buf[base+i] = original[_remap[i]]
@@ -162,20 +162,9 @@ func _batch() -> void:
 	if not _ids.is_empty():
 		_mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES,_data,[],{},_format)
 		_mesh.surface_set_material(_mesh.get_surface_count()-1,_mat)
-	if not _pieces.is_empty():
-		_data = _src.duplicate()
-		_remap = PackedInt32Array()
-		_radial = PackedFloat32Array()
-		_axes = PackedFloat32Array()
-		_corners.clear()
-		_ids = PackedInt32Array()
-		_slot = 0
-		_upload = false
-	else:
-		result = {"mesh":_mesh,"mat":_mat}
+	result = {"mesh":_mesh,"mat":_mat}
 
-# Hair cards and long fabric keep their indexed, skinned vertices. Interpolating
-# depth per fragment reveals a continuous edge without any tile rotation.
+# Keep the indexed skin. Hair and waist interpolate, armor uses a flat varying.
 func _grow_batch() -> void:
 	if _pieces.is_empty():
 		_data[Mesh.ARRAY_CUSTOM2] = _growth_depth
@@ -188,21 +177,26 @@ func _grow_batch() -> void:
 	var ids: PackedInt32Array = piece.ids
 	var depth: PackedFloat32Array = piece.depth
 	var end := mini(_cursor + 3*BATCH*4,ids.size())
+	var count: int = piece.count
+	var order: int = piece.order
+	var bands: Dictionary = piece.bands
 	for i in range(_cursor,end,3):
-		var far := 0.0
-		for k in range(i,i+3):
-			var j := ids[k]
-			var d: float = (piece.order + depth[j]) / piece.count
-			_growth_depth[j] = d
-			far = maxf(far,d)
-		var band := clampi(ceili(far*STEPS),1,STEPS)
-		if not piece.bands.has(band): piece.bands[band] = PackedInt32Array()
-		piece.bands[band].append(ids[i])
-		piece.bands[band].append(ids[i+1])
-		piece.bands[band].append(ids[i+2])
+		var tip := 0
+		for k in 3:
+			var j := ids[i+k]
+			_growth_depth[j] = (order + depth[j]) / count
+			if depth[j] > depth[ids[i+tip]]: tip = k
+		var band := clampi(ceili(_growth_depth[ids[i+tip]]*STEPS),1,STEPS)
+		if not bands.has(band): bands[band] = PackedInt32Array()
+		for k in 3: bands[band].append(ids[i+k])
+		if _triangles:
+			# GL uses the last corner for flat interpolation, Vulkan the first.
+			# Cycle the indices to put the furthest corner there without reversing winding.
+			var start := (tip + 1) % 3 if _last_corner else tip
+			for k in 3: _ids.append(ids[i+(start+k)%3])
 	_cursor = end
 	if end == ids.size():
-		_ids.append_array(ids)
+		if not _triangles: _ids.append_array(ids)
 		_pieces.pop_back()
 		_cursor = 0
 		_hinge.clear()
@@ -210,7 +204,7 @@ func _grow_batch() -> void:
 
 func advance_until(deadline: int) -> bool:
 	while result.is_empty() and Time.get_ticks_usec() < deadline:
-		if _grow: _grow_batch()
+		if _tie_row < 0: _grow_batch()
 		else: _batch()
 	return not result.is_empty()
 
@@ -218,11 +212,7 @@ func _write_ids(face_ids: PackedInt32Array, first: int, end: int) -> void:
 	var v: PackedVector3Array = _src[Mesh.ARRAY_VERTEX]
 	var n: PackedVector3Array = _src[Mesh.ARRAY_NORMAL]
 	var tangents: PackedFloat32Array = _src[Mesh.ARRAY_TANGENT]
-	var piece_span: float = 1.0 if _tie_row >= 0 else 1.0 / maxi(_piece.count, 1)
-	var piece_delay: float = float(_piece.row) if _tie_row >= 0 else _piece.order * piece_span
-	if _tie_row < 0:
-		var finish := clampi(ceili((piece_delay+piece_span)*STEPS),1,STEPS)
-		_piece.bands[finish] = face_ids
+	var piece_delay := float(_piece.row)
 	var axis: Vector3 = _hinge.axis
 	var pivot: Vector3 = _hinge.pivot
 	var depths: PackedFloat32Array = _piece.depth
@@ -230,7 +220,7 @@ func _write_ids(face_ids: PackedInt32Array, first: int, end: int) -> void:
 		for k in 3:
 			var j := face_ids[i+k]
 			if not _corners.has(j):
-				_corners[j] = (v.size() if _tie_row >= 0 else 0)+_remap.size()
+				_corners[j] = v.size()+_remap.size()
 				_remap.append(j)
 				var normal := n[j].normalized()
 				var t := Vector3(tangents[4*j],tangents[4*j+1],tangents[4*j+2])
@@ -238,7 +228,7 @@ func _write_ids(face_ids: PackedInt32Array, first: int, end: int) -> void:
 				var frame := Basis(t,normal.cross(t),normal).transposed()
 				var r: Vector3 = frame * (v[j]-pivot)
 				# Pack normalized reveal depth into the unit axis length.
-				var depth := clampf(depths[j] - (piece_delay if _tie_row >= 0 else 0.0),0.0,1.0)
+				var depth := clampf(depths[j] - piece_delay,0.0,1.0)
 				var h := (frame * axis).normalized() * (1.0+depth)
 				_radial.append(r.x)
 				_radial.append(r.y)
@@ -247,5 +237,5 @@ func _write_ids(face_ids: PackedInt32Array, first: int, end: int) -> void:
 				_axes.append(h.x)
 				_axes.append(h.y)
 				_axes.append(h.z)
-				_axes.append(piece_span)
+				_axes.append(1.0)
 			_ids.append(_corners[j])

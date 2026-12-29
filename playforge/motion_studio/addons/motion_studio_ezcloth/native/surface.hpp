@@ -307,8 +307,8 @@ struct Surface {
                 float sq=dot(dir,dir);
                 if (sq<=e.limit*e.limit) continue;
                 Vec fix=dir*(1-e.limit/std::sqrt(sq));
-                offsets[e.a]+=fix*e.share;
-                offsets[e.b]-=fix*(1-e.share);
+                if (sim.inv_mass[e.a]) offsets[e.a]+=fix*(sim.inv_mass[e.b] ? e.share : 1.f);
+                if (sim.inv_mass[e.b]) offsets[e.b]-=fix*(sim.inv_mass[e.a] ? 1-e.share : 1.f);
                 changed=true;
             }
             for (const auto &pl : planes) {
@@ -318,6 +318,7 @@ struct Surface {
             if (!distance_targets.empty()) {
                 for (int pass=0;pass<sim.distance_iterations;++pass) {
                     for (int i : reference_pose_active) {
+                        if (!sim.inv_mass[i]) continue;
                         const Vec delta=offsets[i]+(targets[i]-distance_targets[i]);
                         const float sq=dot(delta,delta);
                         if (sq>travel[i]*travel[i]) {

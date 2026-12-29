@@ -266,6 +266,7 @@ func _finish_actor() -> void:
 
 		hair_cut = HairCut.new()
 		hair_cut.setup(actor)
+		if hair_cut.chest_panels: suit.rebuild_shogun_picker()
 		water.setup(actor, suit, tie, hair_cut)
 		hair_pull = HairPull.new()
 		hair_pull.setup(actor, hair_cut)
@@ -824,10 +825,10 @@ func pose(dt:=0.0) -> void:
 			var anim_dt := step_dt * playback_rate
 			elapsed += anim_dt
 			_wind_time += step_dt
-			if not actor.step_sim(anim_dt, actor.compute_wind(_wind_time), dt == 0.0):
+			if not actor.step_sim(anim_dt, actor.compute_wind(_wind_time), dt == 0.0,step_dt):
 				push_error("Shogun EzCloth simulation failed")
 		hair_pull.advance(dt)
-		hair_cut.advance(dt)
+		hair_cut.advance(dt,dt*playback_rate)
 		return
 	_step_chest(dt, true)
 	if walk_secondary_enabled:
@@ -839,7 +840,7 @@ func pose(dt:=0.0) -> void:
 	actor.hair.tick(head_world,PhysicsProfile.FRAME_DT)
 	hair_pull.advance(dt)
 	tie.wind=actor.hair.last_wind_vec
-	hair_cut.advance(dt)
+	hair_cut.advance(dt,dt*playback_rate)
 
 func _upload_surface_pose() -> void:
 	var start := Time.get_ticks_usec()
@@ -889,7 +890,7 @@ func _physics_process(dt: float) -> void:
 		translate_camera(move.normalized()*dt*1.2)
 	if dragging and _slow_cut:
 		_slow_tick(Time.get_ticks_msec())
-	# Anim Speed only advances clip time. Physics keeps its fixed step at 0×.
+	# Repairs share clip time. Turntable motion and cloth keep the global step at 0×.
 	_simulation_tick(dt)
 	if view_mode != 0 or constraint_mode != 0:
 		cloth_view.refresh(actor, tie, view_mode, role == "shogun", dynamics, constraint_mode, hair_cut)
@@ -908,11 +909,11 @@ func _simulation_tick(dt: float) -> void:
 			water.advance_hair(dt)
 			pose(dt)
 			water.pose_hair()
-			tie.advance(dt)
+			tie.advance(dt,dt*playback_rate)
 		elif dynamics:
 			# Keep the picked pose stable while its local contact is simulated.
 			_step_chest(dt, false)
-		suit.advance(dt)
+		suit.advance(dt*playback_rate)
 	if old_count!=suit.count+tie.count: _damage_changed()
 	feedback_time -= dt
 	if feedback_time >= -dt or dragging: hud.queue_redraw()

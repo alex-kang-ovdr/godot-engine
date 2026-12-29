@@ -46,6 +46,7 @@ static func hair_part(zone: int, fringe_zone: int, part: String) -> bool:
 ## solver receives per-particle radii in centimetres and a binary active mask.
 static func _contact_default_radius(lab, part: String) -> float:
 	if part == "tie": return preload("res://scripts/ezcloth_profiles/tie.gd").TEN.particle_radius
+	if lab != null and lab.role == "shogun" and part == "chest": return ChestProfile.SOLVER.particleRadiusCm
 	if lab != null and lab.role == "shogun":
 		return float(lab.actor.armor.group_tuning.get(part, {}).get("particle_radius", Profile.DEFAULT_RADIUS_CM))
 	if lab != null and part == "chest" and not lab.dynamics.patches.is_empty():
@@ -61,7 +62,9 @@ func contact_graph(lab, id: String) -> Dictionary:
 	var unique := {}
 	for part in labels:
 		if part != id and id != "all": continue
-		if lab.role == "shogun":
+		if lab.role == "shogun" and part == "chest":
+			_add_rows(unique,3)
+		elif lab.role == "shogun":
 			for panel in lab.actor.armor.panels:
 				if panel.kind == part: _add_rows(unique,panel.divisions)
 		elif part == "chest":
@@ -146,11 +149,13 @@ var bone_overrides := {}
 
 func tune_bones(lab, values: Dictionary) -> bool:
 	if not labels.has("chest"): return false
+	var target = lab.actor.chest_cloth if lab.role == "shogun" else lab.dynamics
+	if not target: return false
 	for key in values:
 		if key == "enabled" and typeof(values[key]) == TYPE_BOOL: continue
 		if not BONE_LIMITS.has(key) or typeof(values[key]) not in [TYPE_INT,TYPE_FLOAT]: return false
 		if not is_finite(values[key]) or values[key] < 0 or values[key] > BONE_LIMITS[key]: return false
-	if not lab.dynamics.tune_motion(values): return false
+	if not target.tune_motion(values): return false
 	bone_overrides = values.duplicate()
 	_refresh()
 	return true
@@ -241,7 +246,12 @@ func start(lab) -> void:
 		extra_defaults[key] = EzProfile.resolve(Profile.GRAPH, Profile.GRAPH_BY_ROLE.get(lab.role, {}),
 				Profile.CHEST_GRAPH if key == "chest" else {})
 		authored_ranges[key] = _range_preview(lab,key)
-		if lab.role == "shogun":
+		if lab.role == "shogun" and key == "chest":
+			standard_defaults[key] = ChestProfile.SURFACE_SETTINGS.standardStiffness
+			stretch_defaults[key] = ChestProfile.STRETCH_STIFFNESS
+			extra_defaults[key].volume_iterations = ChestProfile.SOLVER.volumeIterations
+			extra_defaults[key].wind_scale = ChestProfile.SOLVER.windScale
+		elif lab.role == "shogun":
 			standard_defaults[key] = lab.actor.armor.group_tuning[key].stiffness
 			stretch_defaults[key] = lab.actor.armor.group_tuning[key].stretch_stiffness
 		elif key == "chest":
@@ -305,7 +315,11 @@ func _sync_virtual_collision(lab, skip_chest := false) -> bool:
 func _range_preview(lab, id: String) -> Dictionary:
 	var radii := PackedFloat32Array()
 	var stride := 3
-	if lab.role == "shogun":
+	if lab.role == "shogun" and id == "chest":
+		var radius: float = ChestProfile.SOLVER.maxTravelCm
+		radii = PackedFloat32Array([0,radius*0.5,radius])
+		stride = 1
+	elif lab.role == "shogun":
 		for panel in lab.actor.armor.panels:
 			if panel.kind == id and panel.cloth.settings.travelCm.size() > radii.size():
 				radii = panel.cloth.settings.travelCm
@@ -343,7 +357,9 @@ func editor_graphs(lab) -> Dictionary:
 	_editor_graphs = {}
 	for id in data:
 		var span := 0.0
-		if lab.role == "shogun":
+		if lab.role == "shogun" and id == "chest":
+			span = 6.0
+		elif lab.role == "shogun":
 			for panel in lab.actor.armor.panels:
 				if panel.kind != id: continue
 				var rest: PackedVector3Array = panel.rest
@@ -539,7 +555,10 @@ func change(lab, cmd: String, msg: Dictionary, restoring := false) -> bool:
 		# Wind is a live native property. Keep particle history and pins intact.
 		if cmd == "ez_wind_scale_set" or (cmd == "ez_curve_reset" and key == "wind_scale"):
 			var scale: float = next.get("wind_scale",extra_defaults[id].wind_scale)
-			if lab.role == "shogun":
+			if lab.role == "shogun" and id == "chest":
+				lab.actor.chest_cloth.curves = next.duplicate(true)
+				for patch in lab.actor.chest_cloth.patches: patch.solver.wind_scale = scale
+			elif lab.role == "shogun":
 				lab.actor.armor.graph_overrides[id] = next
 			elif id == "chest":
 				lab.dynamics.set_wind_scale(scale)

@@ -1,10 +1,5 @@
 uniform float repair_clock = 0.0;
-#ifdef ARMOR_TRIANGLES
-// One reveal time per indexed face. Motion stays continuous at shared vertices.
-varying flat float repair_reveal;
-#else
 varying float repair_reveal;
-#endif
 
 vec3 fold_rotate(vec3 v, vec3 axis, float s, float c) {
 	return v*c + cross(axis,v)*s + axis*(dot(axis,v)*(1.0-c));
@@ -14,10 +9,6 @@ float repair_fold(inout vec3 pos, inout vec3 n, inout vec3 t, inout vec3 b, vec4
 	if (hinge.w <= 0.0001) return 1.0;
 	float phase = (repair_clock - offset_time.w) / hinge.w;
 	float depth = clamp(length(hinge.xyz)-1.0,0.0,1.0);
-#ifdef ARMOR_TRIANGLES
-	// Leave the last fifth of the interval for the tip to settle.
-	depth *= 0.8;
-#endif
 	float reveal = phase - depth;
 	if (phase >= 1.0 || phase < 0.0) return reveal;
 	vec3 normal = normalize(n);

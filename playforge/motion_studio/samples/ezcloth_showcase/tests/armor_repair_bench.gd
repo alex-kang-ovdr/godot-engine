@@ -48,7 +48,7 @@ func run():
 				for pieces in surface.repair.values():
 					for piece in pieces: faces += int(piece.ids.size()/3)
 		if faces == 0:
-			push_error("no rotating triangles")
+			push_error("no armor triangles")
 			quit(1)
 			return
 		var cost := 0

@@ -170,6 +170,12 @@ func update_render_surface(suit) -> void:
 			render_deltas[id] = points[id] - driver * surface_rest[id]
 	suit.upload_surface(render_deltas)
 
+static func surface_mobility(role: String, row: int, col: int, lod: int) -> float:
+	var last := grid_columns(role,lod)-1
+	if row == 0 or row == 7 or col == 0 or col == last: return 0.0
+	var t := float(col)/last if role == "tachy" else float(LOD_COLS[lod][col])/6.0
+	return ChestProfile.DYNAMIC.rowMobility[row] * (1.0 - 0.2 * absf(2*t-1))
+
 func _build_surface(role: String, lod: int) -> void:
 	if role in ["eve", "tachy"]:
 		var origin := rig.get_bone_global_rest(tips[0]).origin
@@ -188,15 +194,10 @@ func _build_surface(role: String, lod: int) -> void:
 			for row in LOD_ROWS[lod]:
 				var line := grid_row(role,row,lod)
 				for col in columns:
-					var t := float(col)/(columns-1) if role == "tachy" else float(LOD_COLS[lod][col])/6.0
 					rest.append(line[col] - Vector3(origin.x,0,origin.z))
-					# Columns run from sternum to arm on both mirrored halves.
-					if row == 0 or row == 7 or col == 0 or col == columns-1:
-						surface_pins.append(rest.size()-1)
-						surface_weights.append(0.0)
-						continue
-					var mobility: float = ChestProfile.DYNAMIC.rowMobility[row]
-					surface_weights.append(mobility * (1.0 - 0.2 * absf(2*t-1)))
+					var mobility := surface_mobility(role,row,col,lod)
+					if mobility == 0.0: surface_pins.append(rest.size()-1)
+					surface_weights.append(mobility)
 			return
 	# Legacy non-combined profiles use the original light grid.
 	surface_pins = PackedInt32Array(range(columns))

@@ -44,21 +44,23 @@ func _run() -> void:
 		await process_frame
 		check(lab.role == role and lab.hair_cut.gravity_vector == Vector3.RIGHT * 2, "switch " + role)
 	lab.set_wind([0, 0, 0, 0, 1])
+	# Shogun solves in stage space. Gravity and wind are already world vectors.
+	check(is_equal_approx(lab.turntable.rotation_degrees.y,90.0),"rotated stage fixture")
 	for scale in [0.0, 0.5, 2.0]:
 		lab.gizmo("gravity_scale", scale)
 		lab.pose(1.0 / 60.0)
-		var world: Vector3 = lab.actor.global_basis * lab.actor.model.cloak_cloth.acceleration
+		var world: Vector3 = lab.actor.model.cloak_cloth.acceleration
 		print("Shogun world acceleration ", world)
 		check(world.is_equal_approx(Vector3.RIGHT * scale * 9.81), "cloak gravity at %s" % scale)
 	for direction in [4, 5]:
 		lab.gizmo("gravity_dir", float(direction))
 		lab.pose(1.0 / 60.0)
-		var world: Vector3 = lab.actor.global_basis * lab.actor.model.cloak_cloth.acceleration
+		var world: Vector3 = lab.actor.model.cloak_cloth.acceleration
 		print("Shogun world Z direction ", direction, " ", world)
 		check(world.is_equal_approx(Vector3(0, 0, 19.62 if direction == 4 else -19.62)), "front/back gravity")
 	lab.set_wind([2, -90, 0, 0.5, TAU / 4.0])
-	var peak: Vector3 = lab.actor.global_basis * lab.actor.compute_wind(1.0)
-	var trough: Vector3 = lab.actor.global_basis * lab.actor.compute_wind(3.0)
+	var peak: Vector3 = lab.actor.compute_wind(1.0)
+	var trough: Vector3 = lab.actor.compute_wind(3.0)
 	check(peak.normalized().is_equal_approx(Vector3.FORWARD) and peak.length() > trough.length(), "wind direction and period")
 	print("FAIL" if failed else "PASS cutting gravity")
 	quit(int(failed))

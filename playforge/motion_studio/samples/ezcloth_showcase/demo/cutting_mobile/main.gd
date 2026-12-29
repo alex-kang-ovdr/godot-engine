@@ -180,6 +180,7 @@ func _preview_region(part: int, cover: float) -> void:
 # DEV_ONLY_END
 
 func _park_actor() -> void:
+	if role == "shogun" and actor and actor.chest_cloth: actor.chest_cloth.set_preview(false)
 	_flush_surface_pose()
 	# DEV_ONLY_BEGIN
 	if _walk_region: _preview_region(0,0.0)
@@ -329,9 +330,22 @@ func _damage_changed() -> void:
 func _graph_metrics() -> Dictionary:
 	var parts := []
 	var selected: String = sim_graphs.part
+	var metrics := {}
 	if role == "shogun":
 		for panel in actor.armor.panels:
 			if selected in ["all",panel.kind]: parts.append(panel.cloth)
+		if selected in ["all", "chest"] and actor.chest_cloth:
+			if selected == "chest":
+				metrics["active_particles"] = actor.chest_cloth.active_count()
+				metrics["fitting"] = actor.chest_cloth.dressing
+				metrics["held_links"] = actor.chest_cloth.held_count
+				if actor.chest_cloth.dressing: parts.append(actor.chest_cloth.layer_fit)
+				var peak_delta := 0.0
+				for delta in actor.chest_cloth.deltas:
+					peak_delta = maxf(peak_delta, delta.length())
+				metrics["peak_mm"] = peak_delta * 1000.0
+			for side in 2:
+				if actor.chest_cloth.awake[side]: parts.append(actor.chest_cloth.patches[side])
 	else:
 		if selected in ["all","hair","fringe"]:
 			for ribbon in actor.hair.ten.ribbons:
@@ -343,7 +357,8 @@ func _graph_metrics() -> Dictionary:
 	for cloth in parts:
 		if cloth and cloth.solver:
 			elapsed_ns += int(cloth.solver.read_last_advance_ns())
-	return {"ns":elapsed_ns}
+	metrics["ns"] = elapsed_ns
+	return metrics
 # DEV_ONLY_END
 
 func _publish(busy: bool = false) -> void:
@@ -361,11 +376,15 @@ func _publish(busy: bool = false) -> void:
 	payload["view_mode"] = view_mode
 	payload["model_id"] = str(actor.get_instance_id())
 	# DEV_ONLY_BEGIN
-	if (graph_return_mode >= 0 or view_mode in [1,2]) and dynamics and sim_graphs.labels.has("chest"):
+	if role != "shogun" and (graph_return_mode >= 0 or view_mode in [1,2]) and dynamics and sim_graphs.labels.has("chest"):
 		payload["bone_options"] = dynamics.bone_options
 	payload["graph_editing"] = graph_return_mode >= 0
+	if role == "shogun" and actor.chest_cloth: payload["armor_preview"] = actor.chest_cloth.preview
 	payload["part_view"] = editor_view
 	if graph_return_mode >= 0 and not busy:
+		if role == "shogun" and sim_graphs.part == "chest" and actor.chest_cloth:
+			payload["layered"] = actor.chest_cloth.layer_status()
+			payload["bone_options"] = actor.chest_cloth.bone_options
 		payload["contact_graph"] = sim_graphs.contact_graph(self,sim_graphs.part)
 		payload["contact_bone"] = contact_bone
 		if role != "shogun": payload["contact_ids"] = chest_debug._selected
@@ -445,7 +464,7 @@ func _process_input(_dt:float) -> void:
 		if suit.count == 0: suit._upload(suit._paths,suit._bounds,0)
 		_publish()
 	state_time+=_dt
-	if state_time>=0.14 and (sim_graphs.overlay or role != "shogun" or last_depth!=pressure.depth or last_wet!=water.wet or last_hair_wet!=water.hair_wet.wet or (spin!=0 and not paused)):
+	if state_time>=0.14 and (sim_graphs.overlay or (role == "shogun" and graph_return_mode >= 0) or role != "shogun" or last_depth!=pressure.depth or last_wet!=water.wet or last_hair_wet!=water.hair_wet.wet or (spin!=0 and not paused)):
 		last_depth=pressure.depth
 		last_hair_wet=water.hair_wet.wet
 		last_wet=water.wet
@@ -474,6 +493,39 @@ func _process_input(_dt:float) -> void:
 				_set_view_mode(next_view)
 				_publish()
 			# DEV_ONLY_BEGIN
+			"layer_build","layer_tune","layer_preview","layer_reset","layer_mode":
+				if graph_return_mode < 0 or role != "shogun" or not actor.chest_cloth or sim_graphs.part != "chest": continue
+				if e.size()!=2 or not e[1] is Dictionary: continue
+				var ctl = actor.chest_cloth
+				var data: Dictionary = e[1]
+				match e[0]:
+					"layer_build":
+						if typeof(data.get("distance")) in [TYPE_INT,TYPE_FLOAT] and data.get("fallback") is bool:
+							ctl.rebuild_layered(data.distance,data.fallback)
+					"layer_tune":
+						if typeof(data.get("gap")) in [TYPE_INT,TYPE_FLOAT] and typeof(data.get("strength")) in [TYPE_INT,TYPE_FLOAT]:
+							ctl.tune_layered(data.gap,data.strength)
+					"layer_reset":
+						if ctl.rebuild_layered(100.0,true):
+							ctl.set_layer_sleep(true)
+							ctl.tune_layered(3.0,0.18)
+					"layer_preview":
+						var mask := int(data.get("mask",-1))
+						if mask>=0 and mask<=4095: ctl.set_preview(mask!=0,mask)
+					"layer_mode":
+						if data.get("sleep") is bool: ctl.set_layer_sleep(data.sleep)
+				_publish()
+			"layer_fit":
+				if graph_return_mode >= 0 and role == "shogun" and actor.chest_cloth and sim_graphs.part == "chest":
+					var panels = actor.chest_cloth
+					if not panels.missing and not panels.dressing:
+						if panels.preview: panels.set_preview(false)
+						else: panels.start_dressing()
+					_publish()
+			"armor_preview":
+				if graph_return_mode >= 0 and role == "shogun" and actor.chest_cloth and sim_graphs.part == "chest":
+					actor.chest_cloth.set_preview(not actor.chest_cloth.preview)
+					_publish()
 			"graph_view":
 				if graph_return_mode < 0: continue
 				var cycle := [1,3,0] if role == "shogun" else [1,3,2,0]
@@ -491,6 +543,7 @@ func _process_input(_dt:float) -> void:
 					if sim_graphs.overlay and graph_return_mode >= 0:
 						sim_graphs.overlay = false
 						_set_view_mode(graph_return_mode)
+					if role == "shogun" and actor.chest_cloth: actor.chest_cloth.set_preview(false)
 					graph_return_mode = -1
 					editor_view = 0
 					contact_bone = false
@@ -533,6 +586,8 @@ func _process_input(_dt:float) -> void:
 					_publish()
 			"ez_standard_iterations_set", "ez_volume_iterations_set", "ez_stretch_iterations_set", "ez_bend_iterations_set", "ez_ref_iterations_set", "ez_curve_select", "ez_curve_set", "ez_curve_reset", "ez_wind_scale_set", "ez_fixed_pct_set", "ez_fixed_cm_set", "ez_standard_set", "ez_stretch_set", "ez_min_normal_set", "ez_min_cm_set", "ez_bend_angle_set","ez_virtual_collision_mode_set","ez_ref_enabled_set","ez_use_rest_pos_set","ez_standard_enabled_set","ez_stretch_enabled_set","ez_bend_enabled_set","ez_volume_enabled_set","ez_volume_set":
 				if graph_return_mode >= 0 and e.size() == 2 and e[1] is Dictionary:
+					if role == "shogun" and actor.chest_cloth and e[1].get("part") != "chest":
+						actor.chest_cloth.set_preview(false)
 					if sim_graphs.change(self, e[0], e[1]) and sim_graphs.overlay:
 						_set_view_mode(view_mode)
 					_publish()

@@ -371,6 +371,9 @@ protected:
         ClassDB::bind_method(D_METHOD("read_spring_counts"),&EzClothSolver::read_spring_counts);
         ClassDB::bind_method(D_METHOD("read_last_advance_ns"),&EzClothSolver::read_last_advance_ns);
         ClassDB::bind_method(D_METHOD("update_settings","settings"),&EzClothSolver::update_settings);
+        ClassDB::bind_method(D_METHOD("set_layered_pressure","links","options"),&EzClothSolver::set_layered_pressure);
+        ClassDB::bind_method(D_METHOD("remove_layered_vertices","indices"),&EzClothSolver::remove_layered_vertices);
+        ClassDB::bind_method(D_METHOD("read_layered_state"),&EzClothSolver::read_layered_state);
         ClassDB::bind_method(D_METHOD("set_layered_external_links","links"),&EzClothSolver::set_layered_external_links);
         ClassDB::bind_method(D_METHOD("set_layered_internal_links","links"),&EzClothSolver::set_layered_internal_links);
         ClassDB::bind_method(D_METHOD("bind_layered_external","inner_rest","inner_triangles","options"),&EzClothSolver::bind_layered_external);
@@ -1064,7 +1067,7 @@ public:
 
     bool update_settings(const Dictionary &settings) {
         // Authored graphs contain their own weights and require configure() to replace.
-        if (!ready || profile.active || settings.has("constraintProfile")) return false;
+        if (!ready || !cloth.sim.sleeping.empty() || profile.active || settings.has("constraintProfile")) return false;
         if (settings.get("softBody",Variant())!=baseline.get("softBody",Variant())) return false;
         if (bool(settings.get("packedConstraints",packed_constraints))!=packed_constraints) return false;
         Ref<EzClothCollisionSet> next=collision_set;
@@ -1420,12 +1423,76 @@ public:
         return out;
     }
 
+    // External references are read-only. A reverse priority requires binding
+    // the opposite sheet, never silently reversing the normal or its owner.
+    bool pressure_options(const Dictionary &opts, bool &sleep) const {
+        for (const char *key:{"priority","reference_priority","direction","mode"})
+            if (opts.has(key) && opts[key].get_type()!=Variant::INT) return false;
+        const int64_t mode=opts.get("mode",0);
+        sleep=mode==1;
+        return (mode==0 || mode==1) && int64_t(opts.get("direction",0))==0 &&
+            int64_t(opts.get("reference_priority",0)) < int64_t(opts.get("priority",1)) &&
+            (!sleep || (!packed_constraints && !profile.active && !rail));
+    }
+
+    void refresh_pressure(bool sleep) {
+        auto &sim=cloth.sim;
+        const bool mass_change=sleep || !sim.sleeping.empty();
+        sim.refresh_layer_pressure(sleep);
+        if (mass_change) for (auto &e:cloth.edges) {
+            const float a=sim.inv_mass[e.a], b=sim.inv_mass[e.b];
+            e.share=a+b>0.f ? a/(a+b) : 0.f;
+        }
+        sim.layered_stats.external_count=int(sim.external_layered.size());
+        rest.wake();
+    }
+
+    Dictionary read_layered_state() const {
+        const auto &sim=cloth.sim;
+        PackedByteArray sleeping;
+        PackedInt32Array counts;
+        sleeping.resize(sim.current.size());
+        sleeping.fill(0);
+        counts.resize(sim.current.size());
+        counts.fill(0);
+        for (int i:sim.sleeping) sleeping.set(i,1);
+        int32_t *dst=counts.ptrw();
+        for (const auto &l:sim.external_layered) ++dst[l.outer];
+        Dictionary out;
+        out["sleeping"]=sleeping;
+        out["link_counts"]=counts;
+        out["active_count"]=sim.movable_count();
+        return out;
+    }
+
+    bool remove_layered_vertices(const PackedInt32Array &ids) {
+        if (!ready) return false;
+        auto &sim=cloth.sim;
+        std::vector<uint8_t> gone(sim.external_ref_pos.size(),0);
+        for (int i=0;i<ids.size();++i) {
+            if (ids[i]<0 || size_t(ids[i])>=gone.size()) return false;
+            gone[ids[i]]=1;
+        }
+        auto &links=sim.external_layered;
+        auto end=std::remove_if(links.begin(),links.end(),[&](const auto &l){
+            for (int j:l.inner) if (size_t(j)<gone.size() && gone[j]) return true;
+            return false;
+        });
+        if (end!=links.end()) {
+            links.erase(end,links.end());
+            refresh_pressure(sim.layer_sleep_mode);
+        }
+        return true;
+    }
+
     // 내부 단위(units==1: m, units==100: cm)에 맞춰 외부 LayeredSpring 링크를 자동 생성한다.
     int bind_layered_external(const PackedVector3Array &inner_rest, const PackedInt32Array &inner_triangles,
                               const Dictionary &options) {
         if (!ready || inner_rest.size() < 3 || inner_triangles.size() < 3 || inner_triangles.size() % 3 != 0) {
             return 0;
         }
+        bool sleep=false;
+        if (!pressure_options(options,sleep)) return 0;
         const float cm_scale = units * 0.01f;
         std::vector<Vec> inner_u;
         inner_u.reserve(inner_rest.size());
@@ -1454,11 +1521,12 @@ public:
         const bool append = bool(options.get("append", false));
         auto &sim = cloth.sim;
         std::vector<Vec> outer_u;
+        if (append && !sim.external_layered.empty() && sleep!=sim.layer_sleep_mode) return 0;
         const auto &src_outer = cloth.rest_pos.empty() ? sim.current : cloth.rest_pos;
         outer_u.reserve(src_outer.size());
         for (const Vec &p : src_outer) outer_u.push_back(p * cm_scale);
         auto links = ez::build_external_layered_links(
-            outer_u, sim.inv_mass, inner_u, inner_triangles.ptr(), int(inner_triangles.size()), opt);
+            outer_u, sim.layer_mass.empty() ? sim.inv_mass : sim.layer_mass, inner_u, inner_triangles.ptr(), int(inner_triangles.size()), opt);
         if (!append) {
             sim.external_layered.clear();
             if (opt.inner_vertex_offset == 0) sim.external_ref_pos.clear();
@@ -1469,19 +1537,29 @@ public:
             sim.external_ref_pos[size_t(opt.inner_vertex_offset) + i] = inner_u[i];
         }
         sim.external_layered.insert(sim.external_layered.end(), links.begin(), links.end());
-        sim.layered_stats.external_count = static_cast<int>(sim.external_layered.size());
+        refresh_pressure(sleep);
         return static_cast<int>(links.size());
     }
 
     // [outer, i0, i1, i2, u, v, w, normal_sign, min_gap_cm, max_gap_cm, stiffness, max_gap_stiffness]
     bool set_layered_external_links(const PackedFloat32Array &links) {
-        if (!ready || links.size() % 12 != 0) return false;
+        return set_layered_pressure(links,Dictionary());
+    }
+
+    bool set_layered_pressure(const PackedFloat32Array &links, const Dictionary &opts) {
+        bool sleep=false;
+        if (!ready || links.size() % 12 != 0 || !pressure_options(opts,sleep)) return false;
         auto &sim = cloth.sim;
         const int n = static_cast<int>(sim.current.size());
         std::vector<ez::ExternalLayeredLink> next;
         next.reserve(links.size() / 12);
         for (int k = 0; k < links.size(); k += 12) {
             for (int j = 0; j < 12; ++j) if (!std::isfinite(links[k + j])) return false;
+            for (int j=0;j<4;++j) {
+                const float id=links[k+j];
+                if (id<0 || id>=2147483648.f || std::floor(id)!=id) return false;
+                if (sleep && j && size_t(id)>=sim.external_ref_pos.size()) return false;
+            }
             ez::ExternalLayeredLink l{};
             l.outer = int(links[k]);
             l.inner[0] = int(links[k + 1]);
@@ -1497,7 +1575,7 @@ public:
             next.push_back(l);
         }
         sim.external_layered.swap(next);
-        sim.layered_stats.external_count = static_cast<int>(sim.external_layered.size());
+        refresh_pressure(sleep);
         return true;
     }
 
@@ -1535,9 +1613,17 @@ public:
     bool update_layered_reference(const PackedVector3Array &inner_positions) {
         if (!ready) return false;
         auto &ref = cloth.sim.external_ref_pos;
+        for (int i=0;i<inner_positions.size();++i) if (!valid(inner_positions[i])) return false;
+        if (size_t(inner_positions.size())<ref.size()) {
+            auto &sim=cloth.sim;
+            auto &links=sim.external_layered;
+            links.erase(std::remove_if(links.begin(),links.end(),[&](const auto &l) {
+                return std::max({l.inner[0],l.inner[1],l.inner[2]})>=inner_positions.size();
+            }),links.end());
+            refresh_pressure(sim.layer_sleep_mode);
+        }
         ref.resize(inner_positions.size());
         for (int i = 0; i < inner_positions.size(); ++i) {
-            if (!valid(inner_positions[i])) return false;
             ref[i] = from_world(inner_positions[i]);
         }
         return true;
@@ -1548,6 +1634,7 @@ public:
         sim.layered.clear();
         sim.external_layered.clear();
         sim.external_ref_pos.clear();
+        refresh_pressure(false);
         sim.layered_stats = ez::LayeredStats{};
     }
 
@@ -1664,6 +1751,7 @@ private:
             }
             prev=p-v;
         }
+        sim.pose_sleeping(cloth.targets);
         // Set the same fixed state as animated pins before spring/contact passes.
         for (const auto &pin:parent_pins) {
             const int i=pin.child;

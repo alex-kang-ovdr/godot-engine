@@ -217,7 +217,7 @@
   };
   const actions = ['eve','tachy','shogun','suit','hair','cut','pull','water','press','camera','fringe','tie','home','full','motion','view_mode','lod'];
   // DEV_ONLY_BEGIN
-  actions.push('graph_open','graph_close','graph_view');
+  actions.push('graph_open','graph_close','graph_view','armor_preview','layer_fit');
   // DEV_ONLY_END
   addEventListener('message', e => {
     if(e.origin!==location.origin || e.source!==parent || e.data?.type!=='cut-command') return;
@@ -230,6 +230,11 @@
     if(cmd==='contact_tab' && ['cloth','bone','contact','leave'].includes(value)) { enqueue([cmd,value]); return; }
     if(cmd==='contact_graph' && value && typeof value==='object') {
       if(queue.at(-1)?.[0]===cmd) queue.pop();
+      enqueue([cmd,value]);
+      return;
+    }
+    if(['layer_build','layer_tune','layer_preview','layer_reset','layer_mode'].includes(cmd) && value && typeof value==='object' && !Array.isArray(value)) {
+      if(cmd==='layer_tune' && queue.at(-1)?.[0]===cmd) queue.pop();
       enqueue([cmd,value]);
       return;
     }

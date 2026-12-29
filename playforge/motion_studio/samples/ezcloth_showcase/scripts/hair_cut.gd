@@ -8,6 +8,8 @@ const WaistCutPatch = preload("res://scripts/waist_cut_patch.gd")
 const Cloth = preload("res://addons/motion_studio_ezcloth/runtime/cloth.gd")
 ## Cut the live EzCloth cards and partition the corresponding skinned hair triangles.
 ## Works on instance-local solver arrays. The imported GLBs stay untouched.
+const ChestPanels = preload("res://scripts/shogun_chest_panels.gd")
+var chest_panels: ChestPanels
 var actor
 var hair
 var cuts := 0
@@ -155,6 +157,7 @@ func _next_frame() -> bool:
 
 func setup(a) -> void:
 	actor = a
+	chest_panels = null
 	hair = a.hair
 	_is_shogun = (str(a.source) == "shogun")
 	_surfaces.clear()
@@ -220,10 +223,10 @@ func _warm_materials() -> void:
 	for s in _surfaces:
 		s.grow = s.group_cards or s.node.name == "M16_WaistCloth"
 		var source: ShaderMaterial = s.original.surface_get_material(s.slot)
-		s.fold_material = _growth_material(source) if s.grow else Fold.material_for(source, _is_shogun)
+		s.fold_material = _growth_material(source)
 		s.bind_arrays = s.arr.duplicate(true)
 		s.bind_mesh = s.original
-		if OS.has_feature("web") and s.grow:
+		if OS.has_feature("web"):
 			var key := [source.shader, s.fmt]
 			if not warmed.has(key):
 				warmed[key] = true
@@ -275,6 +278,13 @@ func _drop_fold(s: Dictionary) -> void:
 # 쇼군 전체 19개 EzCloth 스트립(헤어 5 + 허리천 4 + 어깨갑옷 2 + 장식 4 + 힙플랩 2 + 로인클로스 2)을
 # suit.setup() 이후 라이브 ArrayMesh(SHOGUN_FABRIC/CUSTOM0 보존)에 직접 바인딩한다.
 func _setup_shogun(a) -> void:
+	for node in a.tear_meshes:
+		if node.name == "M02_Upperbody":
+			var panels := ChestPanels.new()
+			if panels.bind(node) and panels.setup_cloth(a.rig):
+				chest_panels = panels
+				a.chest_cloth = panels
+			else: push_warning("Shogun chest plate topology mismatch")
 	var strip_count: int = a.get_cut_strip_count()
 	var bone_by_mesh := {}
 	for sid in strip_count:
@@ -457,6 +467,7 @@ func reset() -> void:
 	if not _is_shogun: hair.reset_state()
 
 func _restore_meshes() -> void:
+	if chest_panels: chest_panels.restore()
 	_preparing = false
 	_cut_age = 0.0
 	for s in _surfaces:
@@ -711,6 +722,25 @@ func _cut(cam: Camera3D, start: Vector2, end: Vector2) -> bool:
 		if _gesture.faces >= Profile.FACE_TARGET: return false
 		if not _is_shogun and _gesture.counts.get("hair",0) >= Profile.STROKE_LIMITS.hair: return false
 	if _is_shogun:
+		if chest_panels and cam.global_basis.z.dot(actor.global_basis.z) > 0.25:
+			var skin := chest_panels.source.skin
+			var poses: Array[Transform3D] = _poses[skin] if _poses.has(skin) else _skin_poses(skin)
+			var points := chest_panels.pose(poses)
+			var hit := chest_panels.intersect(cam,start,end,points)
+			if hit:
+				var mask := hit & ~chest_panels.missing
+				if not mask: return false
+				var blade := (end-start).normalized()
+				for i in chest_panels.panels.size():
+					if not (mask & (1 << i)): continue
+					var piece := chest_panels.fragment(i,points)
+					actor.get_parent().add_child(piece)
+					piece.global_position = points[chest_panels.panels[i][0]]
+					_detach(piece,cam.global_basis.x * blade.x * 0.20 + cam.global_basis.z * 0.12)
+					detached_triangles += chest_panels.panels[i].size() / 3
+				chest_panels.remove(mask)
+				cuts += 1
+				return true
 		return await _stroke_shogun(cam, start, end)
 	var selected := {}
 	var blade := (end-start).normalized()
@@ -1668,12 +1698,9 @@ func _repair(dt: float) -> void:
 	for s in _surfaces:
 		if not s.has("fold"): continue
 		var mat := s.fold.mat as ShaderMaterial
-		if s.grow:
-			while mat:
-				mat.set_shader_parameter("growth_clock", progress)
-				mat = mat.next_pass as ShaderMaterial
-		else:
-			mat.set_shader_parameter("repair_clock", progress)
+		while mat:
+			mat.set_shader_parameter("growth_clock", progress)
+			mat = mat.next_pass as ShaderMaterial
 		if not s.fold.node.visible: s.fold.node.show()
 		if step == _settled_step: continue
 		for pieces in s.repair.values():
@@ -1685,8 +1712,9 @@ func _repair(dt: float) -> void:
 	_settled_step = step
 	if before < Profile.REPAIR_DELAY: repair_revealed.emit()
 
-func advance(dt: float) -> void:
-	if cuts > 0 and dt > 0.0 and not _running: _repair(dt)
+func advance(dt: float, repair_dt := -1.0) -> void:
+	if repair_dt < 0: repair_dt = dt
+	if cuts > 0 and repair_dt > 0.0 and not _running: _repair(repair_dt)
 	if not hanging_flaps.is_empty() and dt > 0.0:
 		var wind_w: Vector3 = actor.last_wind_vec if _is_shogun else (hair.last_wind_vec if hair else Vector3.ZERO)
 		# The flap already renders relative to its seam. Retract only the

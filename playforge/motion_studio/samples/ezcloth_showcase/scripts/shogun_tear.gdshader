@@ -131,6 +131,7 @@ uniform bool use_vertex_armor = false;
 
 varying vec3 rest;
 varying float v_armor;
+varying float released_fabric;
 varying float strain;
 varying vec3 v_base_lin;
 varying vec4 v_pbr_mrsa;
@@ -145,7 +146,23 @@ vec3 _srgb_to_lin(vec3 c) {
 // 정점 단계: 바인드 좌표(CUSTOM0.xyz)와 갑옷 플래그(CUSTOM0.w)를 보존하고,
 // 갑옷 부위는 눌림/당김을 억제하는 대신 충격 지점에 실제 3D 찌그러짐(함몰 + 외곽 융기)을 적용한다.
 #include "res://scripts/repair_growth.gdshaderinc"
+uniform bool growth_triangles = false;
+varying flat float triangle_depth;
+#include "res://addons/playforge_material_deform/shaders/surface.gdshaderinc"
+varying vec3 chest_view_delta;
+uniform vec3 chest_motion[112];
 void vertex() {
+	chest_view_delta = vec3(0.0);
+	released_fabric = abs(CUSTOM1.x) >= 1.0 ? 1.0 : 0.0;
+	if (CUSTOM1.x >= 1.0) {
+		int i = int(CUSTOM1.x)-1;
+		vec3 top = mix(chest_motion[i],chest_motion[i+1],CUSTOM1.y);
+		vec3 bottom = mix(chest_motion[i+7],chest_motion[i+8],CUSTOM1.y);
+		vec3 shift = mix(top,bottom,CUSTOM1.z)*CUSTOM1.w;
+		VERTEX += shift;
+		chest_view_delta = mat3(MODELVIEW_MATRIX)*shift;
+	}
+	triangle_depth = CUSTOM2.x;
 	growth_depth = CUSTOM2.x;
 	rest = CUSTOM0.xyz;
 	v_armor = armor_override >= 0.0 ? armor_override : CUSTOM0.w;
@@ -269,7 +286,11 @@ vec3 fabric_micro_normal(vec2 uv, float mode, float scale, float strength) {
 }
 
 void fragment() {
-	if (growth_clock >= 0.0 && growth_depth > growth_clock) discard;
+	if (deform_quality > 0 && deform_surface_enabled) {
+		vec3 rotated = msd_surface_normal(VERTEX, chest_view_delta, NORMAL);
+		NORMAL = normalize(mix(NORMAL,rotated,0.65*released_fabric));
+	}
+	if (growth_clock >= 0.0 && (growth_triangles ? triangle_depth : growth_depth) > growth_clock) discard;
 	vec2 uv = UV;
 	vec4 m1 = use_tex_mask1 ? texture(tex_mask1, uv * mask1_tile) : vec4(0.0);
 	vec4 m2 = use_tex_mask2 ? texture(tex_mask2, uv) : vec4(0.0);
@@ -433,6 +454,40 @@ void fragment() {
 	vec3 em = accent_emissive * accent_emissive_strength;
 	em += rim_color * (pow(max(1.0 - ndv, 0.0), rim_power) * rim_strength * ao * up_mask);
 	em += gem_emissive_color * (gem_emissive_strength * gem_w);
+
+	// Dry woven front and satin metal. Contact, damage and water layer over them.
+	if (released_fabric > 0.0) {
+		// Follow M02's native silk mask through the curved cuff and clasp.
+		// The leather backing and metal edge share the same UV island.
+		float panel = released_fabric * smoothstep(1.28,1.323,rest.y)
+			* (1.0-smoothstep(1.468,1.518,rest.y)) * smoothstep(0.025,0.069,rest.z);
+		// Only the original red silk layer receives the woven finish. Keep the
+		// backing, painted stitching and scalloped edges in the source UVs.
+		float fabric = panel * silk_w;
+		float piping = panel * (1.0-silk_w);
+		float grain = use_tex_detail_fabric_n ? texture(tex_detail_fabric_n, uv * detail_tile).r - 0.5 : 0.0;
+		vec3 crimson = vec3(0.422, 0.050, 0.106) * (1.0 + 0.24*grain - 0.24*grime + 0.12*wear);
+		base = mix(base, OUTPUT_IS_SRGB ? crimson : _srgb_to_lin(crimson), fabric);
+		metal *= 1.0 - panel;
+		rough = mix(rough, max(rough,0.66),piping);
+		rough = mix(rough, 0.82, fabric);
+		out_cc_w *= 1.0 - panel;
+		out_cc_rough = max(out_cc_rough,0.62*panel);
+		out_cloth_w *= 1.0 - fabric;
+		ue_spec = mix(ue_spec, 0.085, fabric) * (1.0-0.72*piping);
+		// Preserve the original bevel and stitches at full depth. Reduce the
+		// coarse baked folds independently of the fine woven normal texture.
+		vec3 broad = mix(base_n,vec3(0.5,0.5,1.0),0.51*fabric);
+		vec3 weave = mix(detail_n,vec3(0.5,0.5,1.0),0.22*fabric);
+		NORMAL_MAP = blend_angle_corrected_normals(broad,weave);
+		em *= 1.0 - 0.95 * fabric;
+	}
+	float satin = smoothstep(1.29, 1.34, rest.y) * (1.0-smoothstep(1.43, 1.48, rest.y))
+		* smoothstep(0.04, 0.10, rest.z) * (1.0-smoothstep(0.12, 0.15, abs(rest.x)));
+	rough = mix(rough, max(rough, 0.56), satin);
+	out_cc_w *= 1.0 - 0.9 * satin;
+	em *= 1.0 - 0.65 * satin;
+	out_cc_rough = mix(out_cc_rough, max(out_cc_rough, 0.53), satin);
 
 	// --- Cutting Lab 인터랙션 합성(눌림 -> 당김 -> 찢김/복구 -> 물기) ---
 	vec3 dx = dFdx(rest);

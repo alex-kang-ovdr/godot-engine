@@ -60,8 +60,8 @@ test('both materials resolve the same standalone deformation library', () => {
     visit(readFileSync(new URL('../scripts/'+material+'_tear.gdshader',import.meta.url),'utf8'));
     return seen;
   }
-  const shared = ['interaction','damage','noise','wetness','limits','quality'];
+  const shared = ['interaction','damage','noise','wetness','limits','quality','surface'];
   const modules = names => new Set(names.map(name=>root+name+'.gdshaderinc'));
   assert.deepEqual(dependencies('shogun'), modules(shared).add(growth));
-  assert.deepEqual(dependencies('suit'), modules([...shared,'regions','surface']));
+  assert.deepEqual(dependencies('suit'), modules([...shared,'regions']));
 });

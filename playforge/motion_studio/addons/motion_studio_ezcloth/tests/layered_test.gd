@@ -17,7 +17,108 @@ func _initialize() -> void:
 	if not _test_zero_overhead_without_links():
 		quit(1)
 		return
+	if not _test_layered_pressure_state():
+		quit(1)
+		return
 	quit(0)
+
+func _test_layered_pressure_state() -> bool:
+	var outer := PackedVector3Array([
+		Vector3(0, 0, 0), Vector3(0.04, 0, 0),
+		Vector3(0, -0.05, 0), Vector3(0.04, -0.05, 0),
+	])
+	# The first row is pinned (weight 0); the second row remains movable.
+	var weights := PackedFloat32Array([0, 0, 1, 1])
+	var cloth := Cloth.new()
+	assert(cloth.configure(outer, Cloth.grid_indices(2, 2), weights, {}))
+	var refs := PackedVector3Array([
+		Vector3(0, 0, 0.01), Vector3(0.04, 0, 0.01), Vector3(0, -0.05, 0.01),
+		Vector3(0, 0, 0.012), Vector3(0.04, 0, 0.012), Vector3(0, -0.05, 0.012),
+	])
+	assert(cloth.update_layered_reference(refs))
+	var links := PackedFloat32Array()
+	# Two distinct reference triangles both press outer vertex 2.
+	links.append_array([2, 0, 1, 2, 0, 0, 1, 1, 0.5, -1, 1, 1])
+	links.append_array([2, 3, 4, 5, 0, 0, 1, 1, 0.5, -1, 1, 1])
+	var sleep_options := {
+		"mode": Cloth.LayeredMode.PRESS_AND_SLEEP,
+		"priority": 1,
+		"reference_priority": 0,
+		"direction": Cloth.LayeredDirection.MIN_NORMAL,
+	}
+	assert(cloth.set_layered_pressure(links, sleep_options))
+	assert(cloth.step(outer, Transform3D.IDENTITY, [], 1.0/60, true))
+	# Both triangle normals face -Z. A 5 mm gap from Z=10 mm puts the
+	# minimum at Z=5 mm, while the original fixed row stays untouched.
+	var shifted := outer.duplicate()
+	shifted[2].z = 0.02
+	assert(cloth.step(shifted, Transform3D.IDENTITY, [], 1.0/60, false))
+	assert(absf(cloth.points[2].z-0.005)<0.00001 and cloth.points[0]==outer[0])
+	assert(not cloth.remove_layered_vertices(PackedInt32Array([0,99])))
+	var state := cloth.read_layered_state()
+	var sleeping: PackedByteArray = state.get("sleeping", PackedByteArray())
+	var link_counts: PackedInt32Array = state.get("link_counts", PackedInt32Array())
+	assert(sleeping.size() == outer.size() and link_counts.size() == outer.size())
+	assert(link_counts[2] == 2)
+	assert(sleeping[2] == 1)
+	assert(sleeping[0] == 0) # Original pin state is normalized and preserved.
+	assert(int(state.get("active_count", -1)) == 1)
+
+	# Removing one reference triangle keeps the target asleep; removing the last wakes it.
+	assert(cloth.remove_layered_vertices(PackedInt32Array([0, 1, 2])))
+	state = cloth.read_layered_state()
+	sleeping = state.get("sleeping", PackedByteArray())
+	link_counts = state.get("link_counts", PackedInt32Array())
+	assert(link_counts[2] == 1 and sleeping[2] == 1)
+	assert(cloth.remove_layered_vertices(PackedInt32Array([3, 4, 5])))
+	state = cloth.read_layered_state()
+	sleeping = state.get("sleeping", PackedByteArray())
+	link_counts = state.get("link_counts", PackedInt32Array())
+	assert(link_counts[2] == 0 and sleeping[2] == 0)
+	assert(int(state.get("active_count", -1)) == 2)
+
+	# The original graph resumes without configure(), even after moving the reference.
+	cloth.acceleration = Vector3(0,0,10)
+	for tick in 4:
+		assert(cloth.step(outer,Transform3D.IDENTITY,[],1.0/60,false))
+	assert(cloth.points[2].distance_to(Vector3(0,-0.05,0.005))>0.0001)
+	assert(cloth.points[0]==outer[0] and cloth.points[1]==outer[1])
+
+	# Equal priorities are invalid, and PRESS leaves vertices awake.
+	var invalid := sleep_options.duplicate()
+	invalid["priority"] = 0
+	assert(not cloth.set_layered_pressure(links, invalid))
+	var press_options := sleep_options.duplicate()
+	press_options["mode"] = Cloth.LayeredMode.PRESS
+	assert(cloth.set_layered_pressure(links, press_options))
+	state = cloth.read_layered_state()
+	sleeping = state.get("sleeping", PackedByteArray())
+	link_counts = state.get("link_counts", PackedInt32Array())
+	assert(link_counts[2] == 2 and sleeping[2] == 0)
+	assert(cloth.set_layered_pressure(links, sleep_options))
+	assert(cloth.update_layered_reference(refs.slice(0,3)))
+	assert(cloth.read_layered_state().link_counts[2]==1)
+	assert(cloth.update_layered_reference(PackedVector3Array()))
+	assert(cloth.read_layered_state().active_count==2)
+	assert(cloth.update_layered_reference(refs))
+	assert(cloth.set_layered_pressure(links, sleep_options))
+	cloth.clear_layered_links()
+	state = cloth.read_layered_state()
+	link_counts = state.get("link_counts", PackedInt32Array())
+	assert(link_counts[2] == 0)
+	assert(int(state.get("active_count", -1)) == 2)
+	var auto := sleep_options.duplicate()
+	auto["outwardHint"] = Vector3.FORWARD
+	auto["minGapCm"] = 0.5
+	var triangle := PackedInt32Array([0,1,2])
+	assert(cloth.bind_layered_external(refs.slice(0,3),triangle,auto)==2)
+	assert(cloth.read_layered_state().active_count==0)
+	assert(cloth.step(shifted,Transform3D.IDENTITY,[],1.0/60,false))
+	assert(cloth.points[2].z<shifted[2].z)
+	cloth.clear_layered_links()
+	assert(cloth.read_layered_state().active_count==2)
+	print("PASS layered pressure state links=2 last-link-wake=1 pins=preserved")
+	return true
 
 # 단일 내곽 시트에 대해 강한 역풍/중력(-Z)으로 밀어 넣어도 레이어 역전이 0건인지 검증한다.
 func _test_external_layered() -> bool:

@@ -199,6 +199,21 @@ func bind_layered_external(inner_rest: PackedVector3Array, inner_triangles: Pack
 	return int(solver.bind_layered_external(inner_rest, inner_triangles, options))
 
 # 수동 직렬화된 외부 LayeredSpring 링크 배열을 주입한다 (stride = 12).
+enum LayeredMode { PRESS, PRESS_AND_SLEEP }
+enum LayeredDirection { MIN_NORMAL }
+
+## Pass the reference vertices first. Link rows use the same 12 fields as
+## set_layered_external_links. Replacing links preserves the solver and velocity.
+func set_layered_pressure(links: PackedFloat32Array, options: Dictionary) -> bool:
+	return solver != null and solver.set_layered_pressure(links, options)
+
+## Reference indices are stable. Deleting the last link wakes its target.
+func remove_layered_vertices(indices: PackedInt32Array) -> bool:
+	return solver != null and solver.remove_layered_vertices(indices)
+
+func read_layered_state() -> Dictionary:
+	return solver.read_layered_state() if solver else {}
+
 func set_layered_external_links(links: PackedFloat32Array) -> bool:
 	if not solver or not solver.has_method("set_layered_external_links"):
 		return false

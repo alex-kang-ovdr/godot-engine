@@ -385,6 +385,35 @@
     #chest-tabs { display:flex; flex:1; gap:2px; padding:2px; border-radius:8px; background:#0a121c; border:1px solid #35495c; }
     #chest-tabs button { flex:1; height:25px; border:1px solid transparent; background:transparent; color:#aabbcd; font:600 12px system-ui; border-radius:6px; }
     #chest-tabs [aria-selected=true] { color:#abffed; background:#16473f; border-color:#51cdb6; }
+    #layer-panel { display:grid; gap:7px; font:12px/1.4 system-ui; font-variant-numeric:tabular-nums; }
+    #layer-panel .layer-bar, #layer-panel h4, #layer-panel label { display:flex; gap:5px; align-items:center; justify-content:space-between; margin:0; }
+    #layer-panel h4 { margin-bottom:5px; color:#b9eae5; }
+    #layer-panel output { color:#79e6d2; }
+    #layer-mode-row { display:flex; align-items:center; justify-content:space-between; gap:6px; }
+    #layer-mode-priority { color:#a8bcd1; font:600 10px/1.2 system-ui; white-space:nowrap; }
+    #layer-mode { display:flex; gap:2px; padding:2px; border:1px solid #35495c; border-radius:8px; background:#0a121c; }
+    #layer-mode button { min-height:26px; padding:2px 6px; font-size:10px; }
+    #layer-mode button[aria-pressed=true] { color:#abffed; background:#16473f; border-color:#51cdb6; }
+    #layer-panel small, #layer-panel h4 span, #layer-note { font:11px/1.4 system-ui; color:#a8bcd1; }
+    #layer-note { margin-top:5px; }
+    #layer-note[data-error=true] { color:#ffb188; }
+    .layer-columns { display:grid; grid-template-columns:1fr 1fr; gap:6px; }
+    .layer-columns section { border:1px solid #35495c; border-radius:9px; padding:8px; background:#121e2c; min-width:0; }
+    #layer-panel input { accent-color:#5de2c7; margin:0; }
+    #layer-panel input[type=range] { width:100%; height:23px; display:block; touch-action:pan-y; }
+    #layer-panel button { min-height:29px; padding:3px 8px; border-radius:6px; border:1px solid #516579; background:#1b2d40; font:600 11px system-ui; color:#dfebf9; }
+    #layer-panel button:disabled { opacity:.55; }
+    #layer-panel #layer-build, #layer-panel #layer-fit { border-color:#378b81; color:#a9f5e8; background:#13423e; }
+    #layer-map { display:grid; grid-template-columns:repeat(6,1fr); gap:4px; }
+    #layer-map button:nth-child(6n+3) { margin-right:5px; }
+    #layer-map button[aria-pressed=true] { background:#503324; border-color:#e3a36b; color:#ffce99; }
+    @media(max-width:460px) {
+      #layer-panel { font-size:11px; }
+      #layer-panel .layer-bar { flex-wrap:wrap; }
+      .layer-columns section { padding:6px; }
+      #layer-panel button { padding:3px 5px; }
+      #layer-panel small, #layer-panel h4 span, #layer-note { font-size:10px; }
+    }
     #cloth-settings { display:flex; flex-direction:column; gap:6px; }
     #sim-graph-panel #bone-simulation { height:26px; flex:none; padding:0 5px; font-size:11px; }
     #bone-fields { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:4px 12px; margin-top:6px; }
@@ -808,7 +837,7 @@
         <select class="sim-graph-parts" aria-label="적용 부위"></select>
         <button type="button" id="sim-graph-view" class="sim-graph-icon" aria-label="선택 부위 보기"><svg viewBox="0 0 24 24" aria-hidden="true"><path/></svg></button>
         <button type="button" class="spring-toggle" id="bone-simulation" aria-pressed="true" aria-controls="bone-fields" aria-label="본 시뮬레이션" hidden>본</button>
-        <span id="graph-cost" title="선택 부위 솔버별 최근 1회 실행 시간의 합"></span>
+        <span id="graph-cost" title="선택 부위의 최근 시뮬레이션 지표"></span>
         <span id="sim-graph-status">Dist 강성</span>
         <div class="sim-graph-actions">
           <button type="button" id="sim-graph-save" class="sim-graph-icon" title="현재 캐릭터의 배포용 그래프 저장" disabled>저장</button>
@@ -820,8 +849,38 @@
         <div id="chest-tabs" role="tablist" aria-label="물리 설정">
           <button type="button" id="tab-cloth" role="tab" aria-controls="cloth-settings" aria-selected="true">Cloth 솔버</button>
           <button type="button" id="tab-contact" role="tab" aria-controls="contact-graph" aria-selected="false" tabindex="-1">Cloth 충돌</button>
+          <button type="button" id="tab-layer" role="tab" aria-controls="layer-panel" aria-selected="false" tabindex="-1" hidden>Layered</button>
           <button type="button" id="tab-bone" role="tab" aria-controls="bone-panel" aria-selected="false" tabindex="-1">Bone</button>
         </div>
+      </div>
+      <div id="layer-panel" role="tabpanel" aria-labelledby="tab-layer" hidden>
+        <div class="layer-bar"><strong>흉갑 ↔ 안감</strong><output id="layer-summary"></output><button id="layer-all" type="button">전체 해제</button></div>
+        <div id="layer-mode-row">
+          <small id="layer-mode-priority">흉갑 0 → 가슴 1 · Min Normal</small>
+          <div id="layer-mode" role="group" aria-label="흉갑 누르기 모드">
+            <button type="button" data-layer-sleep="true" aria-pressed="true">누르기 + 재우기</button>
+            <button type="button" data-layer-sleep="false" aria-pressed="false">누르기만</button>
+          </div>
+        </div>
+        <div class="layer-columns">
+          <section>
+            <h4>연결 빌드 <span id="layer-version"></span></h4>
+            <label for="layer-distance">탐색 거리 <output id="layer-distance-out"></output></label>
+            <input type="range" min="1" max="150" value="100" id="layer-distance">
+            <div class="layer-bar"><label><input id="layer-fallback" type="checkbox" checked> 인접 면 허용</label><button type="button" id="layer-build">다시 빌드</button></div>
+            <div id="layer-note" role="status"></div>
+          </section>
+          <section>
+            <h4>실시간 조절 <span>세션 적용</span></h4>
+            <label for="layer-gap">안쪽 간격 <output id="layer-gap-out"></output></label>
+            <input type="range" id="layer-gap" min="0" max="8" step="0.5" value="3">
+            <label for="layer-strength">연결 강성 <output id="layer-strength-out"></output></label>
+            <input type="range" id="layer-strength" min="0" max="1" step="0.01" value="0.18">
+            <div class="layer-bar"><small>장착할 때 반영</small><button type="button" id="layer-fit">압박 테스트</button></div>
+          </section>
+        </div>
+        <div class="layer-bar"><strong>조각별 해제</strong><small>숫자는 연결 수 · 다시 눌러 복구</small></div>
+        <div id="layer-map" role="group" aria-label="흉갑 조각 미리보기"></div>
       </div>
       <div id="bone-panel" role="tabpanel" aria-labelledby="tab-bone" hidden>
         <div id="bone-fields"></div>
@@ -875,6 +934,7 @@
               <input type="range" id="min_cm-slider" aria-label="Min Normal 허용 거리(cm)" min="0" max="10" step="0.1">
               <output id="min-cm-tip" for="min_cm-slider" hidden></output>
             </div>
+            <button type="button" id="armor-preview" hidden aria-pressed="false">흉갑 해제</button>
             <button type="button" id="rest-pos-toggle" hidden aria-pressed="false" title="꺼짐 · 본 포즈를 반영한 RefPos / 켜짐 · 초기 형상 RestPos">RestPos 사용</button>
           </div>
         </div>
@@ -1464,6 +1524,88 @@
     const viewModeButton = find('#gizmo-view-mode');
     const viewModeLabels = ['기본', '심메시', '본', '충돌체'];
     // DEV_ONLY_BEGIN
+    const layerPanel = find('#layer-panel');
+    const layerDistance = find('#layer-distance'), layerFallback = find('#layer-fallback');
+    const layerGap = find('#layer-gap'), layerStrength = find('#layer-strength');
+    let layerState, layerDraft = false, tuningLayer = false;
+    const layerButtons = [8,7,6,0,1,2,11,10,9,3,4,5].map(i => {
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.dataset.plate = i;
+      button.addEventListener('click', () => {
+        sendValue('layer_preview', {mask:layerState.preview ^ (1<<i)});
+      });
+      find('#layer-map').append(button);
+      return button;
+    });
+    function layerLabels() {
+      find('#layer-distance-out').textContent = layerDistance.value+' mm';
+      find('#layer-gap-out').textContent = layerGap.value+' mm';
+      find('#layer-strength-out').textContent = Math.round(layerStrength.valueAsNumber*100)+'%';
+    }
+    function syncLayered(state) {
+      const next = state.layered;
+      if (!next || !state.graph_metrics) return;
+      const metrics = state.graph_metrics;
+      if (!layerState || next.revision !== layerState.revision) {
+        layerDistance.value = next.distance;
+        layerFallback.checked = next.fallback;
+        layerDraft = false;
+      }
+      if (!tuningLayer) {
+        layerGap.value = next.gap;
+        layerStrength.value = next.strength;
+      }
+      layerState = next;
+      for (const option of find('#layer-mode').querySelectorAll('[data-layer-sleep]')) {
+        option.setAttribute('aria-pressed',String((option.dataset.layerSleep === 'true') === !!next.sleep));
+        option.disabled = metrics.fitting;
+      }
+      layerLabels();
+      const total = next.counts.reduce((a,b)=>a+b,0);
+      find('#layer-summary').textContent = '연결 '+metrics.held_links+' / '+total+' · 활성 '+metrics.active_particles;
+      find('#layer-version').textContent = 'v'+next.revision;
+      const note = find('#layer-note');
+      note.dataset.error = String(!!next.error && !layerDraft);
+      note.textContent = layerDraft ? '빌드 전 · 현재 '+next.distance+' mm' :
+        next.error || ('직접 '+(total-next.nearest)+' · 인접 '+next.nearest);
+      find('#layer-build').disabled = metrics.fitting;
+      find('#sim-graph-reset').disabled = !layerPanel.hidden && metrics.fitting;
+      find('#layer-all').textContent = next.preview ? '미리보기 복구' : '전체 해제';
+      find('#layer-fit').disabled = metrics.fitting || !!next.missing;
+      find('#layer-fit').textContent = metrics.fitting ? (state.speed===0?'압박 정지':'압박 중') : '압박 테스트';
+      for (const b of layerButtons) {
+        const i = Number(b.dataset.plate), cut = !!(next.missing & (1<<i));
+        const released = cut || !!(next.preview & (1<<i));
+        b.disabled = cut;
+        b.setAttribute('aria-pressed',String(released));
+        b.textContent = cut ? '절단' : (released ? '해제' : String(next.counts[i]));
+        b.title = (i<6?'A':'B')+(1+i%6)+' · 연결 '+next.counts[i]+'개';
+        b.setAttribute('aria-label',b.title+(cut?' 절단됨':released?' 복구':' 해제'));
+      }
+    }
+    for (const el of [layerDistance,layerFallback]) el.addEventListener('input',()=>{
+      layerDraft = true;
+      layerLabels();
+      find('#layer-note').textContent = '다시 빌드하면 적용됩니다';
+    });
+    for (const el of [layerGap,layerStrength]) {
+      el.addEventListener('input',()=>{ tuningLayer = true; layerLabels(); });
+      el.addEventListener('change',()=>{
+        tuningLayer = false;
+        sendValue('layer_tune',{gap:layerGap.valueAsNumber,strength:layerStrength.valueAsNumber});
+      });
+      el.addEventListener('pointercancel',()=>{ tuningLayer = false; });
+    }
+    find('#layer-build').addEventListener('click',()=>{
+      layerDraft = false;
+      sendValue('layer_build',{distance:layerDistance.valueAsNumber,fallback:layerFallback.checked});
+    });
+    find('#layer-fit').addEventListener('click',()=>sendCommand('layer_fit'));
+    for (const option of find('#layer-mode').querySelectorAll('[data-layer-sleep]')) option.addEventListener('click',()=>{
+      sendValue('layer_mode',{sleep:option.dataset.layerSleep === 'true'});
+    });
+    find('#layer-all').addEventListener('click',()=>sendValue('layer_preview',{mask:layerState.preview?0:4095}));
     const bonePanel = find('#bone-panel');
     const clothSettings = find('#cloth-settings');
     const chestSettings = find('#chest-settings');
@@ -1471,30 +1613,38 @@
     let clothPage = 'cloth';
     function showChestTab(bone) {
       const chest = graphPart === 'chest';
-      bone = chest && bone;
+      const boneSupported = chest;
+      const canLayer = chest && virtualCollisionRole === 'shogun';
+      find('#tab-layer').hidden = !canLayer;
+      if (!canLayer && clothPage === 'layer') clothPage = 'cloth';
+      const layer = !bone && canLayer && clothPage === 'layer';
+      layerPanel.hidden = !layer;
+      if (!layer) find('#sim-graph-reset').disabled = false;
+      find('#sim-graph-save').hidden = layer;
+      bone = boneSupported && bone;
       chestSettings.hidden = false;
-      find('#tab-bone').hidden = !chest;
-      boneSimulation.hidden = !chest;
+      find('#tab-bone').hidden = !boneSupported;
+      boneSimulation.hidden = !boneSupported;
       const collision = !bone && clothPage === 'contact';
       bonePanel.hidden = !bone;
-      clothSettings.hidden = bone || collision;
+      clothSettings.hidden = bone || collision || layer;
       find('#contact-graph').hidden = !collision;
       clothSettings.setAttribute('role','tabpanel');
       clothSettings.setAttribute('aria-labelledby','tab-cloth');
       for (const tab of chestTabs) {
-        const active = tab.id === (bone ? 'tab-bone' : collision ? 'tab-contact' : 'tab-cloth');
+        const active = tab.id === (layer ? 'tab-layer' : bone ? 'tab-bone' : collision ? 'tab-contact' : 'tab-cloth');
         tab.setAttribute('aria-selected', String(active));
         tab.tabIndex = active ? 0 : -1;
       }
       const reset = find('#sim-graph-reset');
-      reset.title = bone ? '가슴 본 물리 초기화' : collision ? '충돌 설정 초기화' : '선택 부위 클로스 초기화';
+      reset.title = layer ? 'Layered 기본값 복원' : bone ? '가슴 본 물리 초기화' : collision ? '충돌 설정 초기화' : '선택 부위 클로스 초기화';
       reset.setAttribute('aria-label',reset.title);
     }
     for (const tab of chestTabs) {
       tab.addEventListener('click', () => {
         if (tab.id !== 'tab-bone') clothPage = tab.id.slice(4);
         showChestTab(tab.id === 'tab-bone');
-        sendValue('contact_tab',tab.id.slice(4));
+        sendValue('contact_tab',tab.id === 'tab-layer' ? 'cloth' : tab.id.slice(4));
         if (bonePanel.hidden) drawAllSimGraphs();
       });
       tab.addEventListener('keydown', e => {
@@ -1533,6 +1683,8 @@
       const enabled = state.bone_options.enabled !== false;
       boneSimulation.setAttribute('aria-pressed', String(enabled));
       for (const {key,slider,update} of boneFields) {
+        slider.parentElement.hidden = !(key in state.bone_options);
+        if (slider.parentElement.hidden) continue;
         slider.disabled = !enabled;
         if (slider.matches(':active')) continue;
         slider.value=state.bone_options[key];
@@ -1746,6 +1898,8 @@
     const graphParts = simGraphPanel.querySelector('.sim-graph-parts');
     const graphSave = find('#sim-graph-save');
     const restPosToggle = find('#rest-pos-toggle');
+    const armorPreview = find('#armor-preview');
+    armorPreview.addEventListener('click', () => sendCommand('armor_preview'));
     const springCycles = [...simGraphPanel.querySelectorAll('[data-spring-cycle]')];
     function springCycleValue(part,key) {
       const enabledKey = key+'_enabled';
@@ -1922,7 +2076,8 @@
     fixedField.addEventListener('keydown', e => { if (e.key === 'Enter') fixedField.blur(); });
     fixedField.addEventListener('blur', () => { if (fixedField.value === '') syncFixedRange(); });
     function syncSprings() {
-      restPosToggle.hidden = graphPart !== 'chest';
+      armorPreview.hidden = graphPart !== 'chest' || virtualCollisionRole !== 'shogun';
+      restPosToggle.hidden = graphPart !== 'chest' || virtualCollisionRole === 'shogun';
       const current = graphData[activePartKey()];
       if (!current) return;
       restPosToggle.setAttribute('aria-pressed',String(current.use_rest_pos));
@@ -1944,12 +2099,23 @@
     }
     graphSave.addEventListener('click', () => sendCommand('ez_curve_save'));
     function receiveGraphs(state) {
+      syncLayered(state);
       if (state.graph_metrics) {
-        find('#graph-cost').textContent = Math.round(state.graph_metrics.ns/1000)+' µs';
+        const metrics = state.graph_metrics;
+        if (state.role === 'shogun' && state.graph_part === 'chest' && Number.isFinite(metrics.active_particles)) {
+          const active = Math.max(0,Math.round(metrics.active_particles));
+          const peak = Number.isFinite(metrics.peak_mm) ? metrics.peak_mm : 0;
+          find('#graph-cost').textContent = metrics.fitting ? (state.speed===0?'압박 정지':'안감 압박 중') : active ? `활성 ${active} · ${peak.toFixed(1)} mm` : 'Sleep · 0';
+          find('#graph-cost').title = `Layered 연결 ${metrics.held_links}개 · 활성 입자 ${active}개`;
+        } else {
+          find('#graph-cost').textContent = Math.round(metrics.ns/1000)+' µs';
+        }
       }
       graphSave.disabled = fixedProfile || !state.ez_graphs;
       virtualCollisionEffective = state.virtual_collision_effective || {};
       virtualCollisionRole = state.role || virtualCollisionRole;
+      armorPreview.setAttribute('aria-pressed',String(Boolean(state.armor_preview)));
+      armorPreview.textContent = state.armor_preview ? '흉갑 장착' : '흉갑 해제';
       syncVirtualCollisionStatus();
       if (state.contact_graph && !contactDrag && !contactPushTimer) syncContactGraph(state.contact_graph);
       if (graphDrag || !state.ez_graphs) return;
@@ -2286,7 +2452,8 @@
       });
     }
     find('#sim-graph-reset').addEventListener('click', () => {
-      if (!bonePanel.hidden) sendValue('bone_tune', {});
+      if (!layerPanel.hidden) sendValue('layer_reset', {});
+      else if (!bonePanel.hidden) sendValue('bone_tune', {});
       else if (!find('#contact-graph').hidden) sendValue('ez_curve_reset',{part:graphPart,graph:'contact'});
       else sendValue('ez_curve_reset', { part: graphPart, graph: 'all' });
     });

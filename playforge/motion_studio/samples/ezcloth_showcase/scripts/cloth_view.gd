@@ -109,6 +109,16 @@ func refresh(actor, tie, mode: int, shogun: bool, dynamics, constraint_mode := 0
 			if hair_cut:
 				for flap in hair_cut.hanging_flaps:
 					if flap.has("patch"): _append_constraints(segments, flap.patch.cloth, frame, constraint_mode)
+		if actor.chest_cloth and focus in ["","all","chest"]:
+			var chest = actor.chest_cloth
+			var heat := PackedFloat32Array()
+			for t in chest.depths.slice(0,56): heat.append(sim_graphs.heat("chest",t,t) if sim_graphs else t)
+			for side in 2:
+				if not chest.awake[side]: continue
+				var patch = chest.patches[side]
+				if show_points: _surface(patch,frame*patch.points,heat,true)
+				if show_ranges: _ranges(patch,frame)
+				else: _append_constraints(segments,patch,frame,constraint_mode)
 		for panel in actor.armor.panels:
 			if focus not in ["","all",panel.kind]: continue
 			var tuning: Dictionary = actor.armor.group_tuning.get(panel.kind, {})

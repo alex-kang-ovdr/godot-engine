@@ -30,6 +30,7 @@ var rig: Skeleton3D
 var model: Paragon
 var waist: Waist
 var armor: Panels
+var chest_cloth: RefCounted
 var panel_debug: PanelDebug
 var materials: Materials
 var hair: Variant = null
@@ -118,7 +119,12 @@ func load_shogun(pck_bytes := PackedByteArray()) -> bool:
 		if not materials.load_from_manifest(SHOGUN_MANIFEST):
 			push_error("Shogun materials failed: " + materials.last_error)
 			return false
-
+	# Keep the Shogun complexion warm and readable under the showcase's neutral lighting.
+	for skin_name in ["M14_Shogun_ShoulderSkin", "M15_Shogun_HeadSkin"]:
+		var skin_mat := materials.get_material(skin_name)
+		if skin_mat != null:
+			skin_mat.set_shader_parameter("base_tint", Color(1.0, 0.94, 0.88))
+			skin_mat.set_shader_parameter("colour_scale", 0.72)
 	# 기존 armor.bind_hair(data) 재사용을 위해 섹션 복사본 딕셔너리 생성.
 	var data_sections: Array = []
 	for sec in model.sections:
@@ -194,6 +200,31 @@ func load_shogun(pck_bytes := PackedByteArray()) -> bool:
 		var mesh := ArrayMesh.new()
 		mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
 		var mat: Material = materials.get_material(sname)
+		if sname == "M07_Eyeshadow":
+			# Keep the small eye makeup layer subtle until its source material is present in the preset.
+			var shadow := StandardMaterial3D.new()
+			shadow.albedo_color = Color(0.20, 0.095, 0.11, 0.48)
+			shadow.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+			shadow.cull_mode = BaseMaterial3D.CULL_DISABLED
+			shadow.roughness = 0.72
+			mat = shadow
+		elif sname == "M10_Tear_duct":
+			var tear_duct := StandardMaterial3D.new()
+			tear_duct.albedo_color = Color(0.48, 0.24, 0.25)
+			tear_duct.cull_mode = BaseMaterial3D.CULL_DISABLED
+			tear_duct.roughness = 0.48
+			mat = tear_duct
+		elif sname == "M06_Eyewetness":
+			# The UE wetness overlay is a clear corneal layer. A grey opaque fallback hides the iris.
+			var wetness := StandardMaterial3D.new()
+			wetness.albedo_color = Color(1.0, 1.0, 1.0, 0.08)
+			wetness.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+			wetness.cull_mode = BaseMaterial3D.CULL_DISABLED
+			wetness.roughness = 0.035
+			wetness.clearcoat_enabled = true
+			wetness.clearcoat = 1.0
+			wetness.clearcoat_roughness = 0.025
+			mat = wetness
 		if mat == null:
 			var fallback := StandardMaterial3D.new()
 			fallback.cull_mode = BaseMaterial3D.CULL_DISABLED
@@ -332,12 +363,15 @@ func get_hair_lane_count() -> int:
 func graph_parts() -> Dictionary:
 	if armor == null or armor.panels.is_empty():
 		return {}
-	return {"hair": "머리카락", "armor": "갑옷·로인클로스", "tassel": "술 장식"}
+	var parts := {"hair": "머리카락", "armor": "갑옷·로인클로스", "tassel": "술 장식"}
+	if chest_cloth: parts.chest = "가슴"
+	return parts
 
 func apply_graphs(part: String, curves: Dictionary, active: String) -> bool:
 	if armor == null or not graph_parts().has(part):
 		return false
 	# curves is a sparse override set; an empty dictionary restores the group's original tuning.
+	if part == "chest": return chest_cloth.configure(curves)
 	if not armor.set_graphs(part, curves, active):
 		return false
 	# Rebuild cloth state so row-range and stiffness graph edits take effect immediately.
@@ -387,7 +421,7 @@ func get_debug_collider_shapes() -> Array:
 # Editor mode displays only common body colliders used by this panel group.
 # The per-part exclusions remain in memory when the normal overlay is restored.
 func editor_colliders(part: String, editing: bool) -> void:
-	_editor_collider_part = part if editing and part in ["hair", "armor", "tassel"] and _editor_part_has_enabled_panels(part) else ""
+	_editor_collider_part = part if editing and part in ["hair", "armor", "tassel", "chest"] and _editor_part_has_enabled_panels(part) else ""
 	if armor != null:
 		armor.editor_collider_disabled = _editor_collider_disabled
 	panel_debug.editor_disabled = _editor_collider_disabled.get(_editor_collider_part,{})
@@ -442,6 +476,7 @@ func toggle_editor_collider(part: String, camera: Camera3D, screen: Vector2) -> 
 	return true
 
 func _editor_part_has_enabled_panels(part: String) -> bool:
+	if part == "chest": return chest_cloth != null
 	if armor == null:
 		return false
 	var gt: Dictionary = armor.group_tuning.get(part, {})
@@ -534,7 +569,8 @@ func set_cloth_wetness(amounts: Dictionary) -> void:
 		if panel.kind == "tassel" or str(panel.get("panel_id", "")).begins_with("loincloth_"):
 			panel.wetness = amounts.get(panel.panel_id, 0.0)
 
-func step_sim(dt: float, wind_vec: Vector3, reset := false) -> bool:
+func step_sim(dt: float, wind_vec: Vector3, reset := false, cloth_dt := -1.0) -> bool:
+	if cloth_dt < 0: cloth_dt = dt
 	if model == null or armor == null or waist == null or rig == null:
 		return false
 	if not reset and dt > 0.0:
@@ -561,6 +597,16 @@ func step_sim(dt: float, wind_vec: Vector3, reset := false) -> bool:
 	var palette := armor.skin.duplicate()
 	waist.append_pose(palette, model.sim_points)
 	_last_palette = palette
+	if chest_cloth and chest_cloth.dressing:
+		if not chest_cloth.step_dressing(dt): return false
+	elif chest_cloth and (chest_cloth.released(0) or chest_cloth.released(1)):
+		var shapes := []
+		for i in model.active_shapes.size():
+			if _editor_collider_disabled.get("chest",{}).has(i): continue
+			var shape: Array = model.active_shapes[i]
+			if shape.size() >= 4 and maxf(shape[2],shape[3]) < 0.06:
+				shapes.append([model.stage_xf*shape[0],model.stage_xf*shape[1],shape[2],shape[3]])
+		if not chest_cloth.advance(model.stage_xf*palette[chest_cloth.spine],model.stage_xf.basis.inverse(),gravity,wind_vec,shapes,cloth_dt,reset): return false
 	for i in palette.size():
 		rig.set_bone_pose(i, palette[i])
 	_refresh_debug_overlay()

@@ -125,7 +125,9 @@ func run() -> void:
 			assert(not g.change(lab,"ez_wind_scale_set",{"part":id,"value":2.01}))
 			assert(g.change(lab,"ez_wind_scale_set",{"part":id,"value":0.35}))
 			lab._physics_process(1.0/60)
-			if role == "shogun":
+			if role == "shogun" and id == "chest":
+				for patch in lab.actor.chest_cloth.patches: assert(is_equal_approx(patch.solver.wind_scale,0.35))
+			elif role == "shogun":
 				assert(lab.actor.armor.graph_overrides[id].wind_scale == 0.35)
 			elif id == "chest":
 				assert(is_equal_approx(lab.dynamics.bone_solver.wind_scale,0.35))
@@ -142,7 +144,9 @@ func run() -> void:
 			g.restore(lab,saved_wind)
 			assert(is_equal_approx(g.data[id].wind_scale,0.35))
 			assert(g.change(lab,"ez_curve_reset",{"part":id,"graph":"wind_scale"}))
-			if id == "chest":
+			if role == "shogun" and id == "chest":
+				for patch in lab.actor.chest_cloth.patches: assert(patch.solver.wind_scale == 0)
+			elif id == "chest":
 				assert(lab.dynamics.bone_solver.wind_scale == 0 and lab.dynamics.patches[0].solver.wind_scale == 0)
 		g.mark_saved()
 		print("PASS wind scales ",role)
@@ -161,9 +165,31 @@ func run() -> void:
 			assert(g.change(lab,"ez_curve_reset",{"part":"tie","graph":"all"}))
 			lab._physics_process(1.0/60)
 			assert(lab.tie.ten.solver.get_soft_body_stats().regions == 0)
-		assert(g.labels.has("chest") == (role != "shogun"))
+		assert(g.labels.has("chest"))
 		for id in g.labels:
 			assert(not g.dirty)
+			if id == "chest" and role == "shogun":
+				var chest = lab.actor.chest_cloth
+				assert(chest.patches.size() == 2)
+				for patch in chest.patches: assert(patch.points.size() == 56)
+				assert(g.change(lab,"ez_curve_select",{"part":id,"activeGraph":"base"}))
+				g.overlay = true
+				assert(g.change(lab,"ez_standard_set",{"part":id,"value":0.31}))
+				assert(g.change(lab,"ez_volume_enabled_set",{"part":id,"value":true}))
+				for key in ["base","reference_pose","bend"]:
+					var curve := {"points":[{"x":0,"y":0.8},{"x":0.5,"y":0.45},{"x":1,"y":0.2}]}
+					assert(g.change(lab,"ez_curve_set",{"part":id,"graph":key,"activeGraph":key,"curve":curve}))
+					lab._physics_process(1.0/60)
+					assert(chest.curves.has(key))
+				for patch in chest.patches: assert(patch.solver.get_soft_body_stats().regions == 1)
+				var saved := str(g.profile_json())
+				assert(g.change(lab,"ez_curve_reset",{"part":id,"graph":"all"}))
+				g.restore(lab,saved)
+				for patch in chest.patches: assert(is_equal_approx(patch.settings.standardStiffness,0.31))
+				assert(g.change(lab,"ez_curve_reset",{"part":id,"graph":"all"}))
+				g.mark_saved()
+				print("PASS Shogun chest graphs")
+				continue
 			if id == "chest":
 				var original_solver: RefCounted = lab.dynamics.bone_solver
 				var original_patch: RefCounted = lab.dynamics.patches[0]

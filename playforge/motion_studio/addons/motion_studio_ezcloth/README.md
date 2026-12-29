@@ -1,5 +1,32 @@
 # Motion Studio EzCloth
 
+## Layered 압박과 Sleep
+
+외부 기준 메시가 다른 천을 누르는 단방향 바인딩이다. 작은 우선순위 번호가 큰 번호를 누른다. 기준 메시의 우선순위가 같거나 크면 기존 연결을 유지하고 요청을 거절한다. 반대로 누르려면 기준 메시와 시뮬레이션 대상을 교환한다.
+
+```gdscript
+var options := {
+    "reference_priority": 0,
+    "priority": 1,
+    "direction": Cloth.LayeredDirection.MIN_NORMAL,
+    "mode": Cloth.LayeredMode.PRESS_AND_SLEEP,
+    "outwardHint": Vector3.FORWARD,
+    "minGapCm": 0.3,
+    "stiffness": 0.18,
+}
+var bound := cloth.bind_layered_external(reference, triangles, options)
+# reference와 step의 목표는 같은 좌표계의 미터 단위다.
+cloth.update_layered_reference(reference)
+cloth.step(targets, frame, shapes, dt, false)
+cloth.remove_layered_vertices(deleted_indices)
+var state := cloth.read_layered_state()
+```
+
+- `PRESS`는 연결된 입자도 계속 시뮬레이션한다. `PRESS_AND_SLEEP`은 움직일 수 있는 입자만 잠그고 애니메이션 목표에 법선 간격을 적용한다. 원래 고정된 입자는 해제되지 않는다. Sleep은 일반 표면과 XPBD 경로에서 지원하며 packedConstraints, constraintProfile, rail 경로에서는 요청을 거절한다. 잠든 입자가 있을 때 전체 솔버 설정을 바꾸려면 연결을 해제하고 다시 바인딩한다.
+- 직접 매핑할 때는 `update_layered_reference(reference)` 후 `set_layered_pressure(links, options)`를 호출한다. 한 링크는 대상 입자, 기준 삼각형 정점 3개, 무게중심 좌표 3개, 법선 부호, 최소 간격과 최대 간격(cm), 각각의 강도 순으로 실수 12개다. 최대 간격을 -1로 두면 최소 간격만 적용한다. 자동 바인딩의 `outwardHint`와 수동 바인딩의 법선 부호는 눌리는 방향을 가리킨다.
+- 기준 정점 인덱스를 유지하고 삭제 이벤트마다 `remove_layered_vertices(indices)`를 호출한다. 참조한 삼각형에 속한 링크만 끊어지며 마지막 링크가 사라질 때 원래 질량과 이동 상태를 복원한다. 참조 배열의 뒤를 줄이면 범위를 벗어난 링크도 해제된다. 정점을 재정렬하거나 다시 장착할 때는 새 연결을 넘긴다.
+- `read_layered_state()`는 대상별 `link_counts`, `sleeping`과 현재 움직일 수 있는 입자 수 `active_count`를 반환한다. 링크 변경 시 조회하면 프레임마다 배열을 복사할 필요가 없다.
+
 ## DistanceSpring · Dist
 
 입자의 이동 반경과 법선 방향 이탈을 제한한다. 기본 기준점은 `advance`로 받은 목표 위치다.
