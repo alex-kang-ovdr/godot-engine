@@ -624,7 +624,15 @@ static func valid_edit(a: Dictionary) -> bool:
 			if a.has("phase_offset") and not number(a.phase_offset, 0.0, 1.0): return false
 			return a.keys().all(func(k): return k in ["op", "id", "loop", "speed", "launch", "clip_speed", "speed_var", "mirror", "phase_offset"])
 		"physics":
-			return a.size() == 6 + int(a.has("ccd")) + int(a.has("friction")) + int(a.has("drive")) + int(a.has("damping")) + int(a.has("keep_attachments")) and a.get("ccd", false) is bool and a.get("keep_attachments", false) is bool and a.get("mode") in PHYSICS_MODES and number(a.get("gravity"), 0.1, 100) and number(a.get("speed"), 0, 100) and number(a.get("launch"), 0, 50) and number(a.get("friction", 1.0), 0, 1) and number(a.get("drive", 0.0), 0, 3) and number(a.get("damping", 0.1), 0, 60)
+			if a.has("physics_root") and not (a.physics_root is String and str(a.physics_root).length() <= 64 and not "\n" in str(a.physics_root)):
+				return false
+			if a.has("ragdoll_controls"):
+				if not (a.ragdoll_controls is Array) or a.ragdoll_controls.size() > 8:
+					return false
+				for rc in a.ragdoll_controls:
+					if not (rc is Dictionary) or not (rc.get("bones") is Array):
+						return false
+			return a.size() == 6 + int(a.has("ccd")) + int(a.has("friction")) + int(a.has("drive")) + int(a.has("damping")) + int(a.has("keep_attachments")) + int(a.has("physics_root")) + int(a.has("ragdoll_controls")) and a.get("ccd", false) is bool and a.get("keep_attachments", false) is bool and a.get("mode") in PHYSICS_MODES and number(a.get("gravity"), 0.1, 100) and number(a.get("speed"), 0, 100) and number(a.get("launch"), 0, 50) and number(a.get("friction", 1.0), 0, 1) and number(a.get("drive", 0.0), 0, 3) and number(a.get("damping", 0.1), 0, 60)
 		"variable":
 			if not a.get("name") is String or a.name.strip_edges().is_empty() or a.name.length() > 60: return false
 			var vtype: String = str(a.get("type", infer_var_type(a.get("value", false))))
@@ -769,8 +777,10 @@ static func edit(doc: Dictionary, a: Dictionary) -> String:
 			if not nodes.has(id): return "물리 설정을 적용할 상태를 선택하세요."
 			nodes[id].physics = {"mode": a.mode, "speed": float(a.speed), "launch": float(a.launch), "gravity": float(a.gravity)}
 			if a.mode == "ragdoll":
-				for field in ["friction", "drive", "damping", "ccd", "keep_attachments"]:
-					if a.has(field): nodes[id].physics[field] = a[field]
+				for field in ["friction", "drive", "damping", "ccd", "keep_attachments", "physics_root", "ragdoll_controls"]:
+					if a.has(field):
+						var fv = a[field]
+						nodes[id].physics[field] = fv.duplicate(true) if (fv is Dictionary or fv is Array) else fv
 		"variable":
 			if not doc.has("variables"): doc.variables = {}
 			if not doc.variables.has(id) and doc.variables.size() >= 128: return "변수는 128개까지 사용할 수 있습니다."

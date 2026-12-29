@@ -31,6 +31,39 @@ var last_balance_error := Vector3.ZERO
 var last_com_world := Vector3.ZERO
 var last_support_center := Vector3.ZERO
 var _joint_by_child: Dictionary = {}
+var physics_root := ""
+var kinematic_anchor_key := ""
+var dynamic_keys: Dictionary = {}
+var anim_targets: Dictionary = {}
+var _active_forces: Array = []
+var _owner_layer_saved := false
+
+func is_partial() -> bool:
+	return physics_root != "" and not dynamic_keys.is_empty()
+
+func _parent_of(key: String) -> String:
+	var j: Dictionary = _joint_by_child.get(key, {})
+	return str(j.get("parent", ""))
+
+func _subtree_from(root_key: String) -> Dictionary:
+	var out := {}
+	var adj := {}
+	for j in source.get("joints", []):
+		if j is Dictionary and j.has("parent") and j.has("child"):
+			var pk := str(j.parent)
+			if not adj.has(pk):
+				adj[pk] = []
+			adj[pk].append(str(j.child))
+	var queue := [root_key]
+	while not queue.is_empty():
+		var cur := str(queue.pop_front())
+		if out.has(cur):
+			continue
+		if source.bodies.has(cur) and bool(source.bodies[cur].get("simulated", false)):
+			out[cur] = true
+		for ch in adj.get(cur, []):
+			queue.append(str(ch))
+	return out
 
 func load_profile(path: String) -> String:
 	var data = JSON.parse_string(FileAccess.get_file_as_string(path))
@@ -110,10 +143,28 @@ func bone(key: String) -> Transform3D:
 	return skeleton.global_transform*skeleton.get_bone_global_pose(skeleton.find_bone(bone_names.get(key,key)))
 
 func start(speed: Vector3, settings: Dictionary):
-	old_layer = owner.collision_layer
-	old_mask = owner.collision_mask
-	owner.collision_layer = 0
-	owner.collision_mask = 0
+	var raw_root := str(settings.get("physics_root", "")).strip_edges()
+	physics_root = "" if (raw_root == "" or raw_root == "None") else raw_root
+	dynamic_keys.clear()
+	anim_targets.clear()
+	_active_forces.clear()
+	kinematic_anchor_key = ""
+	var partial := false
+	if physics_root != "" and source.bodies.has(physics_root) and (physics_root in slots):
+		dynamic_keys = _subtree_from(physics_root)
+		if not dynamic_keys.is_empty():
+			var pk := _parent_of(physics_root)
+			kinematic_anchor_key = pk if (pk != "" and (pk in slots)) else str(source.anchor)
+			partial = true
+	if not partial:
+		physics_root = ""
+		old_layer = owner.collision_layer
+		old_mask = owner.collision_mask
+		owner.collision_layer = 0
+		owner.collision_mask = 0
+		_owner_layer_saved = true
+	else:
+		_owner_layer_saved = false
 	group = Node3D.new()
 	group.name = "Articulation"
 	group.top_level = true
@@ -122,7 +173,22 @@ func start(speed: Vector3, settings: Dictionary):
 	var dt := 1.0/Engine.physics_ticks_per_second
 	var stiffness: float = minf(speed.length()/source.drive_speed,1.0)*source.drive_stiffness
 	var rate: float = settings.get("drive",1.0)*stiffness*dt/(1.0+stiffness*dt*dt)
+	if partial:
+		var anc_rb := RigidBody3D.new()
+		anc_rb.name = kinematic_anchor_key
+		anc_rb.freeze = true
+		anc_rb.freeze_mode = RigidBody3D.FREEZE_MODE_KINEMATIC
+		anc_rb.collision_layer = 0
+		anc_rb.collision_mask = 0
+		anc_rb.disable_mode = CollisionObject3D.DISABLE_MODE_KEEP_ACTIVE
+		var anc_xf: Transform3D = bone(kinematic_anchor_key)*offsets[kinematic_anchor_key].affine_inverse()
+		anc_rb.transform = Transform3D(anc_xf.basis.orthonormalized(), anc_xf.origin)
+		tensors[kinematic_anchor_key] = Basis(Vector3.ZERO, Vector3.ZERO, Vector3.ZERO)
+		group.add_child(anc_rb)
+		bodies[kinematic_anchor_key] = anc_rb
 	for key in slots:
+		if partial and not dynamic_keys.has(key):
+			continue
 		var spec: Dictionary = source.bodies[key]
 		var body := RigidBody3D.new()
 		body.name = key
@@ -130,20 +196,22 @@ func start(speed: Vector3, settings: Dictionary):
 		body.mass = spec.mass
 		body.gravity_scale = settings.gravity/float(ProjectSettings.get_setting("physics/3d/default_gravity")) if spec.gravity else 0.0
 		_base_gravity_scales[key] = body.gravity_scale
-		if spec.gravity and speed.y<=source.gravity_cutoff:
+		if not partial and spec.gravity and speed.y<=source.gravity_cutoff:
 			gravity_resume[key] = body.gravity_scale
 			body.gravity_scale = 0.0
-		body.linear_velocity = speed
+		body.linear_velocity = Vector3.ZERO if partial else speed
 		body.linear_damp_mode = RigidBody3D.DAMP_MODE_REPLACE
 		body.angular_damp_mode = RigidBody3D.DAMP_MODE_REPLACE
 		body.linear_damp = spec.linear_damping
 		body.angular_damp = settings.get("damping",spec.angular_damping)
 		body.collision_layer = 2
-		body.collision_mask = 3
+		body.collision_mask = 1 if partial else 3
 		body.physics_material_override = PhysicsMaterial.new()
 		body.physics_material_override.friction = settings.get("friction",spec.friction)
 		body.physics_material_override.bounce = spec.restitution
 		body.continuous_cd = settings.get("ccd",spec.ccd)
+		if partial and is_instance_valid(owner):
+			body.add_collision_exception_with(owner)
 		var spawn_xf: Transform3D = bone(key)*offsets[key].affine_inverse()
 		body.transform = Transform3D(spawn_xf.basis.orthonormalized(), spawn_xf.origin)
 		var principal := Profile.pose(spec.principal)
@@ -157,12 +225,14 @@ func start(speed: Vector3, settings: Dictionary):
 		group.add_child(body)
 		bodies[key] = body
 		for shape in spec.shapes: body.add_child(Profile.collider(shape))
-	anchor = bodies[source.anchor]
+	anchor = bodies[kinematic_anchor_key] if partial else bodies[source.anchor]
 	for pair in source.exclusions:
 		if bodies.has(pair[0]) and bodies.has(pair[1]):
 			bodies[pair[0]].add_collision_exception_with(bodies[pair[1]])
 	for joint in source.joints:
 		if bodies.has(joint.child) and bodies.has(joint.parent): connect_joint(joint,tensors,rate)
+	if partial:
+		capture_animated_targets_from_skeleton()
 
 func connect_joint(spec: Dictionary, tensors: Dictionary, rate: float):
 	var parent: RigidBody3D = bodies[spec.parent]
@@ -237,19 +307,293 @@ func sync():
 			skeleton.set_bone_pose_rotation(i, local_q)
 			skeleton.set_bone_pose_scale(i, Vector3.ONE)
 
-func release():
+func release(reset_pose: bool = true):
 	if bodies.is_empty(): return
 	for rid in constraints: PhysicsServer3D.free_rid(rid)
 	constraints.clear()
 	gravity_resume.clear()
 	_base_gravity_scales.clear()
-	owner.collision_layer = old_layer
-	owner.collision_mask = old_mask
+	if _owner_layer_saved and is_instance_valid(owner):
+		owner.collision_layer = old_layer
+		owner.collision_mask = old_mask
+	_owner_layer_saved = false
+	physics_root = ""
+	kinematic_anchor_key = ""
+	dynamic_keys.clear()
+	anim_targets.clear()
+	_active_forces.clear()
 	anchor = null
 	group.free()
 	bodies.clear()
 	last_balance_error = Vector3.ZERO
-	skeleton.reset_bone_poses()
+	if reset_pose and is_instance_valid(skeleton):
+		skeleton.reset_bone_poses()
+
+func capture_animated_targets_from_skeleton() -> Dictionary:
+	if not is_instance_valid(skeleton) or bodies.is_empty():
+		return anim_targets
+	for key in bodies:
+		var bi := skeleton.find_bone(bone_names.get(key, key))
+		if bi < 0 or not offsets.has(key):
+			continue
+		var xf: Transform3D = skeleton.global_transform * skeleton.get_bone_global_pose(bi) * offsets[key].affine_inverse()
+		anim_targets[key] = Transform3D(xf.basis.orthonormalized(), xf.origin)
+	if is_partial() and kinematic_anchor_key != "" and bodies.has(kinematic_anchor_key) and anim_targets.has(kinematic_anchor_key):
+		var anc_rb: RigidBody3D = bodies[kinematic_anchor_key]
+		if is_instance_valid(anc_rb):
+			var axf: Transform3D = anim_targets[kinematic_anchor_key]
+			anc_rb.global_transform = axf
+			PhysicsServer3D.body_set_state(anc_rb.get_rid(), PhysicsServer3D.BODY_STATE_TRANSFORM, axf)
+	return anim_targets
+
+func sync_partial() -> void:
+	if not is_partial() or not is_instance_valid(skeleton):
+		return
+	for key in gravity_resume:
+		if bodies.has(key) and is_instance_valid(bodies[key]):
+			bodies[key].gravity_scale = gravity_resume[key]
+	gravity_resume.clear()
+	var inv := skeleton.global_transform.affine_inverse()
+	for inter_idx in intermediate_bones:
+		var p_idx := skeleton.get_bone_parent(inter_idx)
+		var has_dyn_anc := false
+		while p_idx >= 0:
+			if body_names.has(p_idx) and dynamic_keys.has(body_names[p_idx]):
+				has_dyn_anc = true
+				break
+			p_idx = skeleton.get_bone_parent(p_idx)
+		if has_dyn_anc:
+			var rxf: Transform3D = skeleton.get_bone_rest(inter_idx)
+			skeleton.set_bone_pose_position(inter_idx, rxf.origin)
+			skeleton.set_bone_pose_rotation(inter_idx, rxf.basis.orthonormalized().get_rotation_quaternion())
+			skeleton.set_bone_pose_scale(inter_idx, Vector3.ONE)
+	for i in sim_order:
+		var key: String = body_names[i]
+		if not dynamic_keys.has(key) or not bodies.has(key):
+			continue
+		var rb: RigidBody3D = bodies[key]
+		if not is_instance_valid(rb):
+			continue
+		var target: Transform3D = inv * rb.global_transform * offsets[key]
+		var p_idx := skeleton.get_bone_parent(i)
+		var p_basis: Basis = skeleton.get_bone_global_pose(p_idx).basis.orthonormalized() if p_idx >= 0 else Basis.IDENTITY
+		var local_q: Quaternion = (p_basis.inverse() * target.basis.orthonormalized()).orthonormalized().get_rotation_quaternion()
+		skeleton.set_bone_pose_position(i, skeleton.get_bone_rest(i).origin)
+		skeleton.set_bone_pose_rotation(i, local_q)
+		skeleton.set_bone_pose_scale(i, Vector3.ONE)
+
+func capture_clip_target_poses(anim: Animation, time_sec: float, root_xf: Transform3D) -> Dictionary:
+	var targets := {}
+	if anim == null or not is_instance_valid(skeleton) or bodies.is_empty():
+		return targets
+	var dur := maxf(0.0, anim.length)
+	var t := fposmod(time_sec, dur) if (anim.loop_mode == Animation.LOOP_LINEAR and dur > 0.001) else clampf(time_sec, 0.0, dur)
+	var bc := skeleton.get_bone_count()
+	var local_xf: Array[Transform3D] = []
+	local_xf.resize(bc)
+	for i in bc:
+		var rxf := skeleton.get_bone_rest(i)
+		local_xf[i] = Transform3D(rxf.basis.orthonormalized(), rxf.origin)
+	for ti in anim.get_track_count():
+		var tr_type := anim.track_get_type(ti)
+		if tr_type != Animation.TYPE_POSITION_3D and tr_type != Animation.TYPE_ROTATION_3D:
+			continue
+		var tp := str(anim.track_get_path(ti))
+		var bname := tp.get_slice(":", 1) if ":" in tp else tp
+		var bi := skeleton.find_bone(bname)
+		if bi < 0:
+			continue
+		if tr_type == Animation.TYPE_POSITION_3D:
+			local_xf[bi].origin = anim.position_track_interpolate(ti, t)
+		elif tr_type == Animation.TYPE_ROTATION_3D:
+			local_xf[bi].basis = Basis(anim.rotation_track_interpolate(ti, t).normalized())
+	var global_xf: Array[Transform3D] = []
+	global_xf.resize(bc)
+	var computed := PackedByteArray()
+	computed.resize(bc)
+	var skel_local := skeleton.transform
+	for i in bc:
+		if computed[i] == 1:
+			continue
+		var stack: Array[int] = []
+		var cur := i
+		while cur >= 0 and computed[cur] == 0:
+			stack.append(cur)
+			cur = skeleton.get_bone_parent(cur)
+		while not stack.is_empty():
+			var idx: int = stack.pop_back()
+			var p := skeleton.get_bone_parent(idx)
+			global_xf[idx] = (global_xf[p] * local_xf[idx]) if p >= 0 else local_xf[idx]
+			computed[idx] = 1
+	var inv_root := Transform3D(Basis.IDENTITY, Vector3.ZERO)
+	var anc_bi := skeleton.find_bone(bone_names.get(source.anchor, source.anchor))
+	if anc_bi >= 0 and offsets.has(source.anchor):
+		var anc_g: Transform3D = skel_local * global_xf[anc_bi] * offsets[source.anchor].affine_inverse()
+		inv_root = Transform3D(anc_g.basis.orthonormalized().inverse(), Vector3.ZERO)
+	for bk in bodies:
+		var bi := skeleton.find_bone(bone_names.get(bk, bk))
+		if bi < 0 or not offsets.has(bk):
+			continue
+		var body_g: Transform3D = skel_local * global_xf[bi] * offsets[bk].affine_inverse()
+		var aligned_b: Basis = (root_xf.basis.orthonormalized() * inv_root.basis * body_g.basis.orthonormalized()).orthonormalized()
+		targets[bk] = Transform3D(aligned_b, root_xf.origin + (body_g.origin - (skel_local * global_xf[anc_bi]).origin if anc_bi >= 0 else body_g.origin))
+	return targets
+
+func apply_ragdoll_controls(dt: float, target_poses: Dictionary, controls: Array, elapsed: float, blend_in: float = 0.05) -> int:
+	if bodies.is_empty() or target_poses.is_empty() or controls.is_empty() or dt <= 0.0:
+		return 0
+	var ramp := 1.0 if blend_in <= 0.001 else clampf(elapsed / blend_in, 0.0, 1.0)
+	ramp = ramp * ramp * (3.0 - 2.0 * ramp)
+	var partial := is_partial()
+	var driven := 0
+	if partial:
+		for bk in dynamic_keys:
+			var rb: RigidBody3D = bodies.get(bk, null)
+			if is_instance_valid(rb):
+				rb.apply_central_force(Vector3.UP * (rb.mass * 9.8 * 0.65))
+	for raw_grp in controls:
+		if not (raw_grp is Dictionary):
+			continue
+		if str(raw_grp.get("type", "Powered")) != "Powered":
+			continue
+		var max_force := float(raw_grp.get("maxForce", 30.0))
+		var tau_gain := clampf(float(raw_grp.get("tau", 0.30)), 0.0, 1.0)
+		var damp_gain := clampf(float(raw_grp.get("damping", 0.50)), 0.0, 2.0)
+		var prop_rec := float(raw_grp.get("proportionalRecoveryVelocity", 10.0))
+		var const_rec := float(raw_grp.get("constantRecoveryVelocity", 2.0))
+		var g_bones: Array = raw_grp.get("bones", [])
+		for raw_bn in g_bones:
+			var bk := str(raw_bn)
+			if partial and not dynamic_keys.has(bk):
+				continue
+			if not bodies.has(bk) or not target_poses.has(bk):
+				continue
+			var body: RigidBody3D = bodies[bk]
+			if not is_instance_valid(body) or body.freeze:
+				continue
+			if body.angular_velocity.length() > 24.0:
+				body.angular_velocity = body.angular_velocity.limit_length(24.0)
+			var jspec: Dictionary = _joint_by_child.get(bk, {})
+			var pname := str(jspec.get("parent", "")) if not jspec.is_empty() else ""
+			if pname == "" or not bodies.has(pname) or not target_poses.has(pname):
+				continue
+			var pbody: RigidBody3D = bodies[pname]
+			if not is_instance_valid(pbody):
+				continue
+			var rel_target: Basis = ((target_poses[pname] as Transform3D).basis.orthonormalized().inverse() * (target_poses[bk] as Transform3D).basis.orthonormalized()).orthonormalized()
+			var desired_b: Basis = (pbody.global_basis.orthonormalized() * rel_target).orthonormalized()
+			var q_err: Quaternion = (desired_b * body.global_basis.orthonormalized().inverse()).orthonormalized().get_rotation_quaternion()
+			if q_err.w < 0.0:
+				q_err = Quaternion(-q_err.x, -q_err.y, -q_err.z, -q_err.w)
+			var angle: float = q_err.get_angle()
+			var eff_angle := angle
+			if prop_rec > 0.0 or const_rec > 0.0:
+				var max_step := (const_rec + prop_rec * angle) * dt
+				eff_angle = minf(angle, maxf(0.01, max_step * 6.0))
+			var i_eff := maxf(0.015, (body.inertia.x + body.inertia.y + body.inertia.z) / 3.0)
+			var ks: float = i_eff * tau_gain / maxf(0.0001, dt * dt) * 0.22 * ramp
+			var kd: float = 2.0 * damp_gain * sqrt(maxf(0.0001, ks * i_eff))
+			var rel_omega: Vector3 = body.angular_velocity - pbody.angular_velocity
+			var tau_v := Vector3.ZERO
+			if eff_angle > 0.0005:
+				tau_v += q_err.get_axis() * eff_angle * ks
+			tau_v -= rel_omega * kd
+			var max_tau := max_force * ramp
+			if tau_v.length() > max_tau:
+				tau_v = tau_v.normalized() * max_tau
+			body.apply_torque(tau_v)
+			if not pbody.freeze:
+				pbody.apply_torque(-tau_v * 0.65)
+			driven += 1
+	return driven
+
+func _active_dynamic_body_keys() -> Array:
+	if is_partial():
+		return dynamic_keys.keys()
+	return bodies.keys()
+
+func apply_combat_impulse(bone_key: String, delta_v: Vector3, spread: float, replace: bool, point_world_offset: Vector3 = Vector3.ZERO, ang_vel: Vector3 = Vector3.ZERO) -> void:
+	if bodies.is_empty():
+		return
+	var dkeys := _active_dynamic_body_keys()
+	if dkeys.is_empty():
+		return
+	var dv := delta_v.limit_length(35.0)
+	var av := ang_vel.limit_length(28.0)
+	var total_mass := 0.0
+	var com := Vector3.ZERO
+	for bk in dkeys:
+		var rb: RigidBody3D = bodies.get(bk, null)
+		if not is_instance_valid(rb) or rb.freeze:
+			continue
+		if replace:
+			rb.linear_velocity = Vector3.ZERO
+		total_mass += rb.mass
+		com += rb.global_position * rb.mass
+	if total_mass > 0.0001:
+		com /= total_mass
+	var whole_share := clampf(spread, 0.0, 1.0)
+	var local_share := 1.0 - whole_share
+	for bk in dkeys:
+		var rb: RigidBody3D = bodies.get(bk, null)
+		if not is_instance_valid(rb) or rb.freeze:
+			continue
+		rb.linear_velocity += dv * whole_share
+		if av.length_squared() > 0.0001:
+			rb.angular_velocity += av
+			var tang := av.cross(rb.global_position - com).limit_length(12.0) * 0.78
+			rb.linear_velocity += tang
+	if local_share > 0.001:
+		var hit_rb: RigidBody3D = bodies.get(bone_key, null)
+		if not is_instance_valid(hit_rb) or hit_rb.freeze:
+			for bk in dkeys:
+				var cand: RigidBody3D = bodies.get(bk, null)
+				if is_instance_valid(cand) and not cand.freeze:
+					hit_rb = cand
+					break
+		if is_instance_valid(hit_rb):
+			if point_world_offset.length_squared() > 0.0001:
+				hit_rb.apply_impulse(dv * (local_share * hit_rb.mass), point_world_offset.limit_length(1.2))
+			else:
+				hit_rb.linear_velocity += dv * local_share
+
+func queue_combat_force(bone_key: String, accel: Vector3, spread: float, duration: float, ang_vel: Vector3 = Vector3.ZERO) -> void:
+	if bodies.is_empty():
+		return
+	var clamped_a := accel.limit_length(250.0)
+	var clamped_dur := clampf(duration, 0.02, 1.0)
+	if ang_vel.length_squared() > 0.0001:
+		apply_combat_impulse(bone_key, Vector3.ZERO, 0.0, false, Vector3.ZERO, ang_vel)
+	_active_forces.append({
+		"bone": bone_key,
+		"accel": clamped_a,
+		"spread": clampf(spread, 0.0, 1.0),
+		"ttl": clamped_dur,
+	})
+
+func step_combat_forces(dt: float) -> void:
+	if _active_forces.is_empty() or bodies.is_empty() or dt <= 0.0:
+		return
+	var dkeys := _active_dynamic_body_keys()
+	var kept := []
+	for f in _active_forces:
+		var ttl: float = float(f.ttl)
+		if ttl <= 0.0:
+			continue
+		var whole_share: float = float(f.spread)
+		var local_share: float = 1.0 - whole_share
+		var acc: Vector3 = f.accel
+		for bk in dkeys:
+			var rb: RigidBody3D = bodies.get(bk, null)
+			if is_instance_valid(rb) and not rb.freeze:
+				rb.apply_central_force(acc * (whole_share * rb.mass))
+		var hit_rb: RigidBody3D = bodies.get(str(f.bone), null)
+		if local_share > 0.001 and is_instance_valid(hit_rb) and not hit_rb.freeze:
+			hit_rb.apply_central_force(acc * (local_share * hit_rb.mass))
+		f.ttl = ttl - dt
+		if float(f.ttl) > 0.0:
+			kept.append(f)
+	_active_forces = kept
 
 func set_bone_gain(bone_key: String, gain: float) -> void:
 	bone_gains[bone_key] = clampf(gain, 0.0, 1.0)

@@ -226,6 +226,8 @@ func _physics_process(dt):
 	var strafe := (face_view or first_person or aiming) and not sprint
 	var grounded := is_on_floor()
 	var rag := not physical.bodies.is_empty()
+	var rag_partial := rag and physical.is_partial()
+	var rag_full := rag and not rag_partial
 	var length_sec: float = $AnimationPlayer.get_animation(state).length
 	_evaluate_clip_triggers(length_sec, dt)
 	var finished := state_time>=length_sec
@@ -258,7 +260,7 @@ func _physics_process(dt):
 		"sensor:high_ledge":ledge and climb_to.y-climb_from.y>=options.split}
 	if free and directional and moving and not crouched:
 		facts["sensor:"+("walk" if slow else "run")+("back" if axis.y>0 else "left" if axis.x<0 else "right")] = true
-	if rag:
+	if rag_full:
 		var pivot := physical.anchor.global_position
 		global_position = pivot - Vector3.UP*float(physical.source.offset)
 		physical.sync()
@@ -294,51 +296,93 @@ func _physics_process(dt):
 	var entering := before!=state or mode!=next_mode
 	mode = next_mode
 	var accel: float = props.get("gravity",gravity)
+	var next_root := str(props.get("physics_root", "")).strip_edges()
+	if next_root == "None": next_root = ""
 	if rag and mode!="ragdoll":
-		velocity = physical.anchor.linear_velocity
-		var rec_yaw: float = last_pose_match_yaw if is_finite(last_pose_match_yaw) else physical.compute_recovery_yaw()
-		if is_finite(rec_yaw):
-			rotation.y = rec_yaw
-			heading = rec_yaw
-		if recover_hit:
-			global_position = recover_hit.position+Vector3.UP*0.001
-			velocity = Vector3.ZERO
-		elif mode != "fall" and is_instance_valid(physical.anchor):
-			var down_len := float(physical.source.get("offset", 0.95)) + 0.35
-			var ghit := get_world_3d().direct_space_state.intersect_ray(PhysicsRayQueryParameters3D.create(physical.anchor.global_position, physical.anchor.global_position - Vector3.UP * down_len, 1))
-			if not ghit.is_empty():
-				global_position = Vector3(global_position.x, float(ghit.position.y) + 0.001, global_position.z)
-			if mode in ["motion", "once"]:
+		if rag_partial:
+			if is_instance_valid(modifier) and modifier.has_method("begin_pose_blend") and is_instance_valid(physical.skeleton):
+				var p_blend_sec := float(choice.get("blend", 0.12)) if choice is Dictionary else 0.12
+				modifier.begin_pose_blend(physical.skeleton, maxf(0.05, p_blend_sec))
+			physical.release(false)
+			tree.active = true
+			playback.start(state,true)
+			recover_hit.clear()
+		else:
+			velocity = physical.anchor.linear_velocity
+			var rec_yaw: float = last_pose_match_yaw if is_finite(last_pose_match_yaw) else physical.compute_recovery_yaw()
+			if is_finite(rec_yaw):
+				rotation.y = rec_yaw
+				heading = rec_yaw
+			if recover_hit:
+				global_position = recover_hit.position+Vector3.UP*0.001
 				velocity = Vector3.ZERO
-		if is_instance_valid(physical.skeleton):
-			physical.sync()
-		if is_instance_valid(modifier) and modifier.has_method("begin_pose_blend") and is_instance_valid(physical.skeleton):
-			var blend_sec := float(graph.nodes[state].get("generator", {}).get("params", {}).get("blend_sec", 0.30))
-			modifier.begin_pose_blend(physical.skeleton, blend_sec)
-		physical.release()
-		tree.active = true
-		playback.start(state,true)
-		recover_hit.clear()
+			elif mode != "fall" and is_instance_valid(physical.anchor):
+				var down_len := float(physical.source.get("offset", 0.95)) + 0.35
+				var ghit := get_world_3d().direct_space_state.intersect_ray(PhysicsRayQueryParameters3D.create(physical.anchor.global_position, physical.anchor.global_position - Vector3.UP * down_len, 1))
+				if not ghit.is_empty():
+					global_position = Vector3(global_position.x, float(ghit.position.y) + 0.001, global_position.z)
+				if mode in ["motion", "once"]:
+					velocity = Vector3.ZERO
+			if is_instance_valid(physical.skeleton):
+				physical.sync()
+			if is_instance_valid(modifier) and modifier.has_method("begin_pose_blend") and is_instance_valid(physical.skeleton):
+				var blend_sec := float(graph.nodes[state].get("generator", {}).get("params", {}).get("blend_sec", 0.30))
+				modifier.begin_pose_blend(physical.skeleton, blend_sec)
+			physical.release()
+			tree.active = true
+			playback.start(state,true)
+			recover_hit.clear()
+		rag = false
+		rag_partial = false
+		rag_full = false
 	if entering:
 		var h_vel_e := Vector3(velocity.x, 0.0, velocity.z)
 		action_dir = h_vel_e.normalized() if (mode == "roll" and not moving and h_vel_e.length() > 1.0) else forward
 		if mode=="launch": velocity.y = props.launch
 		elif jump and not physics_asset and not props: velocity.y = jump_velocity
-		if mode=="ragdoll" and not rag:
-			tree.active = false
-			physical.start(velocity,props)
-			# NM spec 7.2: full-ragdoll entry adds the state's EntrySpeed (UE cm/s, actor +Y) to every body.
-			NmStack.apply_entry_speed(physical.bodies,float(graph.nodes[state].get("entry_speed",0.0)),global_basis)
-		elif mode=="ragdoll" and rag:
-			physical.apply_state_settings(props)
+		if mode=="ragdoll":
+			if rag and next_root != physical.physics_root:
+				if rag_partial:
+					physical.sync_partial()
+				else:
+					physical.sync()
+				physical.release(false)
+				rag = false
+			if not rag:
+				tree.active = (next_root != "")
+				physical.start(velocity,props)
+				rag = not physical.bodies.is_empty()
+				rag_partial = rag and physical.is_partial()
+				rag_full = rag and not rag_partial
+				if rag_full:
+					# NM spec 7.2: full-ragdoll entry adds the state's EntrySpeed (UE cm/s, actor +Y) to every body.
+					NmStack.apply_entry_speed(physical.bodies,float(graph.nodes[state].get("entry_speed",0.0)),global_basis)
+			else:
+				physical.apply_state_settings(props)
 	_update_graph_parameters(dt, axis)
 	if mode=="ragdoll":
-		velocity = physical.anchor.linear_velocity
-		# NM spec 7.3: torques go in before the physics step that follows this callback.
-		var nm_ran := 0
-		if not nm_stack.is_empty(): nm_ran = nm_stack.before_physics(dt,nm_context())
-		if physical.drive_enabled and nm_ran == 0:
-			physical.apply_powered_drive(dt, physical.capture_rest_target_poses(global_transform), float(props.get("drive", 1.0)), true)
+		physical.step_combat_forces(dt)
+		var r_ctrls = props.get("ragdoll_controls", [])
+		var has_ctrls: bool = (r_ctrls is Array and not r_ctrls.is_empty())
+		if rag_partial:
+			if has_ctrls:
+				var p_targets: Dictionary = physical.anim_targets if not physical.anim_targets.is_empty() else physical.capture_animated_targets_from_skeleton()
+				var p_blend := float(choice.get("blend", 0.05)) if choice is Dictionary else 0.05
+				physical.apply_ragdoll_controls(dt, p_targets, r_ctrls, state_time, maxf(0.02, p_blend))
+			# Per OVDR MotionRuntime.cpp:1168: full-body NM modifiers do not execute on partial-body states.
+		else:
+			velocity = physical.anchor.linear_velocity
+			var ctrl_ran := 0
+			if has_ctrls:
+				var clip_anim: Animation = $AnimationPlayer.get_animation(state) if $AnimationPlayer.has_animation(state) else null
+				var f_targets: Dictionary = physical.capture_clip_target_poses(clip_anim, state_time, physical.anchor.global_transform) if clip_anim != null else physical.capture_rest_target_poses(global_transform)
+				var f_blend := float(choice.get("blend", 0.05)) if choice is Dictionary else 0.05
+				ctrl_ran = physical.apply_ragdoll_controls(dt, f_targets, r_ctrls, state_time, maxf(0.02, f_blend))
+			# NM spec 7.3: torques go in before the physics step that follows this callback.
+			var nm_ran := 0
+			if not nm_stack.is_empty(): nm_ran = nm_stack.before_physics(dt,nm_context())
+			if physical.drive_enabled and nm_ran == 0 and ctrl_ran == 0:
+				physical.apply_powered_drive(dt, physical.capture_rest_target_poses(global_transform), float(props.get("drive", 1.0)), true)
 	elif _dock_active and has_dock_target:
 		_step_docking_warp(length_sec)
 		orbit = rotation.y
@@ -413,7 +457,7 @@ func update_camera(delta: float):
 		return
 	var camera: Camera3D = get_parent().get_node("FollowCamera")
 	var pivot := global_position+Vector3.UP*(1.07 if crouched else 1.62 if first_person else 1.32)
-	if not physical.bodies.is_empty(): pivot = physical.anchor.global_position+Vector3.UP*0.45
+	if not physical.bodies.is_empty() and not physical.is_partial(): pivot = physical.anchor.global_position+Vector3.UP*0.45
 	camera.fov = options.first_fov if first_person else options.fov
 	var back := Vector3(0,sin(elevation),cos(elevation)).rotated(Vector3.UP,orbit)
 	var offset := Vector3.RIGHT.rotated(Vector3.UP,orbit)*shoulder*float(options.shoulder)

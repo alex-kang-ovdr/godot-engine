@@ -639,7 +639,21 @@ static func v6_st_and_layout_to_graph(st_doc: Dictionary, layout_doc: Dictionary
 		if s.has("displayName"): nd.displayName = str(s.displayName)
 		if s.has("clip"): nd.clip = str(s.clip)
 		if s.has("playback"): nd.playback = s.playback.duplicate(true)
-		if s.has("physics"): nd.physics = s.physics.duplicate(true)
+		if s.has("physics"):
+			nd.physics = s.physics.duplicate(true)
+			if s.physics.has("physicsRoot") and not nd.physics.has("physics_root"):
+				var p_pr := str(s.physics.physicsRoot)
+				nd.physics["physics_root"] = "" if p_pr == "None" else p_pr
+			if s.physics.has("ragdollControls") and not nd.physics.has("ragdoll_controls"):
+				nd.physics["ragdoll_controls"] = s.physics.ragdollControls.duplicate(true)
+		if s.has("physicsRoot") or s.has("ragdollControls"):
+			if not nd.has("physics"):
+				nd.physics = {"mode": str(s.get("mode", "ragdoll" if bool(s.get("simulate", false)) else "motion"))}
+			if s.has("physicsRoot") and not nd.physics.has("physics_root"):
+				var top_pr := str(s.physicsRoot)
+				nd.physics["physics_root"] = "" if top_pr == "None" else top_pr
+			if s.has("ragdollControls") and not nd.physics.has("ragdoll_controls"):
+				nd.physics["ragdoll_controls"] = s.ragdollControls.duplicate(true)
 		for opt_key in ["blend", "selector", "layer", "layers", "generator", "modifiers", "triggers"]:
 			if s.has(opt_key): nd[opt_key] = s[opt_key].duplicate(true)
 		if s.has("enterEvent"): nd.enter_event = str(s.enterEvent)

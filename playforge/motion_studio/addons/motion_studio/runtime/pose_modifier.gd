@@ -318,6 +318,9 @@ func _process_modification_with_delta(delta: float):
 	if actor.get("mode") == "ragdoll" or ("physical" in actor and actor.physical != null and not actor.physical.bodies.is_empty()):
 		contacts = {}
 		anchors.clear()
+		if ("physical" in actor) and actor.physical != null and actor.physical.is_partial():
+			actor.physical.capture_animated_targets_from_skeleton()
+			actor.physical.sync_partial()
 		return
 	var rig := get_skeleton()
 	if not rig: return
